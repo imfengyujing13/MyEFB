@@ -1,0 +1,499 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Clock,
+  Globe2,
+  Navigation,
+  Plus,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import { BASE_HUB_IATA, BASE_HUB_ICAO, REGIONS } from '../data/seedData';
+import { AirportMeta, Region, RoutePair, TripType } from '../types/efb';
+import { formatAirportLocal } from '../utils/timeUtils';
+
+interface RoutesViewProps {
+  routes: RoutePair[];
+  customAirports: Record<string, AirportMeta>;
+  onDispatchRoute: (route: RoutePair, tripType: TripType) => void;
+  onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
+}
+
+const COMMON_TIMEZONES = [
+  { label: 'UTC (标准世界时)', value: 'UTC' },
+  { label: 'Asia/Hong_Kong (香港/台北 UTC+8)', value: 'Asia/Hong_Kong' },
+  { label: 'Asia/Tokyo (东京/大阪 UTC+9)', value: 'Asia/Tokyo' },
+  { label: 'Asia/Seoul (首尔 UTC+9)', value: 'Asia/Seoul' },
+  { label: 'Asia/Singapore (新加坡/吉隆坡 UTC+8)', value: 'Asia/Singapore' },
+  { label: 'Asia/Bangkok (曼谷/河内 UTC+7)', value: 'Asia/Bangkok' },
+  { label: 'Australia/Brisbane (凯恩斯/布里斯班 UTC+10)', value: 'Australia/Brisbane' },
+  { label: 'Australia/Sydney (悉尼/墨尔本)', value: 'Australia/Sydney' },
+  { label: 'Pacific/Auckland (奥克兰)', value: 'Pacific/Auckland' },
+  { label: 'Europe/London (伦敦/都柏林)', value: 'Europe/London' },
+  { label: 'Europe/Paris (巴黎/法兰克福/维也纳)', value: 'Europe/Paris' },
+  { label: 'Europe/Helsinki (赫尔辛基/雅典)', value: 'Europe/Helsinki' },
+  { label: 'Africa/Johannesburg (开普敦/约堡 UTC+2)', value: 'Africa/Johannesburg' },
+  { label: 'America/Vancouver (温哥华/西雅图)', value: 'America/Vancouver' },
+  { label: 'America/Chicago (达拉斯/奥斯汀/芝加哥)', value: 'America/Chicago' },
+  { label: 'America/New_York (纽约/波士顿/多伦多)', value: 'America/New_York' },
+];
+
+export const RoutesView: React.FC<RoutesViewProps> = ({
+  routes,
+  customAirports,
+  onDispatchRoute,
+  onAddRoute,
+}) => {
+  const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showAddModal, setShowAddModal] = useState<boolean>(false);
+
+  // Add Route Form State
+  const [region, setRegion] = useState<Region>('欧洲');
+  const [city, setCity] = useState<string>('');
+  const [destIcao, setDestIcao] = useState<string>('');
+  const [destIata, setDestIata] = useState<string>('');
+  const [destTimezone, setDestTimezone] = useState<string>('Europe/London');
+  const [outboundNo, setOutboundNo] = useState<string>('CX');
+  const [inboundNo, setInboundNo] = useState<string>('CX');
+  const [distanceNm, setDistanceNm] = useState<number>(5000);
+  const [estTimeStr, setEstTimeStr] = useState<string>('12h30–13h30');
+  const [estHours, setEstHours] = useState<number>(13);
+  const [notes, setNotes] = useState<string>('');
+
+  const regionCounts = useMemo(() => {
+    const counts: Record<string, number> = { ALL: routes.length };
+    for (const r of REGIONS) {
+      counts[r] = routes.filter((item) => item.region === r).length;
+    }
+    return counts;
+  }, [routes]);
+
+  const filteredRoutes = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    return routes.filter((r) => {
+      if (selectedRegion !== 'ALL' && r.region !== selectedRegion) return false;
+      if (!q) return true;
+      return (
+        r.city.toUpperCase().includes(q) ||
+        r.destIcao.toUpperCase().includes(q) ||
+        r.destIata.toUpperCase().includes(q) ||
+        r.outboundFlightNo.toUpperCase().includes(q) ||
+        r.inboundFlightNo.toUpperCase().includes(q) ||
+        r.notes.toUpperCase().includes(q)
+      );
+    });
+  }, [routes, selectedRegion, searchQuery]);
+
+  const nowIso = new Date().toISOString();
+
+  const handleCreateRoute = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanIcao = destIcao.trim().toUpperCase();
+    const cleanIata = destIata.trim().toUpperCase() || cleanIcao.slice(1);
+    const cleanCity = city.trim();
+    if (!cleanIcao || !cleanCity) return;
+
+    const newRoute: RoutePair = {
+      id: `cx-custom-${cleanIcao.toLowerCase()}-${Date.now()}`,
+      region,
+      city: cleanCity,
+      hubIcao: BASE_HUB_ICAO,
+      hubIata: BASE_HUB_IATA,
+      destIcao: cleanIcao,
+      destIata: cleanIata,
+      destTimezone,
+      outboundFlightNo: outboundNo.trim().toUpperCase(),
+      inboundFlightNo: inboundNo.trim().toUpperCase(),
+      distanceNm: Number(distanceNm) || 1000,
+      distanceDisplay: `~${Number(distanceNm) || 1000} NM`,
+      estFlightTimeDisplay: estTimeStr.trim() || `${estHours}h00`,
+      estMinutes: Math.round((Number(estHours) || 3) * 60),
+      notes: notes.trim() || '自定义扩展航线',
+      isCustom: true,
+    };
+
+    onAddRoute(newRoute, {
+      icao: cleanIcao,
+      iata: cleanIata,
+      city: cleanCity,
+      timezone: destTimezone,
+    });
+
+    setShowAddModal(false);
+    setCity('');
+    setDestIcao('');
+    setDestIata('');
+    setOutboundNo('CX');
+    setInboundNo('CX');
+    setNotes('');
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Page Title & Add Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            国泰航线蓝图库 · CPA Route Network
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+            基地 <span className="font-mono text-[#38BDF8]">VHHH (HKG)</span> · 共收录{' '}
+            <span className="font-mono text-white font-semibold">{routes.length}</span> 组往返航线（
+            <span className="font-mono text-white font-semibold">{routes.length * 2}</span> 个单程航班）
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowAddModal(true)}
+          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
+        >
+          <Plus className="w-4 h-4 text-[#38BDF8]" />
+          <span>手动新增航线</span>
+        </button>
+      </div>
+
+      {/* Region Pills & Search Input */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#111827] p-3.5 rounded-2xl border border-slate-800">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['ALL', ...REGIONS] as const).map((r) => {
+            const active = selectedRegion === r;
+            const label = r === 'ALL' ? '全部区域' : r;
+            return (
+              <button
+                key={r}
+                onClick={() => setSelectedRegion(r)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-[#006564] text-white border border-[#38BDF8]/40 shadow'
+                    : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                <span>{label}</span>
+                <span
+                  className={`font-mono text-[11px] px-1.5 rounded ${
+                    active ? 'bg-black/30 text-[#38BDF8]' : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {regionCounts[r] ?? 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative min-w-[260px]">
+          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="搜索航班号 CX147 / 四字码 YBCS / 城市..."
+            className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Routes Cards Grid */}
+      {filteredRoutes.length === 0 ? (
+        <div className="rounded-2xl bg-[#111827] border border-slate-800 p-10 text-center text-sm text-slate-400">
+          未找到匹配的航线，请尝试其他搜索关键词或切换区域筛选。
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {filteredRoutes.map((route) => (
+            <div
+              key={route.id}
+              className="group rounded-2xl bg-[#111827] border border-slate-800 hover:border-[#38BDF8]/50 transition flex flex-col justify-between p-5 shadow-lg"
+            >
+              <div>
+                {/* Top Row: Region + Distance */}
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-[#006564]/25 text-emerald-300 border border-[#006564]/60">
+                      {route.region}
+                    </span>
+                    {route.isCustom && (
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        CUSTOM
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 font-mono text-xs text-slate-400">
+                    <Navigation className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>{route.distanceDisplay}</span>
+                  </div>
+                </div>
+
+                {/* Airport Codes & City */}
+                <div className="flex items-center justify-between bg-[#0B0F19] rounded-xl px-4 py-3 border border-slate-800/90">
+                  <div>
+                    <div className="font-mono text-lg font-bold text-white">
+                      {route.hubIcao}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      香港 · <span className="font-mono">{route.hubIata}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col items-center px-2">
+                    <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
+                      <span className="px-2 py-0.5 rounded bg-[#006564]/40 text-[#38BDF8] border border-[#006564]">
+                        {route.outboundFlightNo}
+                      </span>
+                      <span className="text-slate-600">/</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+                        {route.inboundFlightNo}
+                      </span>
+                    </div>
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-slate-500 mt-1" />
+                  </div>
+
+                  <div className="text-right">
+                    <div className="font-mono text-lg font-bold text-[#38BDF8]">
+                      {route.destIcao}
+                    </div>
+                    <div className="text-xs text-slate-200 font-medium">
+                      {route.city} · <span className="font-mono text-slate-400">{route.destIata}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Flight Time & Local Clock */}
+                <div className="mt-3 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>预计空中时间</span>
+                    </span>
+                    <span className="font-mono text-slate-200 font-medium">
+                      {route.estFlightTimeDisplay}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span className="flex items-center gap-1.5">
+                      <Globe2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>目的站当前当地时刻</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-300">
+                      {formatAirportLocal(nowIso, route.destIcao, customAirports)}
+                    </span>
+                  </div>
+                </div>
+
+                {route.notes && (
+                  <div className="mt-3 px-3 py-1.5 rounded-lg bg-[#0B0F19]/60 border border-slate-800/80 text-[11px] text-slate-400">
+                    备注：{route.notes}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="mt-4 pt-3 border-t border-slate-800/90 flex items-center gap-2">
+                <button
+                  onClick={() => onDispatchRoute(route, 'ROUND_TRIP')}
+                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30 transition"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>签派往返任务</span>
+                </button>
+                <button
+                  onClick={() => onDispatchRoute(route, 'ONE_WAY_OUT')}
+                  className="px-3 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 text-xs font-medium text-slate-300 border border-slate-700/80 transition"
+                >
+                  单程
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Add Custom Route Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-2xl bg-[#111827] border border-slate-700 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+              <h2 className="text-base font-bold text-white">
+                新增自定义往返航线 (以 VHHH 为基地)
+              </h2>
+              <button
+                onClick={() => setShowAddModal(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateRoute} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">所属区域</label>
+                  <select
+                    value={region}
+                    onChange={(e) => setRegion(e.target.value as Region)}
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                  >
+                    {REGIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">目的地城市名称</label>
+                  <input
+                    type="text"
+                    required
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="如: 伦敦希思罗"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">机场四字码 (ICAO)</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={4}
+                    value={destIcao}
+                    onChange={(e) => setDestIcao(e.target.value.toUpperCase())}
+                    placeholder="EGLL"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">机场三字码 (IATA)</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={3}
+                    value={destIata}
+                    onChange={(e) => setDestIata(e.target.value.toUpperCase())}
+                    placeholder="LHR"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">目的站时区 (用于自动换算当地时间)</label>
+                <select
+                  value={destTimezone}
+                  onChange={(e) => setDestTimezone(e.target.value)}
+                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                >
+                  {COMMON_TIMEZONES.map((tz) => (
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">去程航班号 (VHHH 出港)</label>
+                  <input
+                    type="text"
+                    required
+                    value={outboundNo}
+                    onChange={(e) => setOutboundNo(e.target.value.toUpperCase())}
+                    placeholder="CX251"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">回程航班号 (返抵 VHHH)</label>
+                  <input
+                    type="text"
+                    required
+                    value={inboundNo}
+                    onChange={(e) => setInboundNo(e.target.value.toUpperCase())}
+                    placeholder="CX252"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">大圆距离 (NM)</label>
+                  <input
+                    type="number"
+                    min={50}
+                    value={distanceNm}
+                    onChange={(e) => setDistanceNm(Number(e.target.value))}
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">参考航时区间</label>
+                  <input
+                    type="text"
+                    value={estTimeStr}
+                    onChange={(e) => setEstTimeStr(e.target.value)}
+                    placeholder="13h30–14h30"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">均值小时数</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min={0.5}
+                    value={estHours}
+                    onChange={(e) => setEstHours(Number(e.target.value))}
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">运行备注</label>
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="例如: 欧洲干线 / 宵禁时间提示"
+                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 text-xs text-slate-300"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white"
+                >
+                  保存航线
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

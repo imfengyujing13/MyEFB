@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build outputs
+dist/
+dist-ssr/
+build/
+*.local
+
+# Environment variables & secrets (Supabase keys etc.)
+.env
+.env.*
+!.env.example
+
+# User samples & large local navdata
+samples/*
+!samples/.gitkeep
+*.navdata
+*.sqlite
+*.db
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,602 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Info } from 'lucide-react';
+import { DispatchModal } from './components/DispatchModal';
+import { DispatchView } from './components/DispatchView';
+import { FleetView } from './components/FleetView';
+import { HeaderBar } from './components/HeaderBar';
+import { LogbookView } from './components/LogbookView';
+import { RoutesView } from './components/RoutesView';
+import { storageService } from './services/storageService';
+import {
+  Aircraft,
+  AirportMeta,
+  DispatchTask,
+  FlightLogEntry,
+  NavTab,
+  RoutePair,
+  TripType,
+} from './types/efb';
+import { addMinutesUtc, diffMinutesUtc } from './utils/timeUtils';
+
+function parseTabFromHash(): NavTab {
+  const hash = window.location.hash.replace('#/', '').replace('#', '');
+  if (hash === 'routes' || hash === 'fleet' || hash === 'logbook' || hash === 'dispatch') {
+    return hash;
+  }
+  return 'dispatch';
+}
+
+export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash());
+  const [isReady, setIsReady] = useState<boolean>(false);
+
+  const [fleet, setFleet] = useState<Aircraft[]>([]);
+  const [routes, setRoutes] = useState<RoutePair[]>([]);
+  const [dispatches, setDispatches] = useState<DispatchTask[]>([]);
+  const [logs, setLogs] = useState<FlightLogEntry[]>([]);
+  const [customAirports, setCustomAirports] = useState<Record<string, AirportMeta>>({});
+
+  // Dispatch Modal State
+  const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
+  const [modalRoute, setModalRoute] = useState<RoutePair | null>(null);
+  const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
+  const [modalAircraftReg, setModalAircraftReg] = useState<string | undefined>(undefined);
+
+  // Toast Notification
+  const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'info' } | null>(
+    null
+  );
+
+  const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
+    setToast({ message, tone });
+    window.setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 3800);
+  };
+
+  // Initial Load from Storage Service (auto-seeds 49 CX A350s + 33 Route Pairs)
+  useEffect(() => {
+    storageService.loadSnapshot().then((snap) => {
+      setFleet(snap.fleet);
+      setRoutes(snap.routes);
+      setDispatches(snap.dispatches);
+      setLogs(snap.logs);
+      setCustomAirports(snap.customAirports);
+      setIsReady(true);
+    });
+  }, []);
+
+  // Sync Hash Navigation
+  useEffect(() => {
+    const onHashChange = () => setActiveTab(parseTabFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleSelectTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    window.location.hash = `/${tab}`;
+  };
+
+  // Persistence Helpers
+  const updateFleet = (next: Aircraft[]) => {
+    setFleet(next);
+    void storageService.saveFleet(next);
+  };
+
+  const updateRoutes = (next: RoutePair[]) => {
+    setRoutes(next);
+    void storageService.saveRoutes(next);
+  };
+
+  const updateDispatches = (next: DispatchTask[]) => {
+    setDispatches(next);
+    void storageService.saveDispatches(next);
+  };
+
+  const updateLogs = (next: FlightLogEntry[]) => {
+    setLogs(next);
+    void storageService.saveLogs(next);
+  };
+
+  // --- Dispatch Lifecycle Actions ---
+  const handleCreateDispatch = (newTask: DispatchTask) => {
+    const next = [newTask, ...dispatches];
+    updateDispatches(next);
+    setDispatchModalOpen(false);
+    handleSelectTab('dispatch');
+    showToast(
+      `已签派 ${newTask.aircraftReg} 执飞 ${
+        newTask.outbound?.flightNo || newTask.inbound?.flightNo
+      } (${newTask.city})`
+    );
+  };
+
+  const handleDepartOutbound = (
+    taskId: string,
+    atdIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string
+  ) => {
+    const next = dispatches.map((t) => {
+      if (t.id !== taskId || !t.outbound) return t;
+      return {
+        ...t,
+        status: 'OUTBOUND' as const,
+        updatedAtUtc: new Date().toISOString(),
+        outbound: {
+          ...t.outbound,
+          atdUtc: atdIso,
+          routeString: routeString.trim(),
+          airacCycle: airac.trim() || '2612',
+          remarks: remarks.trim(),
+        },
+      };
+    });
+    updateDispatches(next);
+    showToast('去程航班已推出起飞，状态切换为【去程执飞中】');
+  };
+
+  const handleLandOutbound = (
+    taskId: string,
+    ataIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string
+  ) => {
+    const target = dispatches.find((t) => t.id === taskId);
+    if (!target || !target.outbound) return;
+
+    const atdIso = target.outbound.atdUtc || target.outbound.etdUtc;
+    const duration = diffMinutesUtc(atdIso, ataIso);
+    const outstationIcao = target.outbound.arrIcao;
+    const matchedRoute = routes.find((r) => r.id === target.routeId);
+    const estMin = matchedRoute?.estMinutes || 360;
+
+    // 1. Archive Outbound Leg to Flight Logbook
+    const logEntry: FlightLogEntry = {
+      id: `log-${Date.now()}`,
+      dispatchId: target.id,
+      flightNo: target.outbound.flightNo,
+      aircraftReg: target.aircraftReg,
+      aircraftType: target.aircraftType,
+      depIcao: target.outbound.depIcao,
+      arrIcao: outstationIcao,
+      city: target.city,
+      airacCycle: airac.trim() || target.outbound.airacCycle || '2612',
+      routeString: routeString.trim(),
+      atdUtc: atdIso,
+      ataUtc: ataIso,
+      durationMinutes: duration,
+      remarks: remarks.trim(),
+      createdAtUtc: new Date().toISOString(),
+    };
+    updateLogs([logEntry, ...logs]);
+
+    // 2. Update Aircraft Fleet Hours, Cycles & Outstation Parked Location
+    const nextFleet = fleet.map((ac) =>
+      ac.registration === target.aircraftReg
+        ? {
+            ...ac,
+            currentLocation: outstationIcao,
+            totalMinutes: ac.totalMinutes + duration,
+            totalCycles: ac.totalCycles + 1,
+          }
+        : ac
+    );
+    updateFleet(nextFleet);
+
+    // 3. Transition Task to TURNAROUND (if Round-Trip) or COMPLETED (if One-Way)
+    const isRoundTrip = target.tripType === 'ROUND_TRIP' && Boolean(target.inbound);
+    const nextInboundEtd = addMinutesUtc(ataIso, target.turnaroundMinutes);
+    const nextInboundEta = addMinutesUtc(nextInboundEtd, estMin);
+
+    const nextDispatches = dispatches.map((t) => {
+      if (t.id !== taskId || !t.outbound) return t;
+      return {
+        ...t,
+        status: isRoundTrip ? ('TURNAROUND' as const) : ('COMPLETED' as const),
+        currentParkedIcao: isRoundTrip ? outstationIcao : undefined,
+        updatedAtUtc: new Date().toISOString(),
+        outbound: {
+          ...t.outbound,
+          atdUtc: atdIso,
+          ataUtc: ataIso,
+          flightMinutes: duration,
+          routeString: routeString.trim(),
+          airacCycle: airac.trim() || '2612',
+          remarks: remarks.trim(),
+          loggedId: logEntry.id,
+        },
+        inbound: t.inbound
+          ? {
+              ...t.inbound,
+              etdUtc: nextInboundEtd,
+              etaUtc: nextInboundEta,
+            }
+          : undefined,
+      };
+    });
+    updateDispatches(nextDispatches);
+
+    showToast(
+      isRoundTrip
+        ? `${target.aircraftReg} 已落地 ${outstationIcao}！进入【外站过站中】并自动推算回程时刻`
+        : `${target.outbound.flightNo} 单程任务已完成并归档写入日志`
+    );
+  };
+
+  const handleUpdateTurnaround = (
+    taskId: string,
+    turnaroundMinutes: number,
+    inboundRouteStr: string,
+    inboundAirac: string,
+    inboundRemarks: string
+  ) => {
+    const next = dispatches.map((t) => {
+      if (t.id !== taskId) return t;
+      const matchedRoute = routes.find((r) => r.id === t.routeId);
+      const estMin = matchedRoute?.estMinutes || 360;
+      const baseAta = t.outbound?.ataUtc || new Date().toISOString();
+      const recomputedEtd = addMinutesUtc(baseAta, turnaroundMinutes);
+      const recomputedEta = addMinutesUtc(recomputedEtd, estMin);
+
+      return {
+        ...t,
+        turnaroundMinutes,
+        updatedAtUtc: new Date().toISOString(),
+        inbound: t.inbound
+          ? {
+              ...t.inbound,
+              etdUtc: recomputedEtd,
+              etaUtc: recomputedEta,
+              routeString: inboundRouteStr,
+              airacCycle: inboundAirac || t.inbound.airacCycle,
+              remarks: inboundRemarks,
+            }
+          : undefined,
+      };
+    });
+    updateDispatches(next);
+  };
+
+  const handleDepartInbound = (
+    taskId: string,
+    atdIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string
+  ) => {
+    const next = dispatches.map((t) => {
+      if (t.id !== taskId || !t.inbound) return t;
+      return {
+        ...t,
+        status: 'INBOUND' as const,
+        currentParkedIcao: undefined,
+        updatedAtUtc: new Date().toISOString(),
+        inbound: {
+          ...t.inbound,
+          atdUtc: atdIso,
+          routeString: routeString.trim(),
+          airacCycle: airac.trim() || '2612',
+          remarks: remarks.trim(),
+        },
+      };
+    });
+    updateDispatches(next);
+    showToast('回程航班已起飞返港，状态切换为【回程执飞中】');
+  };
+
+  const handleLandInbound = (
+    taskId: string,
+    ataIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string
+  ) => {
+    const target = dispatches.find((t) => t.id === taskId);
+    if (!target || !target.inbound) return;
+
+    const atdIso = target.inbound.atdUtc || target.inbound.etdUtc;
+    const duration = diffMinutesUtc(atdIso, ataIso);
+    const arrIcao = target.inbound.arrIcao;
+
+    // 1. Archive Inbound Leg to Flight Logbook
+    const logEntry: FlightLogEntry = {
+      id: `log-${Date.now()}`,
+      dispatchId: target.id,
+      flightNo: target.inbound.flightNo,
+      aircraftReg: target.aircraftReg,
+      aircraftType: target.aircraftType,
+      depIcao: target.inbound.depIcao,
+      arrIcao,
+      city: target.city,
+      airacCycle: airac.trim() || target.inbound.airacCycle || '2612',
+      routeString: routeString.trim(),
+      atdUtc: atdIso,
+      ataUtc: ataIso,
+      durationMinutes: duration,
+      remarks: remarks.trim(),
+      createdAtUtc: new Date().toISOString(),
+    };
+    updateLogs([logEntry, ...logs]);
+
+    // 2. Return Aircraft to VHHH & Accumulate Hours/Cycles
+    const nextFleet = fleet.map((ac) =>
+      ac.registration === target.aircraftReg
+        ? {
+            ...ac,
+            currentLocation: arrIcao,
+            totalMinutes: ac.totalMinutes + duration,
+            totalCycles: ac.totalCycles + 1,
+          }
+        : ac
+    );
+    updateFleet(nextFleet);
+
+    // 3. Complete Dispatch Task
+    const nextDispatches = dispatches.map((t) => {
+      if (t.id !== taskId || !t.inbound) return t;
+      return {
+        ...t,
+        status: 'COMPLETED' as const,
+        currentParkedIcao: undefined,
+        updatedAtUtc: new Date().toISOString(),
+        inbound: {
+          ...t.inbound,
+          atdUtc: atdIso,
+          ataUtc: ataIso,
+          flightMinutes: duration,
+          routeString: routeString.trim(),
+          airacCycle: airac.trim() || '2612',
+          remarks: remarks.trim(),
+          loggedId: logEntry.id,
+        },
+      };
+    });
+    updateDispatches(nextDispatches);
+
+    showToast(
+      `欢迎返抵香港 VHHH！${target.inbound.flightNo} 已归档，${target.aircraftReg} 工时已累加`
+    );
+  };
+
+  const handleTerminateAtOutstation = (taskId: string) => {
+    const target = dispatches.find((t) => t.id === taskId);
+    const next = dispatches.map((t) =>
+      t.id === taskId
+        ? {
+            ...t,
+            status: 'COMPLETED' as const,
+            currentParkedIcao: undefined,
+            updatedAtUtc: new Date().toISOString(),
+          }
+        : t
+    );
+    updateDispatches(next);
+    if (target) {
+      showToast(
+        `已在外站完结本次联程任务，${target.aircraftReg} 保持停场于 ${target.outbound?.arrIcao}`
+      );
+    }
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    updateDispatches(dispatches.filter((d) => d.id !== taskId));
+    showToast('签派记录已移除', 'info');
+  };
+
+  // --- Backup & Seed Operations ---
+  const handleExportBackup = async () => {
+    const json = await storageService.exportJsonBackup();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `MyEFB_CPA_Backup_${dateTag}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast('已导出 JSON 完整备份文件');
+  };
+
+  const handleImportBackup = async (file: File) => {
+    try {
+      const text = await file.text();
+      const hydrated = await storageService.importJsonBackup(text);
+      setFleet(hydrated.fleet);
+      setRoutes(hydrated.routes);
+      setDispatches(hydrated.dispatches);
+      setLogs(hydrated.logs);
+      setCustomAirports(hydrated.customAirports);
+      showToast(
+        `备份导入成功：${hydrated.fleet.length} 架飞机、${hydrated.routes.length} 组航线、${hydrated.logs.length} 条日志`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '导入 JSON 失败';
+      window.alert(msg);
+    }
+  };
+
+  const handleResetSeed = async () => {
+    const ok = window.confirm(
+      '确定重置为初始出厂种子数据吗？这将清空本地执飞任务与飞行日志，并恢复 49 架国泰 A350（全员在 VHHH）与 33 组往返航线。建议先导出 JSON 备份。'
+    );
+    if (!ok) return;
+    const fresh = await storageService.resetToFactorySeed();
+    setFleet(fresh.fleet);
+    setRoutes(fresh.routes);
+    setDispatches(fresh.dispatches);
+    setLogs(fresh.logs);
+    setCustomAirports(fresh.customAirports);
+    showToast('已恢复初始种子数据（49 架 A350 均驻港 VHHH + 33 组航线）', 'info');
+  };
+
+  if (!isReady) {
+    return (
+      <div className="min-h-screen bg-[#0B0F19] flex items-center justify-center font-mono text-sm text-[#38BDF8]">
+        INITIALIZING CPA EFB AVIONICS...
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0B0F19] efb-grid-bg text-slate-100 flex flex-col">
+      <HeaderBar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        dispatches={dispatches}
+        routesCount={routes.length}
+        fleetCount={fleet.length}
+        logsCount={logs.length}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+        onResetSeed={handleResetSeed}
+      />
+
+      {/* Main Content Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        {activeTab === 'dispatch' && (
+          <DispatchView
+            dispatches={dispatches}
+            routes={routes}
+            customAirports={customAirports}
+            onOpenNewDispatch={() => {
+              setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);
+              setModalTripType('ROUND_TRIP');
+              setModalAircraftReg(undefined);
+              setDispatchModalOpen(true);
+            }}
+            onGoToRoutes={() => handleSelectTab('routes')}
+            onDepartOutbound={handleDepartOutbound}
+            onLandOutbound={handleLandOutbound}
+            onUpdateTurnaround={handleUpdateTurnaround}
+            onDepartInbound={handleDepartInbound}
+            onLandInbound={handleLandInbound}
+            onTerminateAtOutstation={handleTerminateAtOutstation}
+            onDeleteTask={handleDeleteTask}
+          />
+        )}
+
+        {activeTab === 'routes' && (
+          <RoutesView
+            routes={routes}
+            customAirports={customAirports}
+            onDispatchRoute={(route, tripType) => {
+              setModalRoute(route);
+              setModalTripType(tripType);
+              setModalAircraftReg(undefined);
+              setDispatchModalOpen(true);
+            }}
+            onAddRoute={(newRoute, airportMeta) => {
+              updateRoutes([newRoute, ...routes]);
+              const nextAirports = { ...customAirports, [airportMeta.icao]: airportMeta };
+              setCustomAirports(nextAirports);
+              void storageService.saveCustomAirports(nextAirports);
+              showToast(`已新增自定义航线 ${newRoute.outboundFlightNo}/${newRoute.inboundFlightNo} (${newRoute.city})`);
+            }}
+          />
+        )}
+
+        {activeTab === 'fleet' && (
+          <FleetView
+            fleet={fleet}
+            customAirports={customAirports}
+            onDispatchWithAircraft={(registration) => {
+              setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);
+              setModalTripType('ROUND_TRIP');
+              setModalAircraftReg(registration);
+              setDispatchModalOpen(true);
+            }}
+            onAddAircraft={(ac) => {
+              updateFleet([...fleet, ac]);
+              showToast(`已将 ${ac.registration} (${ac.type}) 加入国泰机队库`);
+            }}
+            onRepositionAircraft={(registration, newIcao) => {
+              updateFleet(
+                fleet.map((ac) =>
+                  ac.registration === registration
+                    ? { ...ac, currentLocation: newIcao }
+                    : ac
+                )
+              );
+              showToast(`${registration} 停场位置已更新为 ${newIcao}`, 'info');
+            }}
+          />
+        )}
+
+        {activeTab === 'logbook' && (
+          <LogbookView
+            logs={logs}
+            fleet={fleet}
+            routes={routes}
+            customAirports={customAirports}
+            onManualAddLog={(entry, syncFleetStats) => {
+              updateLogs([entry, ...logs]);
+              if (syncFleetStats) {
+                updateFleet(
+                  fleet.map((ac) =>
+                    ac.registration === entry.aircraftReg
+                      ? {
+                          ...ac,
+                          currentLocation: entry.arrIcao,
+                          totalMinutes: ac.totalMinutes + entry.durationMinutes,
+                          totalCycles: ac.totalCycles + 1,
+                        }
+                      : ac
+                  )
+                );
+              }
+              showToast(`已归档航班 ${entry.flightNo} (AIRAC ${entry.airacCycle})`);
+            }}
+            onDeleteLog={(logId) => {
+              updateLogs(logs.filter((l) => l.id !== logId));
+              showToast('已移除该条飞行日志', 'info');
+            }}
+          />
+        )}
+      </main>
+
+      {/* Footer Status Strip */}
+      <footer className="border-t border-slate-800/80 bg-[#0B0F19]/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 font-mono">
+          <span>MyEFB v0.1.0 · CATHAY PACIFIC A350 OPERATIONS</span>
+          <span>
+            ALL TIMESTAMPS STORED IN UTC · FLEET: {fleet.length} · ROUTES: {routes.length} PAIRS ({routes.length * 2} FLIGHTS)
+          </span>
+        </div>
+      </footer>
+
+      {/* Dispatch Creation Modal */}
+      {dispatchModalOpen && (
+        <DispatchModal
+          routes={routes}
+          fleet={fleet}
+          customAirports={customAirports}
+          initialRoute={modalRoute}
+          initialTripType={modalTripType}
+          initialAircraftReg={modalAircraftReg}
+          onClose={() => setDispatchModalOpen(false)}
+          onCreateDispatch={handleCreateDispatch}
+        />
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-[#111827] border border-[#38BDF8]/50 shadow-2xl flex items-center gap-2.5 text-xs text-white">
+          {toast.tone === 'info' ? (
+            <Info className="w-4 h-4 text-[#38BDF8] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
