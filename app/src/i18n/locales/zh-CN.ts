@@ -10,6 +10,10 @@ export const zhCN = {
     routes: '航线蓝图库',
     fleet: '机队统计中心',
     logbook: '历史飞行日志',
+    mobileDispatch: '签派',
+    mobileRoutes: '航线',
+    mobileFleet: '机队',
+    mobileLogbook: '日志',
   },
   header: {
     outstationAlert: '外站过站停靠中',
@@ -50,7 +54,7 @@ export const zhCN = {
     routeCountUnit: '条航线',
   },
   dispatch: {
-    title: '签派与过站看板 · Dispatch & Turnaround Board',
+    title: '签派与过站看板',
     subtitle: '追踪多日跨洋联程状态、锁定外站实际落地时刻（ATA），自动推算次日建议登机与回程起飞时刻',
     pickFromRoutes: '从航线库选线',
     newDispatch: '新建签派任务',
@@ -78,7 +82,7 @@ export const zhCN = {
     },
   },
   routes: {
-    title: '航线蓝图库 · Route Network',
+    title: '航线蓝图库',
     baseLabel: '当前基地',
     pairsLabel: '组往返航线',
     legsLabel: '个单程航班',
@@ -93,7 +97,7 @@ export const zhCN = {
     greatCircleAuto: '自动计算大圆距离',
   },
   fleet: {
-    title: '机队与工时统计中心 · Fleet & Stats',
+    title: '机队与工时中心',
     subtitle: '实时追踪多航司机队注册号停场位置、累计飞行小时与起降架次',
     addAircraftBtn: '扩展注册号 (B787/B77W/A35K...)',
     totalHours: '机长累计总飞行时长',
@@ -115,9 +119,10 @@ export const zhCN = {
     accHours: '累计执飞时长',
     accCycles: '完成起降架次',
     assignFlight: '指派执飞',
+    viewAircraftLogs: '查看执飞日志',
   },
   logbook: {
-    title: '历史飞行日志与多版本航路归档 · Flight Logbook',
+    title: '历史飞行日志',
     subtitle: '每次落地独立归档当次 AIRAC 周期、完整航路字符串、备降场与运行备注',
     manualAddBtn: '手动补录历史航班',
     airacFilterLabel: 'AIRAC 版本',
@@ -133,7 +138,12 @@ export const zhCN = {
     filterRouteLabel: '航线',
     filterDepLabel: '起点',
     filterArrLabel: '降落',
+    filterAircraftLabel: '机号',
     clearMapFilter: '清除筛选',
+    editLogBtn: '编辑',
+    editModalTitle: '编辑已归档飞行日志',
+    editTimeNote: '注：为保证机队累计工时统计准确，起降时间与飞行小时数不在此处直接修改；如需修正工时请核对后补录。',
+    saveEditBtn: '保存修改',
   },
   map: {
     title: '全球航线统计地图 · Flight Map Overview',

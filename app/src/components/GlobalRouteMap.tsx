@@ -69,6 +69,18 @@ interface AirportNodeDatum {
 
 const SVG_WIDTH = 1000;
 const SVG_HEIGHT = 480;
+const MAP_COLLAPSED_STORAGE_KEY = 'myefb_map_collapsed_v2';
+
+function getInitialMapCollapsed(): boolean {
+  try {
+    const saved = window.localStorage.getItem(MAP_COLLAPSED_STORAGE_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+    return window.innerWidth < 768;
+  } catch {
+    return false;
+  }
+}
 
 export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   profile,
@@ -83,7 +95,18 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   onSelectAirportInRoutes,
 }) => {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => getInitialMapCollapsed());
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(MAP_COLLAPSED_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   // Default blueprint overlay ON when user has no logs yet so the map looks rich immediately
   const [showBlueprint, setShowBlueprint] = useState<boolean>(() => logs.length === 0);
   // Default false: page scroll takes priority; user can unlock map zoom or hold Ctrl/Cmd
@@ -468,7 +491,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
 
           <button
             type="button"
-            onClick={() => setCollapsed((prev) => !prev)}
+            onClick={toggleCollapsed}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 transition"
           >
             {collapsed ? (
@@ -691,8 +714,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
             </div>
           )}
 
-          {/* Legend Strip & Scroll Hint (Bottom Left) */}
-          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0B0F19]/85 backdrop-blur border border-slate-800 text-[11px] text-slate-300 max-w-[65%]">
+          {/* Desktop Legend Strip & Scroll Hint (Bottom Left, >= 640px) */}
+          <div className="hidden sm:flex absolute bottom-3 left-3 flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0B0F19]/85 backdrop-blur border border-slate-800 text-[11px] text-slate-300 max-w-[65%]">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 bg-[#38BDF8] rounded" />
               <span>{t.map.legendFlown}</span>
@@ -834,6 +857,26 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                 </button>
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Legend Strip (< 640px, placed neatly below canvas to avoid crowding zoom buttons) */}
+      {!collapsed && (
+        <div className="sm:hidden px-3 py-2 bg-[#0B0F19]/90 border-t border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 bg-[#38BDF8] rounded" />
+            <span>{t.map.legendFlown}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-0.5 border-b-2 border-dashed border-amber-400" />
+            <span>{t.map.legendActive}</span>
+          </span>
+          {showBlueprint && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 border-b border-dashed border-sky-300/60" />
+              <span>{t.map.legendBlueprint}</span>
+            </span>
           )}
         </div>
       )}

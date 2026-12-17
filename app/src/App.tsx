@@ -892,6 +892,10 @@ export const App: React.FC = () => {
               setModalAircraftReg(registration);
               setDispatchModalOpen(true);
             }}
+            onViewAircraftLogs={(registration) => {
+              setLogbookMapFilter({ mode: 'aircraft', aircraftReg: registration });
+              handleSelectTab('logbook');
+            }}
             onAddAircraft={(ac) => {
               updateFleet([...fleet, ac]);
               showToast(`已将 ${ac.registration} (${ac.type}) 加入国泰机队库`);
@@ -934,6 +938,10 @@ export const App: React.FC = () => {
                 );
               }
               showToast(`已归档航班 ${entry.flightNo} (AIRAC ${entry.airacCycle})`);
+            }}
+            onEditLog={(updated) => {
+              updateLogs(logs.map((l) => (l.id === updated.id ? updated : l)));
+              showToast(`已保存 ${updated.flightNo} 日志修改`);
             }}
             onDeleteLog={(logId) => {
               updateLogs(logs.filter((l) => l.id !== logId));
@@ -1016,6 +1024,7 @@ export const App: React.FC = () => {
         <DispatchModal
           routes={routes}
           fleet={fleet}
+          logs={logs}
           customAirports={customAirports}
           initialRoute={modalRoute}
           initialTripType={modalTripType}

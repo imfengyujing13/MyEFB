@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  BookOpen,
   Clock,
   MapPin,
   Plane,
@@ -20,6 +21,7 @@ interface FleetViewProps {
   activeRegistrations: string[];
   customAirports: Record<string, AirportMeta>;
   onDispatchWithAircraft: (registration: string) => void;
+  onViewAircraftLogs: (registration: string) => void;
   onAddAircraft: (aircraft: Aircraft) => void;
   onRepositionAircraft: (registration: string, newIcao: string) => void;
 }
@@ -43,6 +45,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
   activeRegistrations,
   customAirports,
   onDispatchWithAircraft,
+  onViewAircraftLogs,
   onAddAircraft,
   onRepositionAircraft,
 }) => {
@@ -498,17 +501,27 @@ export const FleetView: React.FC<FleetViewProps> = ({
                 </div>
               </div>
 
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-500 truncate">
+              <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+                <span className="text-[11px] text-slate-500 truncate min-w-0">
                   {ac.notes || 'CPA 现役机队'}
                 </span>
-                <button
-                  onClick={() => onDispatchWithAircraft(ac.registration)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006564]/35 hover:bg-[#006564] text-[11px] font-medium text-emerald-200 hover:text-white border border-[#006564]/80 transition shrink-0"
-                >
-                  <Send className="w-3 h-3" />
-                  <span>{t.fleet.assignFlight}</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => onViewAircraftLogs(ac.registration)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-200 border border-slate-700 transition"
+                    title={t.fleet.viewAircraftLogs}
+                  >
+                    <BookOpen className="w-3 h-3 text-[#38BDF8]" />
+                    <span>{t.fleet.viewAircraftLogs}</span>
+                  </button>
+                  <button
+                    onClick={() => onDispatchWithAircraft(ac.registration)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006564]/35 hover:bg-[#006564] text-[11px] font-medium text-emerald-200 hover:text-white border border-[#006564]/80 transition"
+                  >
+                    <Send className="w-3 h-3" />
+                    <span>{t.fleet.assignFlight}</span>
+                  </button>
+                </div>
               </div>
             </div>
           );

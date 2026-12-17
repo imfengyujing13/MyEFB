@@ -132,9 +132,10 @@ export interface FlightLogEntry {
 }
 
 export interface LogbookFilterPreset {
-  mode: 'route' | 'departure' | 'arrival';
+  mode: 'route' | 'departure' | 'arrival' | 'aircraft';
   depIcao?: string;
   arrIcao?: string;
+  aircraftReg?: string;
 }
 
 export interface EfbSnapshot {

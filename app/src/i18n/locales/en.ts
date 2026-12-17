@@ -12,6 +12,10 @@ export const en: TranslationDict = {
     routes: 'Route Network',
     fleet: 'Fleet Center',
     logbook: 'Flight Logbook',
+    mobileDispatch: 'Dispatch',
+    mobileRoutes: 'Routes',
+    mobileFleet: 'Fleet',
+    mobileLogbook: 'Logbook',
   },
   header: {
     outstationAlert: 'Outstation Turnaround',
@@ -117,6 +121,7 @@ export const en: TranslationDict = {
     accHours: 'Total Hours',
     accCycles: 'Total Cycles',
     assignFlight: 'Dispatch',
+    viewAircraftLogs: 'View Logs',
   },
   logbook: {
     title: 'Flight Logbook & Route Versions',
@@ -135,7 +140,12 @@ export const en: TranslationDict = {
     filterRouteLabel: 'Route',
     filterDepLabel: 'Origin',
     filterArrLabel: 'Arrival',
+    filterAircraftLabel: 'Aircraft',
     clearMapFilter: 'Clear Filter',
+    editLogBtn: 'Edit',
+    editModalTitle: 'Edit Archived Flight Log',
+    editTimeNote: 'Note: Departure/arrival timestamps and flight hours are locked here to preserve fleet hour totals.',
+    saveEditBtn: 'Save Changes',
   },
   map: {
     title: 'Global Flight Map Overview',

@@ -90,10 +90,18 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const activeDispatches = dispatches.filter((d) => d.status !== 'COMPLETED');
   const turnaroundTasks = activeDispatches.filter((d) => d.status === 'TURNAROUND');
 
-  const navItems: { id: NavTab; label: string; sub: string; badge?: number; icon: React.ReactNode }[] = [
+  const navItems: {
+    id: NavTab;
+    label: string;
+    mobileLabel: string;
+    sub: string;
+    badge?: number;
+    icon: React.ReactNode;
+  }[] = [
     {
       id: 'dispatch',
       label: t.nav.dispatch,
+      mobileLabel: t.nav.mobileDispatch,
       sub: 'DISPATCH',
       badge: activeDispatches.length || undefined,
       icon: <Radio className="w-4 h-4" />,
@@ -101,6 +109,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     {
       id: 'routes',
       label: t.nav.routes,
+      mobileLabel: t.nav.mobileRoutes,
       sub: 'ROUTES',
       badge: routesCount,
       icon: <Compass className="w-4 h-4" />,
@@ -108,6 +117,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     {
       id: 'fleet',
       label: t.nav.fleet,
+      mobileLabel: t.nav.mobileFleet,
       sub: 'FLEET',
       badge: fleetCount,
       icon: <Plane className="w-4 h-4" />,
@@ -115,6 +125,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     {
       id: 'logbook',
       label: t.nav.logbook,
+      mobileLabel: t.nav.mobileLogbook,
       sub: 'LOGBOOK',
       badge: logsCount || undefined,
       icon: <BookOpen className="w-4 h-4" />,
@@ -134,41 +145,64 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     <>
       <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0B0F19]/95 backdrop-blur-md pt-[env(safe-area-inset-top)]">
         {/* Top Instrument Strip */}
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-3">
-          {/* Brand & Active Airline / Hub */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-[#38BDF8]/30 flex items-center justify-center shadow-lg shrink-0"
-              style={{
-                background: `linear-gradient(135deg, ${profile.themeAccent || '#006564'}, #0B0F19)`,
-              }}
-            >
-              <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-white -rotate-45" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="font-bold tracking-tight text-white text-sm sm:text-lg">
-                  MyEFB
-                </span>
-                <button
-                  onClick={onOpenHubModal}
-                  title={t.hubModal.title}
-                  className="inline-flex items-center gap-1 font-mono text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded bg-[#006564]/30 hover:bg-[#006564]/50 text-[#38BDF8] border border-[#006564]/70 transition truncate"
-                >
-                  <Building2 className="w-3 h-3 hidden sm:inline shrink-0" />
-                  <span>
-                    {profile.callsignPrefix}·{profile.homeBase}
-                  </span>
-                  <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
-                </button>
-                <span className="hidden lg:inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
-                  AIRAC 2612
-                </span>
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2 md:gap-3">
+          {/* Row 1 (Mobile) / Left (Desktop): Brand + Hub Badge + Mobile Menu */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div
+                className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl border border-[#38BDF8]/30 flex items-center justify-center shadow-lg shrink-0"
+                style={{
+                  background: `linear-gradient(135deg, ${profile.themeAccent || '#006564'}, #0B0F19)`,
+                }}
+              >
+                <Plane className="w-4 h-4 sm:w-5 sm:h-5 text-white -rotate-45" />
               </div>
-              <p className="text-xs text-slate-400 hidden sm:block truncate">
-                {profile.airlineName} · {t.app.subtitle}
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold tracking-tight text-white text-base sm:text-lg shrink-0">
+                    MyEFB
+                  </span>
+                  <button
+                    onClick={onOpenHubModal}
+                    title={t.hubModal.title}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#006564]/30 hover:bg-[#006564]/50 text-[#38BDF8] border border-[#006564]/70 transition whitespace-nowrap shrink-0"
+                  >
+                    <Building2 className="w-3 h-3 hidden sm:inline shrink-0" />
+                    <span>
+                      {profile.callsignPrefix} · {profile.homeBase}
+                    </span>
+                    <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
+                  </button>
+                  <span className="hidden lg:inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 shrink-0">
+                    AIRAC 2612
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 hidden sm:block truncate">
+                  {profile.airlineName} · {t.app.subtitle}
+                </p>
+              </div>
             </div>
+
+            {/* Mobile Compact Menu Button (< 768px) */}
+            <button
+              type="button"
+              onClick={() => setShowMobileMenu(true)}
+              className="md:hidden flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111827] border border-slate-700/80 text-xs text-slate-200 shrink-0"
+              aria-label={t.header.menuLabel}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  syncStatus === 'synced'
+                    ? 'bg-emerald-400'
+                    : syncStatus === 'syncing'
+                    ? 'bg-[#38BDF8] animate-pulse'
+                    : syncStatus === 'error'
+                    ? 'bg-red-400'
+                    : 'bg-slate-500'
+                }`}
+              />
+              <Menu className="w-4 h-4 text-[#38BDF8]" />
+            </button>
           </div>
 
           {/* Center Alert: Outstation Turnaround Pill (Desktop/Tablet) */}
@@ -190,15 +224,15 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </button>
           )}
 
-          {/* Right Clocks, Desktop Controls & Mobile Menu */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Row 2 (Mobile) / Right (Desktop): Dual Aviation Clock & Desktop Controls */}
+          <div className="flex items-center justify-between md:justify-end gap-2 shrink-0">
             {/* Dual Aviation Clock */}
-            <div className="relative flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#111827] border border-slate-800">
-              <div className="text-right">
-                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-mono">
+            <div className="relative w-full md:w-auto flex items-center justify-between md:justify-start gap-2.5 px-3 py-1.5 rounded-lg bg-[#111827] border border-slate-800">
+              <div className="text-left md:text-right">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono">
                   UTC <span className="hidden sm:inline">· {utcDateStr}</span>
                 </div>
-                <div className="font-mono text-xs sm:text-base font-bold text-[#38BDF8] leading-tight">
+                <div className="font-mono tabular-nums text-xs sm:text-base font-bold text-[#38BDF8] leading-tight">
                   {utcTimeStr}
                 </div>
               </div>
@@ -210,15 +244,15 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 type="button"
                 onClick={() => setShowClockSearch((prev) => !prev)}
                 title={t.header.localClockHint}
-                className="text-right hover:bg-slate-800/70 rounded px-1 py-0.5 -my-0.5 transition group"
+                className="text-right hover:bg-slate-800/70 rounded px-1.5 py-0.5 -my-0.5 transition group"
               >
-                <div className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 font-mono flex items-center justify-end gap-1">
-                  <Globe2 className="w-2.5 h-2.5 text-emerald-400 hidden sm:inline" />
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono flex items-center justify-end gap-1">
+                  <Globe2 className="w-2.5 h-2.5 text-emerald-400" />
                   <span className="text-slate-200 font-semibold">{clockIcao}</span>
                   <span className="hidden sm:inline">({clockLocal.offsetLabel})</span>
                   <ChevronDown className="w-2.5 h-2.5 text-slate-500 group-hover:text-slate-300" />
                 </div>
-                <div className="font-mono text-xs sm:text-sm font-semibold text-emerald-400 leading-tight">
+                <div className="font-mono tabular-nums text-xs sm:text-sm font-semibold text-emerald-400 leading-tight">
                   {clockLocal.timeShort} LT
                 </div>
               </button>
@@ -423,27 +457,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               </div>
             </div>
 
-            {/* Mobile Compact Menu Button (< 768px) */}
-            <button
-              type="button"
-              onClick={() => setShowMobileMenu(true)}
-              className="md:hidden flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#111827] border border-slate-700/80 text-xs text-slate-200"
-              aria-label={t.header.menuLabel}
-            >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
-                  syncStatus === 'synced'
-                    ? 'bg-emerald-400'
-                    : syncStatus === 'syncing'
-                    ? 'bg-[#38BDF8] animate-pulse'
-                    : syncStatus === 'error'
-                    ? 'bg-red-400'
-                    : 'bg-slate-500'
-                }`}
-              />
-              <Menu className="w-4 h-4 text-[#38BDF8]" />
-            </button>
-
             <input
               ref={fileInputRef}
               type="file"
@@ -515,7 +528,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     </span>
                   )}
                 </div>
-                <span className="truncate max-w-[76px]">{item.sub}</span>
+                <span className="truncate max-w-[76px]">{item.mobileLabel}</span>
               </button>
             );
           })}

@@ -4,6 +4,29 @@
 
 ---
 
+## [P06 移动端顶栏修复与高 ROI 飞友体验优化完成] 2026-12-17 22:45 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档任务指令至 `docs/prompts/P06_mobile_header_and_high_roi_ux.md`。
+  2. 修复 iPhone 窄屏顶栏层叠截断（`HeaderBar.tsx`）：`< 768px` 升级为两行布局（第 1 行精简图标 + `MyEFB` + `shrink-0` 完整基地航司徽章 + 同步圆点 + 菜单按钮；第 2 行全宽 `tabular-nums` 双时钟条），桌面端保持单行不变。
+  3. 移动端首屏精简与语言统一：底部 Tab 栏严格按当前 i18n 显示（`签派 / 航线 / 机队 / 日志` vs `Dispatch / Routes / Fleet / Logbook`），主标题瘦身防折行；`GlobalRouteMap.tsx` 在 `< 640px` 将图例移至画布下方防拥挤，并用 `localStorage` 记忆折叠状态（未设置时 `< 768px` 默认折叠）。
+  4. 落地 `ux_audit_v2.md` 高 ROI 项：
+     - **机队跳转日志（ROI #1）**：`FleetView` 每架飞机卡片新增「查看执飞日志」按钮，直达 `LogbookView` 并按 `aircraftReg` 过滤展示可一键清除的 `机号: B-LXS` 标签。
+     - **历史日志编辑（ROI #2）**：`LogbookView` 每条日志新增「编辑」按钮与编辑弹窗，支持修改 `Route String`、`RouteTag`、`ALTN`、`AIRAC` 与备注（锁定起降时间与工时防止累计误差），保存后自动触发防抖云同步。
+     - **签派快速复用（ROI #5）**：`DispatchModal` 新增「复用上次同航线航路」按钮与单程模式「交换去/回程」按钮。
+     - **Vite 构建分包（ROI #7）**：`app/vite.config.ts` 配置 `manualChunks`，拆分 `airports-db`、`map-vendor` 与 `supabase-vendor`，主包降至 399.46 KB（gzip 109.72 KB）。
+- **新增/修改文件列表**：
+  - `docs/prompts/P06_mobile_header_and_high_roi_ux.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/vite.config.ts`, `app/src/types/efb.ts`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+  - `app/src/components/HeaderBar.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/FleetView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/DispatchModal.tsx`
+- **校验与安全检查结果**：
+  - `git grep` 安全检索确认零真实密钥或项目 URL 被跟踪。
+  - 复测 `VHHHYBCS01.fpl` 与 `VHHHYBCS_M24_16Dec26.pln` 解析器断言全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过，chunk 拆分生效。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 自动部署，iPhone PWA 实机即可验收两行顶栏、地图默认折叠与各项高 ROI 功能。
+
 ## [Phase 2 UX 打磨与移动端适配完成] 2026-12-17 19:26 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

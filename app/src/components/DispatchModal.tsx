@@ -1,10 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarClock, Plane, Send, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  CalendarClock,
+  History,
+  Plane,
+  Send,
+  X,
+} from 'lucide-react';
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
   Aircraft,
   AirportMeta,
   DispatchTask,
+  FlightLogEntry,
   RoutePair,
   RouteTag,
   TripType,
@@ -27,6 +36,7 @@ import { FlightPlanDropzone } from './FlightPlanDropzone';
 interface DispatchModalProps {
   routes: RoutePair[];
   fleet: Aircraft[];
+  logs: FlightLogEntry[];
   customAirports: Record<string, AirportMeta>;
   initialRoute?: RoutePair | null;
   initialTripType?: TripType;
@@ -46,6 +56,7 @@ const TURNAROUND_PRESETS = [
 export const DispatchModal: React.FC<DispatchModalProps> = ({
   routes,
   fleet,
+  logs,
   customAirports,
   initialRoute,
   initialTripType = 'ROUND_TRIP',
@@ -131,6 +142,49 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     () => Array.from(new Set(fleet.map((f) => f.type))),
     [fleet]
   );
+
+  const latestOutboundLog = useMemo(() => {
+    if (!selectedRoute) return undefined;
+    return [...logs]
+      .sort((a, b) => new Date(b.ataUtc).getTime() - new Date(a.ataUtc).getTime())
+      .find(
+        (l) =>
+          l.routeString &&
+          ((l.depIcao === selectedRoute.hubIcao && l.arrIcao === selectedRoute.destIcao) ||
+            l.flightNo === selectedRoute.outboundFlightNo)
+      );
+  }, [logs, selectedRoute]);
+
+  const latestInboundLog = useMemo(() => {
+    if (!selectedRoute) return undefined;
+    return [...logs]
+      .sort((a, b) => new Date(b.ataUtc).getTime() - new Date(a.ataUtc).getTime())
+      .find(
+        (l) =>
+          l.routeString &&
+          ((l.depIcao === selectedRoute.destIcao && l.arrIcao === selectedRoute.hubIcao) ||
+            l.flightNo === selectedRoute.inboundFlightNo)
+      );
+  }, [logs, selectedRoute]);
+
+  const handleReusePreviousRoute = () => {
+    const targetLog = tripType === 'ONE_WAY_IN' ? latestInboundLog || latestOutboundLog : latestOutboundLog || latestInboundLog;
+    if (!targetLog) return;
+    if (latestOutboundLog && tripType !== 'ONE_WAY_IN') {
+      setOutboundRouteStr(latestOutboundLog.routeString);
+    }
+    if (latestInboundLog && tripType !== 'ONE_WAY_OUT') {
+      setInboundRouteStr(latestInboundLog.routeString);
+    }
+    if (tripType === 'ONE_WAY_IN' && latestInboundLog) {
+      setInboundRouteStr(latestInboundLog.routeString);
+    }
+    if (targetLog.airacCycle) setAiracCycle(targetLog.airacCycle);
+    if (targetLog.altnIcao) setAltnIcao(targetLog.altnIcao);
+    setRouteMatchHint(
+      `已复用历史航路 (${targetLog.flightNo} · AIRAC ${targetLog.airacCycle})`
+    );
+  };
 
   if (!selectedRoute) return null;
 
@@ -331,9 +385,25 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
 
           {/* 2. Trip Type */}
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">
-              任务类型 (Dispatch Mode)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-medium text-slate-300">
+                任务类型 (Dispatch Mode)
+              </label>
+              {(tripType === 'ONE_WAY_OUT' || tripType === 'ONE_WAY_IN') && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTripType((prev) =>
+                      prev === 'ONE_WAY_OUT' ? 'ONE_WAY_IN' : 'ONE_WAY_OUT'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-[#38BDF8] transition"
+                >
+                  <ArrowLeftRight className="w-3 h-3" />
+                  <span>交换去/回程</span>
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-3 gap-2">
               {[
                 {
@@ -528,6 +598,23 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
 
           {/* 5. Optional Route String & Remarks */}
           <div className="space-y-3">
+            {(latestOutboundLog || latestInboundLog) && (
+              <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#006564]/20 border border-[#006564]/50 text-xs">
+                <span className="text-slate-300 font-mono text-[11px]">
+                  历史库有同航线航路记录 (AIRAC{' '}
+                  {(latestOutboundLog || latestInboundLog)?.airacCycle})
+                </span>
+                <button
+                  type="button"
+                  onClick={handleReusePreviousRoute}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#006564] hover:bg-[#008987] text-[11px] font-semibold text-white transition"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>复用上次同航线航路</span>
+                </button>
+              </div>
+            )}
+
             {tripType !== 'ONE_WAY_IN' && (
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
