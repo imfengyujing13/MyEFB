@@ -9,12 +9,18 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { BASE_HUB_IATA, BASE_HUB_ICAO, REGIONS } from '../data/seedData';
-import { AirportMeta, Region, RoutePair, TripType } from '../types/efb';
-import { formatAirportLocal } from '../utils/timeUtils';
+import { REGIONS } from '../data/seedData';
+import { useI18n } from '../i18n/I18nContext';
+import { AirportMeta, PilotProfile, Region, RoutePair, TripType } from '../types/efb';
+import {
+  calculateGreatCircleNm,
+  formatAirportLocal,
+  resolveAirportMeta,
+} from '../utils/timeUtils';
 
 interface RoutesViewProps {
   routes: RoutePair[];
+  profile: PilotProfile;
   customAirports: Record<string, AirportMeta>;
   onDispatchRoute: (route: RoutePair, tripType: TripType) => void;
   onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
@@ -41,13 +47,17 @@ const COMMON_TIMEZONES = [
 
 export const RoutesView: React.FC<RoutesViewProps> = ({
   routes,
+  profile,
   customAirports,
   onDispatchRoute,
   onAddRoute,
 }) => {
+  const { t } = useI18n();
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+
+  const hubMeta = resolveAirportMeta(profile.homeBase, customAirports);
 
   // Add Route Form State
   const [region, setRegion] = useState<Region>('欧洲');
@@ -55,20 +65,45 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [destIcao, setDestIcao] = useState<string>('');
   const [destIata, setDestIata] = useState<string>('');
   const [destTimezone, setDestTimezone] = useState<string>('Europe/London');
-  const [outboundNo, setOutboundNo] = useState<string>('CX');
-  const [inboundNo, setInboundNo] = useState<string>('CX');
+  const [outboundNo, setOutboundNo] = useState<string>(profile.callsignPrefix || 'CX');
+  const [inboundNo, setInboundNo] = useState<string>(profile.callsignPrefix || 'CX');
   const [distanceNm, setDistanceNm] = useState<number>(5000);
   const [estTimeStr, setEstTimeStr] = useState<string>('12h30–13h30');
   const [estHours, setEstHours] = useState<number>(13);
   const [notes, setNotes] = useState<string>('');
 
+  const handleDestIcaoChange = (val: string) => {
+    const clean = val.toUpperCase();
+    setDestIcao(clean);
+    if (clean.length === 4) {
+      const meta = resolveAirportMeta(clean, customAirports);
+      if (meta.iata) setDestIata(meta.iata);
+      if (meta.city && meta.city !== clean) setCity(meta.city);
+      if (meta.timezone) setDestTimezone(meta.timezone);
+      const gcNm = calculateGreatCircleNm(profile.homeBase, clean, customAirports);
+      if (gcNm !== null) {
+        setDistanceNm(gcNm);
+        const estH = Number((gcNm / 460 + 0.5).toFixed(1));
+        setEstHours(estH);
+        const h = Math.floor(estH);
+        const m = Math.round((estH - h) * 60);
+        setEstTimeStr(`${String(h).padStart(2, '0')}h${String(m).padStart(2, '0')}`);
+      }
+    }
+  };
+
+  const activeRegions = useMemo(() => {
+    const allRegs: Region[] = [...REGIONS, '中东', '大中华', '南美', '自定义'];
+    return allRegs.filter((reg) => routes.some((r) => r.region === reg));
+  }, [routes]);
+
   const regionCounts = useMemo(() => {
     const counts: Record<string, number> = { ALL: routes.length };
-    for (const r of REGIONS) {
+    for (const r of activeRegions) {
       counts[r] = routes.filter((item) => item.region === r).length;
     }
     return counts;
-  }, [routes]);
+  }, [routes, activeRegions]);
 
   const filteredRoutes = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
@@ -96,11 +131,12 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     if (!cleanIcao || !cleanCity) return;
 
     const newRoute: RoutePair = {
-      id: `cx-custom-${cleanIcao.toLowerCase()}-${Date.now()}`,
+      id: `${profile.airlineIcao.toLowerCase()}-custom-${cleanIcao.toLowerCase()}-${Date.now()}`,
+      airlineIcao: profile.airlineIcao,
       region,
       city: cleanCity,
-      hubIcao: BASE_HUB_ICAO,
-      hubIata: BASE_HUB_IATA,
+      hubIcao: hubMeta.icao,
+      hubIata: hubMeta.iata,
       destIcao: cleanIcao,
       destIata: cleanIata,
       destTimezone,
@@ -136,12 +172,12 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            国泰航线蓝图库 · CPA Route Network
+            {t.routes.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            基地 <span className="font-mono text-[#38BDF8]">VHHH (HKG)</span> · 共收录{' '}
-            <span className="font-mono text-white font-semibold">{routes.length}</span> 组往返航线（
-            <span className="font-mono text-white font-semibold">{routes.length * 2}</span> 个单程航班）
+            {t.routes.baseLabel} <span className="font-mono text-[#38BDF8]">{hubMeta.icao} ({hubMeta.iata})</span> ·{' '}
+            <span className="font-mono text-white font-semibold">{routes.length}</span> {t.routes.pairsLabel}（
+            <span className="font-mono text-white font-semibold">{routes.length * 2}</span> {t.routes.legsLabel}）
           </p>
         </div>
 
@@ -150,16 +186,16 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 text-[#38BDF8]" />
-          <span>手动新增航线</span>
+          <span>{t.routes.addRouteBtn}</span>
         </button>
       </div>
 
       {/* Region Pills & Search Input */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#111827] p-3.5 rounded-2xl border border-slate-800">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['ALL', ...REGIONS] as const).map((r) => {
+          {(['ALL', ...activeRegions] as const).map((r) => {
             const active = selectedRegion === r;
-            const label = r === 'ALL' ? '全部区域' : r;
+            const label = r === 'ALL' ? t.routes.allRegions : r;
             return (
               <button
                 key={r}
@@ -189,7 +225,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索航班号 CX147 / 四字码 YBCS / 城市..."
+            placeholder={t.routes.searchPlaceholder}
             className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
           />
           {searchQuery && (
@@ -241,7 +277,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                       {route.hubIcao}
                     </div>
                     <div className="text-xs text-slate-400">
-                      香港 · <span className="font-mono">{route.hubIata}</span>
+                      {resolveAirportMeta(route.hubIcao, customAirports).city} ·{' '}
+                      <span className="font-mono">{route.hubIata}</span>
                     </div>
                   </div>
 
@@ -304,13 +341,13 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                   className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30 transition"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>签派往返任务</span>
+                  <span>{t.routes.dispatchRoundTrip}</span>
                 </button>
                 <button
                   onClick={() => onDispatchRoute(route, 'ONE_WAY_OUT')}
                   className="px-3 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 text-xs font-medium text-slate-300 border border-slate-700/80 transition"
                 >
-                  单程
+                  {t.routes.dispatchOneWay}
                 </button>
               </div>
             </div>
@@ -324,7 +361,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           <div className="w-full max-w-lg rounded-2xl bg-[#111827] border border-slate-700 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <h2 className="text-base font-bold text-white">
-                新增自定义往返航线 (以 VHHH 为基地)
+                {t.routes.addRouteBtn} ({hubMeta.icao} · {t.routes.greatCircleAuto})
               </h2>
               <button
                 onClick={() => setShowAddModal(false)}
@@ -343,7 +380,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                     onChange={(e) => setRegion(e.target.value as Region)}
                     className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
                   >
-                    {REGIONS.map((r) => (
+                    {[...REGIONS, '中东', '大中华', '南美', '自定义'].map((r) => (
                       <option key={r} value={r}>
                         {r}
                       </option>
@@ -365,13 +402,13 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">机场四字码 (ICAO)</label>
+                  <label className="block text-xs text-slate-300 mb-1">机场四字码 (ICAO · 自动识别时区与大圆距离)</label>
                   <input
                     type="text"
                     required
                     maxLength={4}
                     value={destIcao}
-                    onChange={(e) => setDestIcao(e.target.value.toUpperCase())}
+                    onChange={(e) => handleDestIcaoChange(e.target.value)}
                     placeholder="EGLL"
                     className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] uppercase"
                   />

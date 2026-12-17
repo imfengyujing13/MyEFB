@@ -4,6 +4,27 @@
 
 ---
 
+## [Phase 1.5 完成 — MyEFB V2.0 全球化与开源社区版重构] 2026-12-17 14:52 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档任务指令至 `docs/prompts/P02_global_v2_refactor.md`，并在 `docs/04_review_and_decisions.md` 记录 `DEC-003`（沿用 MyEFB 命名并升级为全球化开源社区架构）。
+  2. 编写一次性清洗脚本 `app/scripts/buildAirports.mjs`，生成精简压缩版全球商业机场数据库 `app/src/data/globalAirports.json`（共 **5,201** 个商业机场，含 ICAO/IATA/经纬度/IANA 时区，确保原 33 组国泰航线与 14 家航司枢纽 100% 覆盖），并在 `timeUtils.ts` 新增 Haversine 大圆距离计算（`calculateGreatCircleNm`）。
+  3. 改造 `HeaderBar.tsx`：左侧保持 `UTC / ZULU` 主时钟，右侧升级为可搜索切换的**全球任意机场本地时钟**（按 ICAO/IATA/城市实时搜索，自动适配冬/夏令时与 UTC 偏移）。
+  4. 解耦基地与航司：新增 `PilotProfile` 模型与 `app/src/data/airlinePresets.ts`（完整保留国泰 49 架 A350 + 33 组航线，并新增 ANA、汉莎、阿联酋、南航、国航、东航、长荣、星宇、新航、菲航、英航、卡塔尔、澳航共 14 家预设包 + 自定义航司模式），新增 `AirlineHubModal.tsx` 支持「追加合并」而不丢失老用户日志；`storageService.ts` 实现 `myefb_cpa_state_v1` → `myefb_v2_state` 平滑迁移。
+  5. 建立可扩展强类型国际化引擎 `app/src/i18n/`：完整实现 `zh-CN` 与 `en` 双语切换（顶栏 `中文 / EN` 一键切换并持久化），并在注册表与类型层预留 `es`、`pt`、`ar`（含 `<html dir="rtl" | "ltr">` 自动切换）。
+- **新增/修改文件列表**：
+  - `docs/prompts/P02_global_v2_refactor.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/scripts/buildAirports.mjs`, `app/src/data/globalAirports.json`, `app/src/data/airportDb.ts`, `app/src/data/airlinePresets.ts`
+  - `app/src/i18n/types.ts`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/src/i18n/I18nContext.tsx`
+  - `app/src/components/AirlineHubModal.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/FleetView.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`
+  - `app/src/types/efb.ts`, `app/src/utils/timeUtils.ts`, `app/src/services/storageService.ts`, `app/src/App.tsx`, `app/src/main.tsx`
+- **校验与构建结果**：
+  - 机场数据库校验：5,201 个商业机场及全部核心枢纽均通过存在性与时区校验。
+  - 飞行计划解析器复测：`VHHHYBCS01.fpl` 与 `VHHHYBCS_M24_16Dec26.pln` 断言全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（gzip 后主包 290.91 KB）。
+- **遗留问题与后续计划**：
+  - Phase 1.5 已闭环，下一步可进入 **Phase 2（Supabase 云端邮箱登录同步 + PostgreSQL + PWA Service Worker 离线封装与部署）**。
+
 ## [Phase 1 完成 — 过站体验打磨与 .fpl/.pln 飞行计划解析器] 2026-12-17 14:15 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

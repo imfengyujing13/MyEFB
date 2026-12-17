@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Info } from 'lucide-react';
+import { AirlineHubModal } from './components/AirlineHubModal';
 import { DispatchModal } from './components/DispatchModal';
 import { DispatchView } from './components/DispatchView';
 import { FleetView } from './components/FleetView';
 import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
 import { RoutesView } from './components/RoutesView';
+import { AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
+import { useI18n } from './i18n/I18nContext';
 import { storageService } from './services/storageService';
 import {
   Aircraft,
@@ -13,6 +16,7 @@ import {
   DispatchTask,
   FlightLogEntry,
   NavTab,
+  PilotProfile,
   RoutePair,
   TripType,
 } from './types/efb';
@@ -27,16 +31,19 @@ function parseTabFromHash(): NavTab {
 }
 
 export const App: React.FC = () => {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash());
   const [isReady, setIsReady] = useState<boolean>(false);
 
+  const [profile, setProfile] = useState<PilotProfile>(DEFAULT_PILOT_PROFILE);
   const [fleet, setFleet] = useState<Aircraft[]>([]);
   const [routes, setRoutes] = useState<RoutePair[]>([]);
   const [dispatches, setDispatches] = useState<DispatchTask[]>([]);
   const [logs, setLogs] = useState<FlightLogEntry[]>([]);
   const [customAirports, setCustomAirports] = useState<Record<string, AirportMeta>>({});
 
-  // Dispatch Modal State
+  // Modals State
+  const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
   const [modalRoute, setModalRoute] = useState<RoutePair | null>(null);
   const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
@@ -54,9 +61,10 @@ export const App: React.FC = () => {
     }, 3800);
   };
 
-  // Initial Load from Storage Service (auto-seeds 49 CX A350s + 33 Route Pairs)
+  // Initial Load from Storage Service (auto-seeds or migrates v1 -> v2)
   useEffect(() => {
     storageService.loadSnapshot().then((snap) => {
+      setProfile(snap.profile);
       setFleet(snap.fleet);
       setRoutes(snap.routes);
       setDispatches(snap.dispatches);
@@ -79,9 +87,59 @@ export const App: React.FC = () => {
   };
 
   // Persistence Helpers
+  const updateProfile = (next: PilotProfile) => {
+    setProfile(next);
+    void storageService.saveProfile(next);
+  };
+
   const updateFleet = (next: Aircraft[]) => {
     setFleet(next);
     void storageService.saveFleet(next);
+  };
+
+  const handleSelectClockAirport = (icao: string) => {
+    updateProfile({ ...profile, clockAirportIcao: icao });
+  };
+
+  const handleApplyPreset = (preset: AirlinePreset, mode: 'append' | 'replace') => {
+    const nextProfile: PilotProfile = {
+      homeBase: preset.homeBase,
+      clockAirportIcao: preset.homeBase,
+      activeAirlineId: preset.id,
+      airlineIcao: preset.airlineIcao,
+      airlineName: preset.airlineName,
+      callsignPrefix: preset.callsignPrefix,
+      themeAccent: preset.themeAccent,
+    };
+    updateProfile(nextProfile);
+
+    if (mode === 'replace') {
+      updateFleet(structuredClone(preset.fleet));
+      updateRoutes(structuredClone(preset.routes));
+      showToast(
+        `已切换至 ${preset.airlineNameZh} (${preset.homeBase})，已保留全部历史飞行日志`
+      );
+    } else {
+      const existingRegs = new Set(fleet.map((a) => a.registration));
+      const newFleet = [
+        ...fleet,
+        ...structuredClone(preset.fleet).filter((a) => !existingRegs.has(a.registration)),
+      ];
+      const existingRouteKeys = new Set(
+        routes.map((r) => `${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
+      );
+      const newRoutes = [
+        ...structuredClone(preset.routes).filter(
+          (r) => !existingRouteKeys.has(`${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
+        ),
+        ...routes,
+      ];
+      updateFleet(newFleet);
+      updateRoutes(newRoutes);
+      showToast(
+        `已追加合并 ${preset.airlineNameZh} (${preset.fleet.length} 架 / ${preset.routes.length} 组航线)`
+      );
+    }
   };
 
   const updateRoutes = (next: RoutePair[]) => {
@@ -411,6 +469,7 @@ export const App: React.FC = () => {
     try {
       const text = await file.text();
       const hydrated = await storageService.importJsonBackup(text);
+      setProfile(hydrated.profile);
       setFleet(hydrated.fleet);
       setRoutes(hydrated.routes);
       setDispatches(hydrated.dispatches);
@@ -431,6 +490,7 @@ export const App: React.FC = () => {
     );
     if (!ok) return;
     const fresh = await storageService.resetToFactorySeed();
+    setProfile(fresh.profile);
     setFleet(fresh.fleet);
     setRoutes(fresh.routes);
     setDispatches(fresh.dispatches);
@@ -442,7 +502,7 @@ export const App: React.FC = () => {
   if (!isReady) {
     return (
       <div className="min-h-screen bg-[#0B0F19] flex items-center justify-center font-mono text-sm text-[#38BDF8]">
-        INITIALIZING CPA EFB AVIONICS...
+        {t.app.initializing}
       </div>
     );
   }
@@ -452,10 +512,14 @@ export const App: React.FC = () => {
       <HeaderBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
+        profile={profile}
+        customAirports={customAirports}
         dispatches={dispatches}
         routesCount={routes.length}
         fleetCount={fleet.length}
         logsCount={logs.length}
+        onSelectClockAirport={handleSelectClockAirport}
+        onOpenHubModal={() => setHubModalOpen(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onResetSeed={handleResetSeed}
@@ -488,6 +552,7 @@ export const App: React.FC = () => {
         {activeTab === 'routes' && (
           <RoutesView
             routes={routes}
+            profile={profile}
             customAirports={customAirports}
             onDispatchRoute={(route, tripType) => {
               setModalRoute(route);
@@ -508,6 +573,7 @@ export const App: React.FC = () => {
         {activeTab === 'fleet' && (
           <FleetView
             fleet={fleet}
+            profile={profile}
             activeRegistrations={dispatches
               .filter((d) => d.status !== 'COMPLETED')
               .map((d) => d.aircraftReg)}
@@ -570,12 +636,26 @@ export const App: React.FC = () => {
       {/* Footer Status Strip */}
       <footer className="border-t border-slate-800/80 bg-[#0B0F19]/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 font-mono">
-          <span>MyEFB v0.1.0 · CATHAY PACIFIC A350 OPERATIONS</span>
+          <span>{t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase})</span>
           <span>
-            ALL TIMESTAMPS STORED IN UTC · FLEET: {fleet.length} · ROUTES: {routes.length} PAIRS ({routes.length * 2} FLIGHTS)
+            {t.app.allUtcNote} · FLEET: {fleet.length} · ROUTES: {routes.length} PAIRS ({routes.length * 2} FLIGHTS)
           </span>
         </div>
       </footer>
+
+      {/* Airline & Hub Modal */}
+      {hubModalOpen && (
+        <AirlineHubModal
+          profile={profile}
+          customAirports={customAirports}
+          onClose={() => setHubModalOpen(false)}
+          onUpdateProfile={(next) => {
+            updateProfile(next);
+            showToast(`已更新基地为 ${next.homeBase} (${next.airlineName})`);
+          }}
+          onApplyPreset={handleApplyPreset}
+        />
+      )}
 
       {/* Dispatch Creation Modal */}
       {dispatchModalOpen && (

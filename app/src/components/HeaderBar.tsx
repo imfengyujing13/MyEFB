@@ -1,25 +1,37 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Building2,
+  ChevronDown,
   CloudOff,
   Compass,
   Database,
   Download,
+  Globe2,
+  Languages,
   Plane,
   Radio,
   RotateCcw,
+  Search,
   Upload,
 } from 'lucide-react';
-import { DispatchTask, NavTab } from '../types/efb';
+import { searchGlobalAirports } from '../data/airportDb';
+import { useI18n } from '../i18n/I18nContext';
 import { supabaseEnvConfig } from '../services/storageService';
+import { AirportMeta, DispatchTask, NavTab, PilotProfile } from '../types/efb';
+import { getAirportLocalParts, resolveAirportMeta } from '../utils/timeUtils';
 
 interface HeaderBarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  profile: PilotProfile;
+  customAirports: Record<string, AirportMeta>;
   dispatches: DispatchTask[];
   routesCount: number;
   fleetCount: number;
   logsCount: number;
+  onSelectClockAirport: (icao: string) => void;
+  onOpenHubModal: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onResetSeed: () => void;
@@ -28,16 +40,23 @@ interface HeaderBarProps {
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   activeTab,
   onSelectTab,
+  profile,
+  customAirports,
   dispatches,
   routesCount,
   fleetCount,
   logsCount,
+  onSelectClockAirport,
+  onOpenHubModal,
   onExportBackup,
   onImportBackup,
   onResetSeed,
 }) => {
+  const { locale, t, toggleZhEn } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
   const [showDataMenu, setShowDataMenu] = useState(false);
+  const [showClockSearch, setShowClockSearch] = useState(false);
+  const [clockQuery, setClockQuery] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -48,13 +67,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const utcTimeStr = now.toISOString().slice(11, 19) + 'Z';
   const utcDateStr = now.toUTCString().slice(5, 16).toUpperCase();
 
-  const hkgTimeStr = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Hong_Kong',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(now);
+  const clockIcao = profile.clockAirportIcao || profile.homeBase || 'VHHH';
+  const clockMeta = resolveAirportMeta(clockIcao, customAirports);
+  const clockLocal = getAirportLocalParts(now, clockIcao, customAirports);
+
+  const airportSearchResults = useMemo(
+    () => searchGlobalAirports(clockQuery, customAirports, 10),
+    [clockQuery, customAirports]
+  );
 
   const activeDispatches = dispatches.filter((d) => d.status !== 'COMPLETED');
   const turnaroundTasks = activeDispatches.filter((d) => d.status === 'TURNAROUND');
@@ -62,28 +82,28 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const navItems: { id: NavTab; label: string; sub: string; badge?: number; icon: React.ReactNode }[] = [
     {
       id: 'dispatch',
-      label: '签派与过站看板',
+      label: t.nav.dispatch,
       sub: 'DISPATCH',
       badge: activeDispatches.length || undefined,
       icon: <Radio className="w-4 h-4" />,
     },
     {
       id: 'routes',
-      label: '国泰航线库',
+      label: t.nav.routes,
       sub: 'ROUTES',
       badge: routesCount,
       icon: <Compass className="w-4 h-4" />,
     },
     {
       id: 'fleet',
-      label: '国泰机队中心',
+      label: t.nav.fleet,
       sub: 'FLEET',
       badge: fleetCount,
       icon: <Plane className="w-4 h-4" />,
     },
     {
       id: 'logbook',
-      label: '历史飞行日志',
+      label: t.nav.logbook,
       sub: 'LOGBOOK',
       badge: logsCount || undefined,
       icon: <BookOpen className="w-4 h-4" />,
@@ -103,25 +123,38 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#0B0F19]/95 backdrop-blur-md">
       {/* Top Instrument Strip */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        {/* Brand & Airline Identifier */}
+        {/* Brand & Active Airline / Hub */}
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#006564] to-[#004B4A] border border-[#38BDF8]/30 flex items-center justify-center shadow-lg shadow-[#006564]/20">
+          <div
+            className="w-10 h-10 rounded-xl border border-[#38BDF8]/30 flex items-center justify-center shadow-lg"
+            style={{
+              background: `linear-gradient(135deg, ${profile.themeAccent || '#006564'}, #0B0F19)`,
+            }}
+          >
             <Plane className="w-5 h-5 text-white -rotate-45" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-bold tracking-tight text-white text-base sm:text-lg">
                 MyEFB
               </span>
-              <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-[#006564]/30 text-[#38BDF8] border border-[#006564]/60">
-                CPA / CX · VHHH
-              </span>
-              <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
+              <button
+                onClick={onOpenHubModal}
+                title={t.hubModal.title}
+                className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded bg-[#006564]/30 hover:bg-[#006564]/50 text-[#38BDF8] border border-[#006564]/70 transition"
+              >
+                <Building2 className="w-3 h-3" />
+                <span>
+                  {profile.airlineIcao} / {profile.callsignPrefix} · {profile.homeBase}
+                </span>
+                <ChevronDown className="w-3 h-3 opacity-80" />
+              </button>
+              <span className="hidden lg:inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70">
                 AIRAC 2612
               </span>
             </div>
             <p className="text-xs text-slate-400 hidden sm:block">
-              Cathay Pacific A350 Electronic Flight Bag &amp; Turnaround Operations
+              {profile.airlineName} · {t.app.subtitle}
             </p>
           </div>
         </div>
@@ -136,47 +169,160 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
             </span>
-            <span className="font-medium">外站过站停靠中:</span>
+            <span className="font-medium">{t.header.outstationAlert}:</span>
             <span className="font-mono font-bold text-amber-200">
               {turnaroundTasks
-                .map((t) => `${t.aircraftReg}@${t.currentParkedIcao}`)
+                .map((task) => `${task.aircraftReg}@${task.currentParkedIcao}`)
                 .join(' · ')}
             </span>
           </button>
         )}
 
-        {/* Right Clocks & Data Backup Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Right Clocks, Language Toggle & Backup */}
+        <div className="flex items-center gap-2">
           {/* Dual Aviation Clock */}
-          <div className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#111827] border border-slate-800">
+          <div className="relative flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#111827] border border-slate-800">
             <div className="text-right">
               <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono">
-                UTC / ZULU · {utcDateStr}
+                {t.header.utcLabel} · {utcDateStr}
               </div>
               <div className="font-mono text-sm sm:text-base font-bold text-[#38BDF8] leading-tight">
                 {utcTimeStr}
               </div>
             </div>
-            <div className="h-7 w-px bg-slate-800 hidden sm:block" />
-            <div className="text-right hidden sm:block">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono">
-                VHHH BASE (UTC+8)
+
+            <div className="h-7 w-px bg-slate-800" />
+
+            {/* Clickable Global Airport Local Clock */}
+            <button
+              type="button"
+              onClick={() => setShowClockSearch((prev) => !prev)}
+              title={t.header.localClockHint}
+              className="text-right hover:bg-slate-800/70 rounded px-1.5 py-0.5 -my-0.5 transition group"
+            >
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono flex items-center justify-end gap-1">
+                <Globe2 className="w-2.5 h-2.5 text-emerald-400" />
+                <span className="text-slate-200 font-semibold">{clockIcao}</span>
+                <span>({clockLocal.offsetLabel})</span>
+                <ChevronDown className="w-2.5 h-2.5 text-slate-500 group-hover:text-slate-300" />
               </div>
               <div className="font-mono text-sm font-semibold text-emerald-400 leading-tight">
-                {hkgTimeStr} LT
+                {clockLocal.time24} LT
               </div>
-            </div>
+            </button>
+
+            {/* Airport Clock Search Popover */}
+            {showClockSearch && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowClockSearch(false)}
+                />
+                <div className="absolute right-0 top-full mt-2 w-80 rounded-xl bg-[#111827] border border-slate-700 shadow-2xl z-50 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300 font-semibold">
+                      {clockMeta.icao} ({clockMeta.iata}) · {clockMeta.city}
+                    </span>
+                    {clockIcao !== profile.homeBase && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectClockAirport(profile.homeBase);
+                          setShowClockSearch(false);
+                        }}
+                        className="text-[11px] font-mono text-[#38BDF8] hover:underline"
+                      >
+                        Reset → {profile.homeBase}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={clockQuery}
+                      onChange={(e) => setClockQuery(e.target.value)}
+                      placeholder={t.header.searchAirportPlaceholder}
+                      className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#0B0F19] border border-slate-700 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
+                    />
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto space-y-1">
+                    {airportSearchResults.map((ap) => {
+                      const apLocal = getAirportLocalParts(now, ap.icao, customAirports);
+                      return (
+                        <button
+                          key={ap.icao}
+                          type="button"
+                          onClick={() => {
+                            onSelectClockAirport(ap.icao);
+                            setShowClockSearch(false);
+                            setClockQuery('');
+                          }}
+                          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left text-xs transition ${
+                            ap.icao === clockIcao
+                              ? 'bg-[#006564]/40 border border-[#38BDF8]/50 text-white'
+                              : 'hover:bg-slate-800/80 text-slate-300'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="font-mono font-bold text-white">
+                              {ap.icao}{' '}
+                              <span className="text-slate-400 font-normal">({ap.iata})</span>
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {ap.city} {ap.country ? `· ${ap.country}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right font-mono shrink-0">
+                            <div className="text-emerald-400 font-semibold">
+                              {apLocal.timeShort} LT
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {apLocal.offsetLabel}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
+
+          {/* Language Toggle (中文 / EN) */}
+          <button
+            type="button"
+            onClick={toggleZhEn}
+            className="flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-xs font-mono font-semibold text-slate-200 transition"
+            title="Switch Language (中文 / English)"
+          >
+            <Languages className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>{locale === 'zh-CN' ? '中文' : 'EN'}</span>
+          </button>
+
+          {/* Airline & Hub Quick Button */}
+          <button
+            type="button"
+            onClick={onOpenHubModal}
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition"
+          >
+            <Building2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden md:inline font-medium">{t.header.hubSettings}</span>
+          </button>
 
           {/* Data Sync & Backup Dropdown */}
           <div className="relative">
             <button
               onClick={() => setShowDataMenu((prev) => !prev)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition"
-              title="数据备份与存储状态"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition"
+              title={t.header.dataBackup}
             >
               <Database className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span className="hidden md:inline font-medium">数据备份</span>
+              <span className="hidden md:inline font-medium">{t.header.dataBackup}</span>
             </button>
 
             {showDataMenu && (
@@ -188,7 +334,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 <div className="absolute right-0 mt-2 w-72 rounded-xl bg-[#111827] border border-slate-700 shadow-2xl z-50 p-3 space-y-2.5">
                   <div className="pb-2 border-b border-slate-800">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400">当前存储引擎</span>
+                      <span className="text-slate-400">{t.header.storageEngine}</span>
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                         <CloudOff className="w-3 h-3" />
                         LOCAL STORAGE
@@ -196,8 +342,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     </div>
                     <p className="text-[11px] text-slate-500 mt-1">
                       {supabaseEnvConfig.isConfigured
-                        ? '已检测到 Supabase 环境变量，Phase 2 可一键启用云同步。'
-                        : 'Phase 0 本地持久化模式（已预留 Supabase 云同步接口）。'}
+                        ? t.header.supabaseReadyNote
+                        : t.header.localStorageNote}
                     </p>
                   </div>
 
@@ -210,8 +356,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   >
                     <Download className="w-4 h-4 text-[#38BDF8]" />
                     <div className="text-left">
-                      <div className="font-medium">导出 JSON 完整备份</div>
-                      <div className="text-[10px] text-slate-400">保存机队、航线、过站与飞行日志</div>
+                      <div className="font-medium">{t.header.exportJson}</div>
+                      <div className="text-[10px] text-slate-400">{t.header.exportJsonSub}</div>
                     </div>
                   </button>
 
@@ -221,8 +367,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   >
                     <Upload className="w-4 h-4 text-amber-400" />
                     <div className="text-left">
-                      <div className="font-medium">导入 JSON 备份恢复</div>
-                      <div className="text-[10px] text-slate-400">从本地 JSON 文件恢复全部状态</div>
+                      <div className="font-medium">{t.header.importJson}</div>
+                      <div className="text-[10px] text-slate-400">{t.header.importJsonSub}</div>
                     </div>
                   </button>
 
@@ -243,7 +389,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-red-500/10 text-[11px] text-red-400 transition"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
-                      <span>重置为初始种子数据 (49机 + 33线)</span>
+                      <span>{t.header.resetSeed}</span>
                     </button>
                   </div>
                 </div>

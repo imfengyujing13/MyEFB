@@ -10,12 +10,13 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { BASE_HUB_ICAO } from '../data/seedData';
-import { Aircraft, AirportMeta } from '../types/efb';
+import { useI18n } from '../i18n/I18nContext';
+import { Aircraft, AirportMeta, PilotProfile } from '../types/efb';
 import { formatDurationMinutes, resolveAirportMeta } from '../utils/timeUtils';
 
 interface FleetViewProps {
   fleet: Aircraft[];
+  profile: PilotProfile;
   activeRegistrations: string[];
   customAirports: Record<string, AirportMeta>;
   onDispatchWithAircraft: (registration: string) => void;
@@ -28,31 +29,38 @@ const PRESET_TYPES: { code: string; name: string }[] = [
   { code: 'A359', name: 'Airbus A350-900' },
   { code: 'B77W', name: 'Boeing 777-300ER' },
   { code: 'B789', name: 'Boeing 787-9 Dreamliner' },
-  { code: 'B748', name: 'Boeing 747-8F Freighter' },
+  { code: 'B78X', name: 'Boeing 787-10 Dreamliner' },
+  { code: 'B748', name: 'Boeing 747-8i / 8F' },
+  { code: 'A388', name: 'Airbus A380-800' },
   { code: 'A21N', name: 'Airbus A321neo' },
+  { code: 'A339', name: 'Airbus A330-900neo' },
+  { code: 'C919', name: 'COMAC C919' },
 ];
 
 export const FleetView: React.FC<FleetViewProps> = ({
   fleet,
+  profile,
   activeRegistrations,
   customAirports,
   onDispatchWithAircraft,
   onAddAircraft,
   onRepositionAircraft,
 }) => {
+  const { t } = useI18n();
+  const homeBase = profile.homeBase || 'VHHH';
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [locationFilter, setLocationFilter] = useState<'ALL' | 'VHHH' | 'ACTIVE_OR_OUTSTATION'>('ALL');
   const [sortBy, setSortBy] = useState<'HOURS_DESC' | 'REG_ASC'>('HOURS_DESC');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [repositionTarget, setRepositionTarget] = useState<Aircraft | null>(null);
-  const [newLocationInput, setNewLocationInput] = useState<string>('VHHH');
+  const [newLocationInput, setNewLocationInput] = useState<string>(homeBase);
 
   // Add Aircraft Form
-  const [regInput, setRegInput] = useState<string>('B-');
+  const [regInput, setRegInput] = useState<string>('');
   const [typeCode, setTypeCode] = useState<string>('B789');
   const [customTypeName, setCustomTypeName] = useState<string>('Boeing 787-9 Dreamliner');
-  const [initLocation, setInitLocation] = useState<string>('VHHH');
+  const [initLocation, setInitLocation] = useState<string>(homeBase);
   const [notesInput, setNotesInput] = useState<string>('');
 
   const stats = useMemo(() => {
@@ -66,7 +74,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
     const a359Minutes = a359List.reduce((acc, a) => acc + a.totalMinutes, 0);
 
     const outstationAircraft = fleet.filter(
-      (a) => a.currentLocation !== BASE_HUB_ICAO
+      (a) => a.currentLocation !== homeBase
     );
 
     const leaderboard = [...fleet]
@@ -98,17 +106,17 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const activeOrOutstationSet = useMemo(() => {
     const set = new Set<string>(activeRegistrations);
     for (const ac of fleet) {
-      if (ac.currentLocation !== BASE_HUB_ICAO) set.add(ac.registration);
+      if (ac.currentLocation !== homeBase) set.add(ac.registration);
     }
     return set;
-  }, [fleet, activeRegistrations]);
+  }, [fleet, activeRegistrations, homeBase]);
 
   const filteredFleet = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     return fleet
       .filter((ac) => {
         if (selectedType !== 'ALL' && ac.type !== selectedType) return false;
-        if (locationFilter === 'VHHH' && ac.currentLocation !== BASE_HUB_ICAO)
+        if (locationFilter === 'VHHH' && ac.currentLocation !== homeBase)
           return false;
         if (
           locationFilter === 'ACTIVE_OR_OUTSTATION' &&
@@ -152,7 +160,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
       registration: cleanReg,
       type: typeCode.trim().toUpperCase(),
       typeName: customTypeName.trim() || typeCode,
-      currentLocation: initLocation.trim().toUpperCase() || BASE_HUB_ICAO,
+      airlineIcao: profile.airlineIcao,
+      airlineName: profile.airlineName,
+      currentLocation: initLocation.trim().toUpperCase() || homeBase,
       totalMinutes: 0,
       totalCycles: 0,
       isCustom: true,
@@ -160,7 +170,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
     });
 
     setShowAddModal(false);
-    setRegInput('B-');
+    setRegInput('');
     setNotesInput('');
   };
 
@@ -176,20 +186,22 @@ export const FleetView: React.FC<FleetViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            国泰机队与工时统计中心 · CPA Fleet &amp; Stats
+            {t.fleet.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            预置全套现实国泰 A350 机队（19 架 <span className="font-mono text-[#38BDF8]">A35K</span> + 30 架{' '}
-            <span className="font-mono text-emerald-400">A359</span>），实时追踪每架注册号停场位置与累计工时
+            {t.fleet.subtitle}
           </p>
         </div>
 
         <button
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            setInitLocation(homeBase);
+            setShowAddModal(true);
+          }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 text-[#38BDF8]" />
-          <span>扩展注册号 (B787/B748...)</span>
+          <span>{t.fleet.addAircraftBtn}</span>
         </button>
       </div>
 
@@ -347,9 +359,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
 
           {(
             [
-              { id: 'ALL', label: `全部机队 (${fleet.length})` },
-              { id: 'ACTIVE_OR_OUTSTATION', label: `活跃执飞 / 外站停靠 (${activeOrOutstationSet.size})` },
-              { id: 'VHHH', label: `驻港 VHHH (${stats.inBaseCount})` },
+              { id: 'ALL', label: `${t.fleet.filterAll} (${fleet.length})` },
+              { id: 'ACTIVE_OR_OUTSTATION', label: `${t.fleet.filterActiveOrOut} (${activeOrOutstationSet.size})` },
+              { id: 'VHHH', label: `${t.fleet.filterAtBase} ${homeBase} (${stats.inBaseCount})` },
             ] as const
           ).map((loc) => (
             <button
@@ -372,7 +384,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
             className="px-2.5 py-1.5 rounded-lg text-xs bg-[#0B0F19] border border-slate-700 text-slate-200 hover:border-[#38BDF8]/50 transition font-mono"
             title="切换机队排序方式"
           >
-            {sortBy === 'HOURS_DESC' ? '↓ 按累计工时降序' : 'A-Z 按注册号排序'}
+            {sortBy === 'HOURS_DESC' ? t.fleet.sortHoursDesc : t.fleet.sortRegAsc}
           </button>
         </div>
 
@@ -399,7 +411,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
       {/* Aircraft Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
         {filteredFleet.map((ac) => {
-          const isOutstation = ac.currentLocation !== BASE_HUB_ICAO;
+          const isOutstation = ac.currentLocation !== homeBase;
           const isFlagship = ac.registration === 'B-LXS';
           const locMeta = resolveAirportMeta(ac.currentLocation, customAirports);
 
@@ -420,6 +432,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
                     <span className="font-mono text-base font-bold text-white">
                       {ac.registration}
                     </span>
+                    {ac.airlineIcao && (
+                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                        {ac.airlineIcao}
+                      </span>
+                    )}
                     {isFlagship && (
                       <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#006564]/50 text-emerald-300 border border-[#006564]">
                         <Star className="w-2.5 h-2.5 fill-emerald-300" />
@@ -490,7 +507,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006564]/35 hover:bg-[#006564] text-[11px] font-medium text-emerald-200 hover:text-white border border-[#006564]/80 transition shrink-0"
                 >
                   <Send className="w-3 h-3" />
-                  <span>指派执飞</span>
+                  <span>{t.fleet.assignFlight}</span>
                 </button>
               </div>
             </div>

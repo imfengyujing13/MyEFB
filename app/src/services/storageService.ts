@@ -1,3 +1,4 @@
+import { DEFAULT_PILOT_PROFILE } from '../data/airlinePresets';
 import { BUILTIN_AIRPORTS, SEED_FLEET, SEED_ROUTES } from '../data/seedData';
 import {
   Aircraft,
@@ -5,11 +6,13 @@ import {
   DispatchTask,
   EfbSnapshot,
   FlightLogEntry,
+  PilotProfile,
   RoutePair,
 } from '../types/efb';
 
-const STORAGE_KEY = 'myefb_cpa_state_v1';
-const SCHEMA_VERSION = 1;
+const STORAGE_KEY_V2 = 'myefb_v2_state';
+const STORAGE_KEY_V1_LEGACY = 'myefb_cpa_state_v1';
+const SCHEMA_VERSION = 2;
 
 /**
  * Abstract Data Repository Interface
@@ -20,6 +23,7 @@ const SCHEMA_VERSION = 1;
 export interface IEfbDataRepository {
   readonly mode: 'local' | 'supabase';
   loadSnapshot(): Promise<EfbSnapshot>;
+  saveProfile(profile: PilotProfile): Promise<void>;
   saveFleet(fleet: Aircraft[]): Promise<void>;
   saveRoutes(routes: RoutePair[]): Promise<void>;
   saveDispatches(dispatches: DispatchTask[]): Promise<void>;
@@ -35,8 +39,16 @@ function createInitialSnapshot(): EfbSnapshot {
     schemaVersion: SCHEMA_VERSION,
     exportedAtUtc: new Date().toISOString(),
     source: 'local',
-    fleet: structuredClone(SEED_FLEET),
-    routes: structuredClone(SEED_ROUTES),
+    profile: structuredClone(DEFAULT_PILOT_PROFILE),
+    fleet: structuredClone(SEED_FLEET).map((a) => ({
+      ...a,
+      airlineIcao: 'CPA',
+      airlineName: 'Cathay Pacific',
+    })),
+    routes: structuredClone(SEED_ROUTES).map((r) => ({
+      ...r,
+      airlineIcao: 'CPA',
+    })),
     dispatches: [],
     logs: [],
     customAirports: {},
@@ -48,14 +60,31 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
     return createInitialSnapshot();
   }
 
-  // Ensure all 49 seed aircraft exist unless intentionally managed, preserving existing stats
-  const fleet = Array.isArray(parsed.fleet) && parsed.fleet.length > 0
-    ? parsed.fleet
-    : structuredClone(SEED_FLEET);
+  const profile: PilotProfile = {
+    ...DEFAULT_PILOT_PROFILE,
+    ...(parsed.profile && typeof parsed.profile === 'object' ? parsed.profile : {}),
+  };
 
-  const routes = Array.isArray(parsed.routes) && parsed.routes.length > 0
-    ? parsed.routes
-    : structuredClone(SEED_ROUTES);
+  if (!profile.clockAirportIcao) {
+    profile.clockAirportIcao = profile.homeBase || 'VHHH';
+  }
+
+  const fleet =
+    Array.isArray(parsed.fleet) && parsed.fleet.length > 0
+      ? parsed.fleet.map((ac) => ({
+          ...ac,
+          airlineIcao: ac.airlineIcao || 'CPA',
+          airlineName: ac.airlineName || 'Cathay Pacific',
+        }))
+      : createInitialSnapshot().fleet;
+
+  const routes =
+    Array.isArray(parsed.routes) && parsed.routes.length > 0
+      ? parsed.routes.map((r) => ({
+          ...r,
+          airlineIcao: r.airlineIcao || 'CPA',
+        }))
+      : createInitialSnapshot().routes;
 
   const dispatches = Array.isArray(parsed.dispatches) ? parsed.dispatches : [];
   const logs = Array.isArray(parsed.logs) ? parsed.logs : [];
@@ -68,6 +97,7 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
     schemaVersion: SCHEMA_VERSION,
     exportedAtUtc: new Date().toISOString(),
     source: parsed.source === 'supabase' ? 'supabase' : 'local',
+    profile,
     fleet,
     routes,
     dispatches,
@@ -81,14 +111,22 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
 
   private readStateSync(): EfbSnapshot {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        const seeded = createInitialSnapshot();
-        this.writeStateSync(seeded);
-        return seeded;
+      const rawV2 = window.localStorage.getItem(STORAGE_KEY_V2);
+      if (rawV2) {
+        return validateAndHydrateSnapshot(JSON.parse(rawV2) as Partial<EfbSnapshot>);
       }
-      const parsed = JSON.parse(raw) as Partial<EfbSnapshot>;
-      return validateAndHydrateSnapshot(parsed);
+
+      // Smooth migration from Phase 0 / Phase 1 (myefb_cpa_state_v1)
+      const rawV1 = window.localStorage.getItem(STORAGE_KEY_V1_LEGACY);
+      if (rawV1) {
+        const migrated = validateAndHydrateSnapshot(JSON.parse(rawV1) as Partial<EfbSnapshot>);
+        this.writeStateSync(migrated);
+        return migrated;
+      }
+
+      const seeded = createInitialSnapshot();
+      this.writeStateSync(seeded);
+      return seeded;
     } catch (err) {
       console.error('[MyEFB] Failed to parse local storage, falling back to seed:', err);
       const seeded = createInitialSnapshot();
@@ -103,11 +141,16 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
       schemaVersion: SCHEMA_VERSION,
       exportedAtUtc: new Date().toISOString(),
     };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    window.localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(updated));
   }
 
   async loadSnapshot(): Promise<EfbSnapshot> {
     return this.readStateSync();
+  }
+
+  async saveProfile(profile: PilotProfile): Promise<void> {
+    const current = this.readStateSync();
+    this.writeStateSync({ ...current, profile });
   }
 
   async saveFleet(fleet: Aircraft[]): Promise<void> {

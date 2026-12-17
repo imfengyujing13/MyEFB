@@ -1,0 +1,106 @@
+import globalAirportsRaw from './globalAirports.json';
+import { BUILTIN_AIRPORTS } from './seedData';
+import type { AirportMeta } from '../types/efb';
+
+interface CompactAirport {
+  iata: string;
+  name: string;
+  city: string;
+  country: string;
+  lat: number;
+  lon: number;
+  tz: string;
+}
+
+const GLOBAL_MAP = globalAirportsRaw as Record<string, CompactAirport>;
+
+export function lookupGlobalAirport(
+  icao: string,
+  customAirports?: Record<string, AirportMeta>
+): AirportMeta {
+  const key = icao.trim().toUpperCase();
+  if (customAirports?.[key]) return customAirports[key];
+
+  const globalHit = GLOBAL_MAP[key];
+  const builtinHit = BUILTIN_AIRPORTS[key];
+
+  if (globalHit) {
+    return {
+      icao: key,
+      iata: globalHit.iata || builtinHit?.iata || key.slice(1),
+      name: globalHit.name,
+      // Prefer Chinese city name from BUILTIN_AIRPORTS if available, else English city
+      city: builtinHit?.city || globalHit.city || key,
+      country: globalHit.country,
+      lat: globalHit.lat,
+      lon: globalHit.lon,
+      timezone: builtinHit?.timezone || globalHit.tz || 'UTC',
+    };
+  }
+
+  if (builtinHit) return builtinHit;
+
+  return {
+    icao: key,
+    iata: key.slice(1),
+    city: key,
+    timezone: 'UTC',
+  };
+}
+
+export function searchGlobalAirports(
+  query: string,
+  customAirports?: Record<string, AirportMeta>,
+  limit = 12
+): AirportMeta[] {
+  const q = query.trim().toUpperCase();
+  const results: AirportMeta[] = [];
+
+  // Search custom airports first
+  if (customAirports) {
+    for (const meta of Object.values(customAirports)) {
+      if (
+        !q ||
+        meta.icao.includes(q) ||
+        meta.iata.includes(q) ||
+        meta.city.toUpperCase().includes(q)
+      ) {
+        results.push(meta);
+        if (results.length >= limit) return results;
+      }
+    }
+  }
+
+  // Exact ICAO/IATA match priority
+  if (q.length >= 2) {
+    const exactIcao = GLOBAL_MAP[q];
+    if (exactIcao && !results.some((r) => r.icao === q)) {
+      results.push(lookupGlobalAirport(q, customAirports));
+    }
+  }
+
+  for (const [icao, item] of Object.entries(GLOBAL_MAP)) {
+    if (results.some((r) => r.icao === icao)) continue;
+    if (!q) {
+      // If empty query, prioritize major hubs
+      if (BUILTIN_AIRPORTS[icao]) {
+        results.push(lookupGlobalAirport(icao, customAirports));
+      }
+    } else if (
+      icao.includes(q) ||
+      item.iata.toUpperCase().includes(q) ||
+      item.city.toUpperCase().includes(q) ||
+      item.name.toUpperCase().includes(q) ||
+      (BUILTIN_AIRPORTS[icao]?.city.toUpperCase().includes(q) ?? false)
+    ) {
+      results.push(lookupGlobalAirport(icao, customAirports));
+    }
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
+
+export function getGlobalAirportsCount(): number {
+  return Object.keys(GLOBAL_MAP).length;
+}

@@ -1,20 +1,46 @@
-import { BUILTIN_AIRPORTS } from '../data/seedData';
+import { lookupGlobalAirport } from '../data/airportDb';
 import { AirportMeta } from '../types/efb';
 
 export function resolveAirportMeta(
   icao: string,
   customAirports?: Record<string, AirportMeta>
 ): AirportMeta {
-  const key = icao.trim().toUpperCase();
-  return (
-    customAirports?.[key] ||
-    BUILTIN_AIRPORTS[key] || {
-      icao: key,
-      iata: key.slice(1),
-      city: key,
-      timezone: 'UTC',
-    }
-  );
+  return lookupGlobalAirport(icao, customAirports);
+}
+
+/**
+ * Haversine great-circle distance in Nautical Miles (NM)
+ */
+export function calculateGreatCircleNm(
+  icaoA: string,
+  icaoB: string,
+  customAirports?: Record<string, AirportMeta>
+): number | null {
+  const a = resolveAirportMeta(icaoA, customAirports);
+  const b = resolveAirportMeta(icaoB, customAirports);
+  if (
+    a.lat === undefined ||
+    a.lon === undefined ||
+    b.lat === undefined ||
+    b.lon === undefined ||
+    (a.lat === 0 && a.lon === 0) ||
+    (b.lat === 0 && b.lon === 0)
+  ) {
+    return null;
+  }
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R_NM = 3440.065; // Earth mean radius in Nautical Miles
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+
+  const h =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  return Math.round(R_NM * c);
 }
 
 /**
@@ -33,18 +59,13 @@ export function formatUtcZulu(isoUtc?: string): string {
 }
 
 /**
- * Formats an ISO UTC string into the airport's local time with UTC offset label
- * e.g., "12-17 15:30 LT (UTC+10)"
+ * Returns local time parts (HH:mm:ss, MM-DD, UTC offset label) for any global ICAO airport
  */
-export function formatAirportLocal(
-  isoUtc: string | undefined,
+export function getAirportLocalParts(
+  date: Date,
   icao: string,
   customAirports?: Record<string, AirportMeta>
-): string {
-  if (!isoUtc) return '--:-- LT';
-  const d = new Date(isoUtc);
-  if (Number.isNaN(d.getTime())) return '--:-- LT';
-
+): { time24: string; timeShort: string; dateStr: string; offsetLabel: string } {
   const meta = resolveAirportMeta(icao, customAirports);
   let tz = meta.timezone || 'UTC';
   try {
@@ -59,19 +80,43 @@ export function formatAirportLocal(
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hour12: false,
     timeZoneName: 'shortOffset',
   });
 
-  const parts = formatter.formatToParts(d);
+  const parts = formatter.formatToParts(date);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   const month = get('month');
   const day = get('day');
   const hour = get('hour') === '24' ? '00' : get('hour');
   const minute = get('minute');
+  const second = get('second');
   const offsetRaw = get('timeZoneName').replace('GMT', 'UTC');
 
-  return `${month}-${day} ${hour}:${minute} LT (${offsetRaw || 'UTC'})`;
+  return {
+    time24: `${hour}:${minute}:${second}`,
+    timeShort: `${hour}:${minute}`,
+    dateStr: `${month}-${day}`,
+    offsetLabel: offsetRaw || 'UTC',
+  };
+}
+
+/**
+ * Formats an ISO UTC string into the airport's local time with UTC offset label
+ * e.g., "12-17 15:30 LT (UTC+10)"
+ */
+export function formatAirportLocal(
+  isoUtc: string | undefined,
+  icao: string,
+  customAirports?: Record<string, AirportMeta>
+): string {
+  if (!isoUtc) return '--:-- LT';
+  const d = new Date(isoUtc);
+  if (Number.isNaN(d.getTime())) return '--:-- LT';
+
+  const { dateStr, timeShort, offsetLabel } = getAirportLocalParts(d, icao, customAirports);
+  return `${dateStr} ${timeShort} LT (${offsetLabel})`;
 }
 
 /**

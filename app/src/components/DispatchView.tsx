@@ -30,6 +30,7 @@ import {
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
+import { useI18n } from '../i18n/I18nContext';
 
 interface DispatchViewProps {
   dispatches: DispatchTask[];
@@ -843,6 +844,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onTerminateAtOutstation,
   onDeleteTask,
 }) => {
+  const { t } = useI18n();
   const [filterMode, setFilterMode] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
 
   const activeTasks = dispatches.filter((d) => d.status !== 'COMPLETED');
@@ -865,10 +867,10 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            签派与过站看板 · Dispatch &amp; Turnaround Board
+            {t.dispatch.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            追踪多日跨洋联程状态、锁定外站实际落地时刻（ATA），自动推算次日建议登机与回程起飞时刻
+            {t.dispatch.subtitle}
           </p>
         </div>
 
@@ -878,14 +880,14 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <Compass className="w-4 h-4 text-[#38BDF8]" />
-            <span>从航线库选线</span>
+            <span>{t.dispatch.pickFromRoutes}</span>
           </button>
           <button
             onClick={onOpenNewDispatch}
             className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
           >
             <Plus className="w-4 h-4" />
-            <span>新建签派任务</span>
+            <span>{t.dispatch.newDispatch}</span>
           </button>
         </div>
       </div>
@@ -893,11 +895,11 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
       {/* Status Metric Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-slate-400">当前活跃任务</div>
+          <div className="text-xs text-slate-400">{t.dispatch.activeTasks}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-white">
             {activeTasks.length}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">待执飞 / 空中 / 过站总计</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{t.dispatch.activeTasksSub}</div>
         </div>
 
         <div
@@ -908,7 +910,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
           }`}
         >
           <div className="text-xs text-amber-300 flex items-center justify-between">
-            <span>外站过站停靠中</span>
+            <span>{t.dispatch.turnaroundTasks}</span>
             {turnaroundCount > 0 && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
             )}
@@ -916,11 +918,11 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
           <div className="mt-1 font-mono text-2xl font-bold text-amber-300">
             {turnaroundCount}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">跨日执飞待回程飞机</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">{t.dispatch.turnaroundTasksSub}</div>
         </div>
 
         <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-emerald-400">空中执飞中</div>
+          <div className="text-xs text-emerald-400">{t.dispatch.airborneTasks}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-emerald-400">
             {airborneCount}
           </div>
@@ -928,11 +930,11 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         </div>
 
         <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-slate-400">已完成联程任务</div>
+          <div className="text-xs text-slate-400">{t.dispatch.completedTasks}</div>
           <div className="mt-1 font-mono text-2xl font-bold text-[#38BDF8]">
             {completedTasks.length}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">航段均已写入飞行日志</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{t.dispatch.completedTasksSub}</div>
         </div>
       </div>
 
@@ -946,7 +948,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               : 'bg-[#111827] text-slate-400 hover:text-slate-200 border border-slate-800'
           }`}
         >
-          进行中任务 ({activeTasks.length})
+          {t.dispatch.tabActive} ({activeTasks.length})
         </button>
         <button
           onClick={() => setFilterMode('COMPLETED')}
@@ -956,7 +958,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               : 'bg-[#111827] text-slate-400 hover:text-slate-200 border border-slate-800'
           }`}
         >
-          已完成归档任务 ({completedTasks.length})
+          {t.dispatch.tabCompleted} ({completedTasks.length})
         </button>
       </div>
 

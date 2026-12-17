@@ -1,19 +1,45 @@
-export type Region = '北美' | '欧洲' | '非洲' | '大洋洲' | '日韩' | '东南亚';
+export type Region =
+  | '北美'
+  | '欧洲'
+  | '非洲'
+  | '大洋洲'
+  | '日韩'
+  | '东南亚'
+  | '中东'
+  | '大中华'
+  | '南美'
+  | '自定义';
 
 export type NavTab = 'dispatch' | 'routes' | 'fleet' | 'logbook';
 
 export interface AirportMeta {
   icao: string;
   iata: string;
+  name?: string;
   city: string;
+  country?: string;
+  lat?: number;
+  lon?: number;
   timezone: string; // IANA timezone string, e.g., 'Asia/Hong_Kong'
+}
+
+export interface PilotProfile {
+  homeBase: string;        // e.g., 'VHHH'
+  clockAirportIcao: string; // Top-right local clock airport ICAO (defaults to homeBase)
+  activeAirlineId: string; // e.g., 'cpa', 'ana', 'custom'
+  airlineIcao: string;     // e.g., 'CPA'
+  airlineName: string;     // e.g., 'Cathay Pacific'
+  callsignPrefix: string;  // e.g., 'CX'
+  themeAccent: string;     // e.g., '#006564'
 }
 
 export interface Aircraft {
   registration: string; // e.g., 'B-LXS'
-  type: string; // 'A35K' | 'A359' | 'B77W' | 'B789' | 'B748' etc.
+  type: string; // 'A35K' | 'A359' | 'B77W' | 'B789' | 'B748' | 'A388' etc.
   typeName: string; // e.g., 'Airbus A350-1000'
-  currentLocation: string; // ICAO code, initially 'VHHH'
+  airlineIcao?: string; // e.g., 'CPA', 'ANA'
+  airlineName?: string; // e.g., 'Cathay Pacific'
+  currentLocation: string; // ICAO code, initially homeBase
   totalMinutes: number; // Accumulated airborne/block minutes
   totalCycles: number; // Completed flight legs
   isCustom?: boolean;
@@ -24,8 +50,8 @@ export interface RoutePair {
   id: string;
   region: Region;
   city: string;
-  hubIcao: string; // 'VHHH'
-  hubIata: string; // 'HKG'
+  hubIcao: string;
+  hubIata: string;
   destIcao: string;
   destIata: string;
   destTimezone: string;
@@ -36,13 +62,14 @@ export interface RoutePair {
   estFlightTimeDisplay: string;
   estMinutes: number; // Typical single-leg duration in minutes
   notes: string;
+  airlineIcao?: string;
   isCustom?: boolean;
 }
 
 export type DispatchStatus =
   | 'SCHEDULED'   // 待执飞
   | 'OUTBOUND'    // 去程执飞中
-  | 'TURNAROUND'  // 外站过站中（核心痛点：跨日停靠高亮 + 自动推算回程登机与 ETD）
+  | 'TURNAROUND'  // 外站过站中
   | 'INBOUND'     // 回程执飞中
   | 'COMPLETED';  // 已完成
 
@@ -64,7 +91,7 @@ export interface DispatchLegPlan {
   ataUtc?: string; // ISO UTC string
   flightMinutes?: number;
   remarks?: string;
-  loggedId?: string; // Reference to archived FlightLogEntry once landed
+  loggedId?: string;
 }
 
 export interface DispatchTask {
@@ -76,8 +103,8 @@ export interface DispatchTask {
   aircraftReg: string;
   aircraftType: string;
   status: DispatchStatus;
-  turnaroundMinutes: number; // Configurable ground/rest duration at outstation (e.g., 120m quick turn or 960m overnight)
-  currentParkedIcao?: string; // Highlighted when status === 'TURNAROUND'
+  turnaroundMinutes: number;
+  currentParkedIcao?: string;
   outbound?: DispatchLegPlan;
   inbound?: DispatchLegPlan;
   createdAtUtc: string;
@@ -94,11 +121,11 @@ export interface FlightLogEntry {
   arrIcao: string;
   altnIcao?: string;
   city: string;
-  airacCycle: string; // e.g., '2612'
+  airacCycle: string;
   routeString: string;
   routeTag?: RouteTag;
-  atdUtc: string; // ISO UTC string
-  ataUtc: string; // ISO UTC string
+  atdUtc: string;
+  ataUtc: string;
   durationMinutes: number;
   remarks: string;
   createdAtUtc: string;
@@ -108,6 +135,7 @@ export interface EfbSnapshot {
   schemaVersion: number;
   exportedAtUtc: string;
   source: 'local' | 'supabase';
+  profile: PilotProfile;
   fleet: Aircraft[];
   routes: RoutePair[];
   dispatches: DispatchTask[];

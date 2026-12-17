@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
   Aircraft,
@@ -57,6 +58,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   onManualAddLog,
   onDeleteLog,
 }) => {
+  const { t } = useI18n();
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [airacFilter, setAiracFilter] = useState<string>('ALL');
   const [flightNoFilter, setFlightNoFilter] = useState<string | null>(null);
@@ -198,10 +200,10 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            历史飞行日志与多版本航路归档 · Flight Logbook
+            {t.logbook.title}
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            每次落地独立归档当次 <span className="font-mono text-[#38BDF8]">AIRAC</span> 周期、完整航路字符串（Route String）、实际起降时刻与运行备注
+            {t.logbook.subtitle}
           </p>
         </div>
 
@@ -210,7 +212,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/20 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
-          <span>手动补录历史航班</span>
+          <span>{t.logbook.manualAddBtn}</span>
         </button>
       </div>
 
