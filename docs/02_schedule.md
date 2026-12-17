@@ -20,9 +20,9 @@
 - [x] 打造首页纯前端零付费开源「全球航线统计地图（Flight Map Overview）」及点击航线/机场跨页筛选联动
 
 ## Phase 2：云端同步（Scheme B — Win/Mac/iOS 互通）与 PWA 封装
-- [ ] 接入 Supabase 认证（邮箱 + 密码登录）与 PostgreSQL 数据库表结构
-- [ ] 实现云端数据自动同步与一键 JSON 本地备份导出（双保险）
-- [ ] 配置 PWA（iOS Safari“添加到主屏幕”全屏运行图标与离线缓存）并部署至 Vercel/GitHub Pages
+- [x] 接入 Supabase 认证（邮箱 + 密码登录）与 PostgreSQL 数据库表结构
+- [x] 实现云端数据自动同步与一键 JSON 本地备份导出（双保险）
+- [x] 配置 PWA（iOS Safari“添加到主屏幕”全屏运行图标与离线缓存）并部署至 Vercel/GitHub Pages
 
 ## Phase 3：进阶模拟飞行增强（可选扩展）
 - [ ] SimBrief OFP 航路字符串/导出文件一键拖入解析

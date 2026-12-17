@@ -1,16 +1,22 @@
 {
-  "name": "MyEFB · Cathay Pacific Flight Operations",
+  "name": "MyEFB · Global Flight Operations",
   "short_name": "MyEFB",
-  "description": "CPA Flight Dispatch, Turnaround Tracker, Fleet & Logbook EFB",
+  "description": "Open-Source Electronic Flight Bag, Dispatch, Turnaround Tracker & Logbook",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0B0F19",
   "theme_color": "#0B0F19",
   "icons": [
     {
-      "src": "/efb-icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

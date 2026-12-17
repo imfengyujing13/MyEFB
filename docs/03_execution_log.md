@@ -4,6 +4,29 @@
 
 ---
 
+## [Phase 2 完成 — Supabase 双模云端同步与 iOS PWA 封装] 2026-12-17 16:33 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档脱敏版任务指令至 `docs/prompts/P04_supabase_sync_and_pwa.md`（真实 URL 与密钥仅写入被 `.gitignore` 忽略的 `app/.env.local`），同步更新 `app/.env.example`（兼容读取 `VITE_SUPABASE_ANON_KEY` 或 `VITE_SUPABASE_PUBLISHABLE_KEY`），并沉淀 `docs/supabase_schema.sql`（含 `public.efb_snapshots` 建表、`updated_at` 触发器及 4 条 RLS 策略）。
+  2. 安装 `@supabase/supabase-js`，实现 `app/src/services/supabaseClient.ts`、`cloudSyncService.ts` 与 `SyncModal.tsx`：
+     - 支持**纯本地游客模式**（无环境变量时自动降级，零报错不白屏）与**云端账号模式**（邮箱+密码注册/登录/退出）。
+     - 顶栏增加「云端同步」入口与实时状态指示点（本地离线 / 同步中 / 已同步 / 同步异常）。
+     - 实现首次登录防丢冲突检测弹窗（云端覆盖本地 / 本地覆盖云端 / 先导出 JSON 备份）、1.8s 防抖自动推送、切回标签页/恢复联网自动检查拉取，以及中英双语可读错误提示。
+  3. 生成真实 PNG PWA 图标集（`apple-touch-icon.png` 180x180、`icon-192.png` 192x192、`icon-512.png` 512x512），完善 `app/index.html` iOS Safari `black-translucent` 与刘海屏安全区配置、`app/public/manifest.json`、纯静态外壳缓存 Service Worker `app/public/sw.js`（严格跳过 Supabase 动态请求）及 `app/vercel.json` SPA 路由配置。
+- **新增/修改文件列表**：
+  - `docs/prompts/P04_supabase_sync_and_pwa.md`, `docs/supabase_schema.sql`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/.env.example`, `app/vercel.json`, `app/index.html`, `app/package.json`, `app/package-lock.json`
+  - `app/public/apple-touch-icon.png`, `app/public/icon-192.png`, `app/public/icon-512.png`, `app/public/manifest.json`, `app/public/sw.js`
+  - `app/src/services/supabaseClient.ts`, `app/src/services/cloudSyncService.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/SyncModal.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/App.tsx`, `app/src/main.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `git grep` 安全检索确认零真实密钥或项目 URL 进入被 Git 跟踪的文件。
+  - 复测 `VHHHYBCS01.fpl` 与 `VHHHYBCS_M24_16Dec26.pln` 解析器断言全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 待机长在本地 `http://localhost:5173/` 完成注册/登录/跨窗口同步实测后，即可推送 GitHub 并通过 Vercel（Root Directory 设为 `app`）部署上线及在 iOS Safari 添加到主屏幕。
+
 ## [Phase 1.5 补充完成 — 首页全球航线统计地图（Flight Map Overview）] 2026-12-17 15:44 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

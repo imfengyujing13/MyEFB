@@ -3,6 +3,7 @@ import {
   BookOpen,
   Building2,
   ChevronDown,
+  Cloud,
   CloudOff,
   Compass,
   Database,
@@ -15,6 +16,7 @@ import {
   Search,
   Upload,
 } from 'lucide-react';
+import { CloudSyncStatus } from './SyncModal';
 import { searchGlobalAirports } from '../data/airportDb';
 import { useI18n } from '../i18n/I18nContext';
 import { supabaseEnvConfig } from '../services/storageService';
@@ -32,6 +34,9 @@ interface HeaderBarProps {
   logsCount: number;
   onSelectClockAirport: (icao: string) => void;
   onOpenHubModal: () => void;
+  syncStatus: CloudSyncStatus;
+  cloudEmail: string | null;
+  onOpenSyncModal: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onResetSeed: () => void;
@@ -48,6 +53,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   logsCount,
   onSelectClockAirport,
   onOpenHubModal,
+  syncStatus,
+  cloudEmail,
+  onOpenSyncModal,
   onExportBackup,
   onImportBackup,
   onResetSeed,
@@ -312,6 +320,30 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           >
             <Building2 className="w-3.5 h-3.5 text-emerald-400" />
             <span className="hidden md:inline font-medium">{t.header.hubSettings}</span>
+          </button>
+
+          {/* Cloud Sync Button with Status Dot */}
+          <button
+            type="button"
+            onClick={onOpenSyncModal}
+            title={cloudEmail || t.sync.statusOffline}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                syncStatus === 'synced'
+                  ? 'bg-emerald-400'
+                  : syncStatus === 'syncing'
+                  ? 'bg-[#38BDF8] animate-pulse'
+                  : syncStatus === 'error'
+                  ? 'bg-red-400'
+                  : 'bg-slate-500'
+              }`}
+            />
+            <Cloud className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span className="hidden lg:inline font-medium">
+              {cloudEmail ? t.sync.buttonLabel : t.sync.buttonLabel}
+            </span>
           </button>
 
           {/* Data Sync & Backup Dropdown */}

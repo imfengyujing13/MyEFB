@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Info } from 'lucide-react';
 import { AirlineHubModal } from './components/AirlineHubModal';
 import { DispatchModal } from './components/DispatchModal';
@@ -7,9 +7,16 @@ import { FleetView } from './components/FleetView';
 import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
 import { RoutesView } from './components/RoutesView';
+import { CloudSyncStatus, SyncConflictState, SyncModal } from './components/SyncModal';
 import { AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
 import { useI18n } from './i18n/I18nContext';
+import {
+  fetchCloudSnapshot,
+  formatSupabaseError,
+  upsertCloudSnapshot,
+} from './services/cloudSyncService';
 import { storageService } from './services/storageService';
+import { isSupabaseConfigured, supabase } from './services/supabaseClient';
 import {
   Aircraft,
   AirportMeta,
@@ -32,7 +39,7 @@ function parseTabFromHash(): NavTab {
 }
 
 export const App: React.FC = () => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash());
   const [isReady, setIsReady] = useState<boolean>(false);
 
@@ -46,8 +53,18 @@ export const App: React.FC = () => {
   // Modals & Cross-Tab Map Filter State
   const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
+  const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
   const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
   const [routesMapFilterIcao, setRoutesMapFilterIcao] = useState<string | null>(null);
+
+  // Cloud Sync State
+  const [cloudUser, setCloudUser] = useState<{ id: string; email: string } | null>(null);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('offline');
+  const [lastSyncedUtc, setLastSyncedUtc] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncConflict, setSyncConflict] = useState<SyncConflictState | null>(null);
+  const pushTimerRef = useRef<number | null>(null);
+  const isHydratingFromCloudRef = useRef<boolean>(false);
   const [modalRoute, setModalRoute] = useState<RoutePair | null>(null);
   const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
   const [modalAircraftReg, setModalAircraftReg] = useState<string | undefined>(undefined);
@@ -77,6 +94,181 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const applyHydratedSnapshot = useCallback((snap: Awaited<ReturnType<typeof storageService.loadSnapshot>>) => {
+    isHydratingFromCloudRef.current = true;
+    setProfile(snap.profile);
+    setFleet(snap.fleet);
+    setRoutes(snap.routes);
+    setDispatches(snap.dispatches);
+    setLogs(snap.logs);
+    setCustomAirports(snap.customAirports);
+    window.setTimeout(() => {
+      isHydratingFromCloudRef.current = false;
+    }, 100);
+  }, []);
+
+  const pushCurrentLocalToCloud = useCallback(
+    async (userId: string) => {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const localSnap = await storageService.loadSnapshot();
+        const { updatedAt } = await upsertCloudSnapshot(userId, localSnap);
+        setLastSyncedUtc(updatedAt);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(formatSupabaseError(err, locale));
+      }
+    },
+    [locale]
+  );
+
+  const pullCloudToLocal = useCallback(
+    async (userId: string, silentIfMissing = false) => {
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const record = await fetchCloudSnapshot(userId);
+        if (!record) {
+          if (!silentIfMissing) {
+            await pushCurrentLocalToCloud(userId);
+          } else {
+            setSyncStatus('synced');
+          }
+          return;
+        }
+        const hydrated = await storageService.hydrateFromCloudSnapshot(record.snapshot);
+        applyHydratedSnapshot(hydrated);
+        setLastSyncedUtc(record.updatedAt);
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncStatus('error');
+        setSyncError(formatSupabaseError(err, locale));
+      }
+    },
+    [applyHydratedSnapshot, locale, pushCurrentLocalToCloud]
+  );
+
+  // Restore Supabase session on mount
+  useEffect(() => {
+    if (!isReady || !isSupabaseConfigured || !supabase) return;
+
+    supabase.auth.getSession().then(async ({ data }) => {
+      const user = data.session?.user;
+      if (user) {
+        setCloudUser({ id: user.id, email: user.email || '' });
+        await pullCloudToLocal(user.id, true);
+      }
+    });
+  }, [isReady, pullCloudToLocal]);
+
+  // Debounced auto-push (~1.8s) whenever state changes while signed in
+  const scheduleCloudPush = useCallback(() => {
+    if (!cloudUser || syncConflict || isHydratingFromCloudRef.current) return;
+    if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
+    setSyncStatus('syncing');
+    pushTimerRef.current = window.setTimeout(() => {
+      void pushCurrentLocalToCloud(cloudUser.id);
+    }, 1800);
+  }, [cloudUser, pushCurrentLocalToCloud, syncConflict]);
+
+  // Check cloud updates on tab focus or network reconnect
+  useEffect(() => {
+    if (!cloudUser || !supabase || syncConflict) return;
+
+    const checkCloudUpdates = async () => {
+      if (document.visibilityState !== 'visible' || pushTimerRef.current) return;
+      try {
+        const record = await fetchCloudSnapshot(cloudUser.id);
+        if (
+          record &&
+          lastSyncedUtc &&
+          new Date(record.updatedAt).getTime() > new Date(lastSyncedUtc).getTime() + 1500
+        ) {
+          const hydrated = await storageService.hydrateFromCloudSnapshot(record.snapshot);
+          applyHydratedSnapshot(hydrated);
+          setLastSyncedUtc(record.updatedAt);
+          setSyncStatus('synced');
+          showToast(locale === 'zh-CN' ? '已自动拉取云端最新飞行快照' : 'Synced latest cloud snapshot', 'info');
+        }
+      } catch {
+        // silent background check
+      }
+    };
+
+    document.addEventListener('visibilitychange', checkCloudUpdates);
+    window.addEventListener('online', checkCloudUpdates);
+    return () => {
+      document.removeEventListener('visibilitychange', checkCloudUpdates);
+      window.removeEventListener('online', checkCloudUpdates);
+    };
+  }, [applyHydratedSnapshot, cloudUser, lastSyncedUtc, locale, syncConflict]);
+
+  const handleSignedIn = async (userId: string, email: string) => {
+    setCloudUser({ id: userId, email });
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      const localSnap = await storageService.loadSnapshot();
+      const cloudRecord = await fetchCloudSnapshot(userId);
+
+      if (!cloudRecord) {
+        await pushCurrentLocalToCloud(userId);
+        showToast(locale === 'zh-CN' ? '已登录并初始化云端快照' : 'Signed in & initialized cloud snapshot');
+        return;
+      }
+
+      const localHasFlightData = localSnap.dispatches.length > 0 || localSnap.logs.length > 0;
+      const cloudHasFlightData =
+        (cloudRecord.snapshot.dispatches?.length || 0) > 0 ||
+        (cloudRecord.snapshot.logs?.length || 0) > 0;
+
+      if (localHasFlightData && cloudHasFlightData) {
+        // First-login safety: ask user instead of silently overwriting
+        setSyncConflict({
+          userId,
+          email,
+          localSnapshot: localSnap,
+          cloudSnapshot: cloudRecord.snapshot,
+          cloudUpdatedAt: cloudRecord.updatedAt,
+        });
+        setSyncStatus('synced');
+        return;
+      }
+
+      if (cloudHasFlightData || !localHasFlightData) {
+        const hydrated = await storageService.hydrateFromCloudSnapshot(cloudRecord.snapshot);
+        applyHydratedSnapshot(hydrated);
+        setLastSyncedUtc(cloudRecord.updatedAt);
+        setSyncStatus('synced');
+        showToast(locale === 'zh-CN' ? '已从云端拉取您的飞行数据' : 'Pulled your flight data from cloud');
+      } else {
+        await pushCurrentLocalToCloud(userId);
+        showToast(locale === 'zh-CN' ? '已将本地执飞数据同步至云端' : 'Uploaded local data to cloud');
+      }
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(formatSupabaseError(err, locale));
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (pushTimerRef.current) {
+      window.clearTimeout(pushTimerRef.current);
+      pushTimerRef.current = null;
+    }
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setCloudUser(null);
+    setSyncStatus('offline');
+    setLastSyncedUtc(null);
+    setSyncError(null);
+    setSyncConflict(null);
+    showToast(locale === 'zh-CN' ? '已退出云端账号，切换回本地模式' : 'Signed out (local mode)', 'info');
+  };
+
   // Sync Hash Navigation
   useEffect(() => {
     const onHashChange = () => setActiveTab(parseTabFromHash());
@@ -92,12 +284,12 @@ export const App: React.FC = () => {
   // Persistence Helpers
   const updateProfile = (next: PilotProfile) => {
     setProfile(next);
-    void storageService.saveProfile(next);
+    void storageService.saveProfile(next).then(scheduleCloudPush);
   };
 
   const updateFleet = (next: Aircraft[]) => {
     setFleet(next);
-    void storageService.saveFleet(next);
+    void storageService.saveFleet(next).then(scheduleCloudPush);
   };
 
   const handleSelectClockAirport = (icao: string) => {
@@ -147,17 +339,17 @@ export const App: React.FC = () => {
 
   const updateRoutes = (next: RoutePair[]) => {
     setRoutes(next);
-    void storageService.saveRoutes(next);
+    void storageService.saveRoutes(next).then(scheduleCloudPush);
   };
 
   const updateDispatches = (next: DispatchTask[]) => {
     setDispatches(next);
-    void storageService.saveDispatches(next);
+    void storageService.saveDispatches(next).then(scheduleCloudPush);
   };
 
   const updateLogs = (next: FlightLogEntry[]) => {
     setLogs(next);
-    void storageService.saveLogs(next);
+    void storageService.saveLogs(next).then(scheduleCloudPush);
   };
 
   // --- Dispatch Lifecycle Actions ---
@@ -523,6 +715,9 @@ export const App: React.FC = () => {
         logsCount={logs.length}
         onSelectClockAirport={handleSelectClockAirport}
         onOpenHubModal={() => setHubModalOpen(true)}
+        syncStatus={syncStatus}
+        cloudEmail={cloudUser?.email || null}
+        onOpenSyncModal={() => setSyncModalOpen(true)}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onResetSeed={handleResetSeed}
@@ -683,6 +878,50 @@ export const App: React.FC = () => {
             showToast(`已更新基地为 ${next.homeBase} (${next.airlineName})`);
           }}
           onApplyPreset={handleApplyPreset}
+        />
+      )}
+
+      {/* Cloud Sync & Auth Modal */}
+      {syncModalOpen && (
+        <SyncModal
+          userEmail={cloudUser?.email || null}
+          syncStatus={syncStatus}
+          lastSyncedUtc={lastSyncedUtc}
+          syncError={syncError}
+          conflict={syncConflict}
+          onClose={() => setSyncModalOpen(false)}
+          onSignedIn={handleSignedIn}
+          onSignOut={handleSignOut}
+          onPushLocalToCloud={async () => {
+            if (cloudUser) {
+              await pushCurrentLocalToCloud(cloudUser.id);
+              showToast(locale === 'zh-CN' ? '已成功上传覆盖云端快照' : 'Uploaded local snapshot to cloud');
+            }
+          }}
+          onPullCloudToLocal={async () => {
+            if (cloudUser) {
+              await pullCloudToLocal(cloudUser.id, false);
+              showToast(locale === 'zh-CN' ? '已从云端拉取最新数据' : 'Pulled latest cloud snapshot');
+            }
+          }}
+          onResolveConflictUseCloud={async () => {
+            if (!syncConflict) return;
+            const hydrated = await storageService.hydrateFromCloudSnapshot(
+              syncConflict.cloudSnapshot
+            );
+            applyHydratedSnapshot(hydrated);
+            setLastSyncedUtc(syncConflict.cloudUpdatedAt);
+            setSyncConflict(null);
+            setSyncStatus('synced');
+            showToast(locale === 'zh-CN' ? '已采用云端数据覆盖本地' : 'Applied cloud snapshot');
+          }}
+          onResolveConflictUseLocal={async () => {
+            if (!syncConflict) return;
+            await pushCurrentLocalToCloud(syncConflict.userId);
+            setSyncConflict(null);
+            showToast(locale === 'zh-CN' ? '已用本地数据覆盖云端' : 'Uploaded local snapshot to cloud');
+          }}
+          onExportBackup={handleExportBackup}
         />
       )}
 

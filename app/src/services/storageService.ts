@@ -31,6 +31,7 @@ export interface IEfbDataRepository {
   saveCustomAirports(airports: Record<string, AirportMeta>): Promise<void>;
   exportJsonBackup(): Promise<string>;
   importJsonBackup(rawJson: string): Promise<EfbSnapshot>;
+  hydrateFromCloudSnapshot(cloudSnapshot: EfbSnapshot): Promise<EfbSnapshot>;
   resetToFactorySeed(): Promise<EfbSnapshot>;
 }
 
@@ -207,6 +208,15 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
     return hydrated;
   }
 
+  async hydrateFromCloudSnapshot(cloudSnapshot: EfbSnapshot): Promise<EfbSnapshot> {
+    const hydrated = validateAndHydrateSnapshot({
+      ...cloudSnapshot,
+      source: 'supabase',
+    });
+    this.writeStateSync(hydrated);
+    return hydrated;
+  }
+
   async resetToFactorySeed(): Promise<EfbSnapshot> {
     const fresh = createInitialSnapshot();
     this.writeStateSync(fresh);
@@ -219,7 +229,10 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
  */
 export const supabaseEnvConfig = {
   url: import.meta.env.VITE_SUPABASE_URL as string | undefined,
-  anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
+  anonKey: ((import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ||
+    (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined)) as
+    | string
+    | undefined,
   get isConfigured(): boolean {
     return Boolean(this.url && this.anonKey);
   },
