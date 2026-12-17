@@ -6,8 +6,13 @@ import {
   AirportMeta,
   DispatchTask,
   RoutePair,
+  RouteTag,
   TripType,
 } from '../types/efb';
+import {
+  matchRouteFromCatalog,
+  ParsedFlightPlan,
+} from '../utils/flightPlanParser';
 import {
   addMinutesUtc,
   formatAirportLocal,
@@ -17,6 +22,7 @@ import {
   nowRoundedUtcIso,
   utcInputToIso,
 } from '../utils/timeUtils';
+import { FlightPlanDropzone } from './FlightPlanDropzone';
 
 interface DispatchModalProps {
   routes: RoutePair[];
@@ -70,7 +76,36 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   });
   const [outboundRouteStr, setOutboundRouteStr] = useState<string>('');
   const [inboundRouteStr, setInboundRouteStr] = useState<string>('');
+  const [altnIcao, setAltnIcao] = useState<string>('');
+  const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
   const [remarks, setRemarks] = useState<string>('');
+  const [routeMatchHint, setRouteMatchHint] = useState<string | null>(null);
+
+  const handlePlanParsed = (parsed: ParsedFlightPlan) => {
+    const matched = matchRouteFromCatalog(parsed.depIcao, parsed.arrIcao, routes);
+    if (matched) {
+      setSelectedRouteId(matched.route.id);
+      setTripType(matched.tripType);
+      setTurnaroundMinutes(matched.route.estMinutes >= 360 ? 960 : 120);
+      setRouteMatchHint(
+        `已自动匹配国泰航线库: ${matched.matchedFlightNo} (${matched.route.hubIcao}↔${matched.route.destIcao} ${matched.route.city})`
+      );
+      if (matched.tripType === 'ONE_WAY_IN') {
+        setInboundRouteStr(parsed.routeString);
+      } else {
+        setOutboundRouteStr(parsed.routeString);
+      }
+    } else {
+      setRouteMatchHint(
+        `航线库未收录 ${parsed.depIcao}→${parsed.arrIcao}，已填入航路与备注（可手动微调）`
+      );
+      setOutboundRouteStr(parsed.routeString);
+    }
+
+    if (parsed.airacCycle) setAiracCycle(parsed.airacCycle);
+    if (parsed.altnIcao) setAltnIcao(parsed.altnIcao);
+    if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
+  };
 
   const selectedRoute = useMemo(
     () => routes.find((r) => r.id === selectedRouteId) || routes[0],
@@ -123,8 +158,10 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             flightNo: selectedRoute.outboundFlightNo,
             depIcao: selectedRoute.hubIcao,
             arrIcao: selectedRoute.destIcao,
+            altnIcao: altnIcao.trim().toUpperCase() || undefined,
             airacCycle: airacCycle.trim() || DEFAULT_AIRAC_CYCLE,
             routeString: outboundRouteStr.trim(),
+            routeTag,
             etdUtc: etdIso,
             etaUtc: etaIso,
             remarks: remarks.trim(),
@@ -143,8 +180,13 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             flightNo: selectedRoute.inboundFlightNo,
             depIcao: selectedRoute.destIcao,
             arrIcao: selectedRoute.hubIcao,
+            altnIcao:
+              tripType === 'ONE_WAY_IN'
+                ? altnIcao.trim().toUpperCase() || undefined
+                : undefined,
             airacCycle: airacCycle.trim() || DEFAULT_AIRAC_CYCLE,
             routeString: inboundRouteStr.trim(),
+            routeTag: tripType === 'ONE_WAY_IN' ? routeTag : '标准航路',
             etdUtc: inboundEtdIso,
             etaUtc: inboundEtaIso,
             remarks: tripType === 'ONE_WAY_IN' ? remarks.trim() : '',
@@ -197,8 +239,18 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+          {/* 0. Flight Plan File Dropzone */}
+          <div className="space-y-2">
+            <FlightPlanDropzone onParsed={handlePlanParsed} compact />
+            {routeMatchHint && (
+              <div className="text-[11px] font-mono text-[#38BDF8] px-2">
+                {routeMatchHint}
+              </div>
+            )}
+          </div>
+
           {/* 1. Select Route */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 执飞航线 (Route Blueprint)
@@ -224,7 +276,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                AIRAC 导航周期
+                AIRAC 周期
               </label>
               <input
                 type="text"
@@ -233,6 +285,20 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                 placeholder="2612"
                 maxLength={8}
                 className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-mono text-[#38BDF8] font-bold focus:outline-none focus:border-[#38BDF8]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                备降场 ALTN
+              </label>
+              <input
+                type="text"
+                value={altnIcao}
+                onChange={(e) => setAltnIcao(e.target.value.toUpperCase())}
+                placeholder="如 YBTL"
+                maxLength={4}
+                className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-mono text-amber-300 uppercase focus:outline-none focus:border-[#38BDF8]"
               />
             </div>
           </div>
@@ -492,17 +558,34 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                签派备注 (天气 / 预计油量 / 巡航高度层)
-              </label>
-              <input
-                type="text"
-                value={remarks}
-                onChange={(e) => setRemarks(e.target.value)}
-                placeholder="例如: FL350, BLOCK 56.7T, CI 35, 目的站注意夜间消音程序"
-                className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  签派备注 (天气 / 预计油量 / 巡航高度层)
+                </label>
+                <input
+                  type="text"
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  placeholder="例如: FL350, BLOCK 56.7T, CI 35, 目的站注意夜间消音程序"
+                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  航路版本标签
+                </label>
+                <select
+                  value={routeTag}
+                  onChange={(e) => setRouteTag(e.target.value as RouteTag)}
+                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-[#38BDF8]"
+                >
+                  <option value="标准航路">标准航路</option>
+                  <option value="延长绕飞">延长绕飞</option>
+                  <option value="备降/改航">备降/改航</option>
+                  <option value="测试">测试</option>
+                </select>
+              </div>
             </div>
           </div>
 

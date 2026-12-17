@@ -16,6 +16,7 @@ import { formatDurationMinutes, resolveAirportMeta } from '../utils/timeUtils';
 
 interface FleetViewProps {
   fleet: Aircraft[];
+  activeRegistrations: string[];
   customAirports: Record<string, AirportMeta>;
   onDispatchWithAircraft: (registration: string) => void;
   onAddAircraft: (aircraft: Aircraft) => void;
@@ -33,13 +34,15 @@ const PRESET_TYPES: { code: string; name: string }[] = [
 
 export const FleetView: React.FC<FleetViewProps> = ({
   fleet,
+  activeRegistrations,
   customAirports,
   onDispatchWithAircraft,
   onAddAircraft,
   onRepositionAircraft,
 }) => {
   const [selectedType, setSelectedType] = useState<string>('ALL');
-  const [locationFilter, setLocationFilter] = useState<'ALL' | 'VHHH' | 'OUTSTATION'>('ALL');
+  const [locationFilter, setLocationFilter] = useState<'ALL' | 'VHHH' | 'ACTIVE_OR_OUTSTATION'>('ALL');
+  const [sortBy, setSortBy] = useState<'HOURS_DESC' | 'REG_ASC'>('HOURS_DESC');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [repositionTarget, setRepositionTarget] = useState<Aircraft | null>(null);
@@ -92,6 +95,14 @@ export const FleetView: React.FC<FleetViewProps> = ({
     return map;
   }, [fleet]);
 
+  const activeOrOutstationSet = useMemo(() => {
+    const set = new Set<string>(activeRegistrations);
+    for (const ac of fleet) {
+      if (ac.currentLocation !== BASE_HUB_ICAO) set.add(ac.registration);
+    }
+    return set;
+  }, [fleet, activeRegistrations]);
+
   const filteredFleet = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     return fleet
@@ -100,8 +111,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
         if (locationFilter === 'VHHH' && ac.currentLocation !== BASE_HUB_ICAO)
           return false;
         if (
-          locationFilter === 'OUTSTATION' &&
-          ac.currentLocation === BASE_HUB_ICAO
+          locationFilter === 'ACTIVE_OR_OUTSTATION' &&
+          !activeOrOutstationSet.has(ac.registration)
         )
           return false;
         if (!q) return true;
@@ -113,10 +124,16 @@ export const FleetView: React.FC<FleetViewProps> = ({
         );
       })
       .sort((a, b) => {
-        // Highlight outstation aircraft & B-LXS or active hours cleanly
+        if (sortBy === 'HOURS_DESC') {
+          if (b.totalMinutes !== a.totalMinutes) {
+            return b.totalMinutes - a.totalMinutes;
+          }
+          if (b.totalCycles !== a.totalCycles) {
+            return b.totalCycles - a.totalCycles;
+          }
+        }
+        // Keep B-LXS first when hours are tied
         if (a.registration === 'B-LXS' && b.registration !== 'B-LXS' && searchQuery === '') {
-          // Keep B-LXS easy to spot while preserving clean registration order within type if preferred;
-          // Putting B-LXS first in ALL / A35K makes instant dispatch verification effortless!
           return -1;
         }
         if (b.registration === 'B-LXS' && a.registration !== 'B-LXS' && searchQuery === '') {
@@ -124,7 +141,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
         }
         return a.registration.localeCompare(b.registration);
       });
-  }, [fleet, selectedType, locationFilter, searchQuery]);
+  }, [fleet, selectedType, locationFilter, sortBy, searchQuery, activeOrOutstationSet]);
 
   const handleCreateAircraft = (e: React.FormEvent) => {
     e.preventDefault();
@@ -330,8 +347,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
 
           {(
             [
-              { id: 'ALL', label: '全部位置' },
-              { id: 'OUTSTATION', label: `外站停靠 (${stats.outstationAircraft.length})` },
+              { id: 'ALL', label: `全部机队 (${fleet.length})` },
+              { id: 'ACTIVE_OR_OUTSTATION', label: `活跃执飞 / 外站停靠 (${activeOrOutstationSet.size})` },
               { id: 'VHHH', label: `驻港 VHHH (${stats.inBaseCount})` },
             ] as const
           ).map((loc) => (
@@ -347,6 +364,16 @@ export const FleetView: React.FC<FleetViewProps> = ({
               {loc.label}
             </button>
           ))}
+
+          <div className="h-5 w-px bg-slate-800 mx-1 hidden sm:block" />
+
+          <button
+            onClick={() => setSortBy((prev) => (prev === 'HOURS_DESC' ? 'REG_ASC' : 'HOURS_DESC'))}
+            className="px-2.5 py-1.5 rounded-lg text-xs bg-[#0B0F19] border border-slate-700 text-slate-200 hover:border-[#38BDF8]/50 transition font-mono"
+            title="切换机队排序方式"
+          >
+            {sortBy === 'HOURS_DESC' ? '↓ 按累计工时降序' : 'A-Z 按注册号排序'}
+          </button>
         </div>
 
         <div className="relative min-w-[230px]">

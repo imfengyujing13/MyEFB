@@ -48,12 +48,16 @@ export type DispatchStatus =
 
 export type TripType = 'ROUND_TRIP' | 'ONE_WAY_OUT' | 'ONE_WAY_IN';
 
+export type RouteTag = '标准航路' | '延长绕飞' | '备降/改航' | '测试';
+
 export interface DispatchLegPlan {
   flightNo: string;
   depIcao: string;
   arrIcao: string;
+  altnIcao?: string;
   airacCycle: string; // Default '2612'
   routeString: string;
+  routeTag?: RouteTag;
   etdUtc: string; // ISO UTC string
   etaUtc: string; // ISO UTC string
   atdUtc?: string; // ISO UTC string
@@ -88,9 +92,11 @@ export interface FlightLogEntry {
   aircraftType: string;
   depIcao: string;
   arrIcao: string;
+  altnIcao?: string;
   city: string;
   airacCycle: string; // e.g., '2612'
   routeString: string;
+  routeTag?: RouteTag;
   atdUtc: string; // ISO UTC string
   ataUtc: string; // ISO UTC string
   durationMinutes: number;

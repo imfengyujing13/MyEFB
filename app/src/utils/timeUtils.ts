@@ -126,6 +126,14 @@ export function diffMinutesUtc(startIso?: string, endIso?: string): number {
   return Math.max(0, Math.round((e - s) / 60_000));
 }
 
+export function isEndBeforeStartUtc(startIso?: string, endIso?: string): boolean {
+  if (!startIso || !endIso) return false;
+  const s = new Date(startIso).getTime();
+  const e = new Date(endIso).getTime();
+  if (Number.isNaN(s) || Number.isNaN(e)) return false;
+  return e < s;
+}
+
 export function nowRoundedUtcIso(roundMinutes = 5): string {
   const ms = roundMinutes * 60_000;
   return new Date(Math.ceil(Date.now() / ms) * ms).toISOString();

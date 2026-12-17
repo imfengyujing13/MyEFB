@@ -163,9 +163,11 @@ export const App: React.FC = () => {
       aircraftType: target.aircraftType,
       depIcao: target.outbound.depIcao,
       arrIcao: outstationIcao,
+      altnIcao: target.outbound.altnIcao,
       city: target.city,
       airacCycle: airac.trim() || target.outbound.airacCycle || '2612',
       routeString: routeString.trim(),
+      routeTag: target.outbound.routeTag,
       atdUtc: atdIso,
       ataUtc: ataIso,
       durationMinutes: duration,
@@ -311,9 +313,11 @@ export const App: React.FC = () => {
       aircraftType: target.aircraftType,
       depIcao: target.inbound.depIcao,
       arrIcao,
+      altnIcao: target.inbound.altnIcao,
       city: target.city,
       airacCycle: airac.trim() || target.inbound.airacCycle || '2612',
       routeString: routeString.trim(),
+      routeTag: target.inbound.routeTag,
       atdUtc: atdIso,
       ataUtc: ataIso,
       durationMinutes: duration,
@@ -504,6 +508,9 @@ export const App: React.FC = () => {
         {activeTab === 'fleet' && (
           <FleetView
             fleet={fleet}
+            activeRegistrations={dispatches
+              .filter((d) => d.status !== 'COMPLETED')
+              .map((d) => d.aircraftReg)}
             customAirports={customAirports}
             onDispatchWithAircraft={(registration) => {
               setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);

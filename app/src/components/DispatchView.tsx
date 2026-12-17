@@ -25,6 +25,7 @@ import {
   formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
+  isEndBeforeStartUtc,
   isoToUtcInput,
   resolveAirportMeta,
   utcInputToIso,
@@ -140,6 +141,15 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [routeStr, setRouteStr] = useState<string>(activeLeg?.routeString || '');
   const [airac, setAirac] = useState<string>(activeLeg?.airacCycle || '2612');
   const [remarks, setRemarks] = useState<string>(activeLeg?.remarks || '');
+  const [nowTickIso, setNowTickIso] = useState<string>(() => new Date().toISOString());
+
+  React.useEffect(() => {
+    if (task.status !== 'TURNAROUND') return;
+    const timer = window.setInterval(() => {
+      setNowTickIso(new Date().toISOString());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [task.status]);
 
   // Keep editable fields synced when task transitions stages
   React.useEffect(() => {
@@ -311,6 +321,14 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       空中耗时:{' '}
                       <strong className="text-emerald-400">
                         {formatDurationMinutes(task.outbound.flightMinutes)}
+                      </strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200">
+                      当前已过站时长:{' '}
+                      <strong>
+                        {formatDurationMinutes(
+                          diffMinutesUtc(task.outbound.ataUtc, nowTickIso)
+                        )}
                       </strong>
                     </span>
                   </div>
@@ -543,9 +561,9 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setTimeInputUtc(isoToUtcInput(new Date().toISOString()))}
-                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-300 transition"
+                  className="px-2.5 py-1 rounded bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8] transition"
                 >
-                  取当前 UTC
+                  NOW (UTC)
                 </button>
                 {(task.status === 'OUTBOUND' || task.status === 'INBOUND') &&
                   activeLeg.atdUtc && (
@@ -679,27 +697,34 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
             {/* Live Duration Preview before landing */}
             {(task.status === 'OUTBOUND' || task.status === 'INBOUND') &&
               activeLeg.atdUtc && (
-                <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-3">
-                  <span>
-                    锁定起飞 ATD: <strong className="text-[#38BDF8]">{formatUtcZulu(activeLeg.atdUtc)}</strong>
-                  </span>
-                  <span>→</span>
-                  <span>
-                    当前所选落地 ATA:{' '}
-                    <strong className="text-amber-300">
-                      {formatUtcZulu(utcInputToIso(timeInputUtc))}
-                    </strong>{' '}
-                    ({formatAirportLocal(utcInputToIso(timeInputUtc), activeLeg.arrIcao, customAirports)})
-                  </span>
-                  <span>·</span>
-                  <span>
-                    计算空中耗时:{' '}
-                    <strong className="text-emerald-400">
-                      {formatDurationMinutes(
-                        diffMinutesUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc))
-                      )}
-                    </strong>
-                  </span>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-3">
+                    <span>
+                      锁定起飞 ATD: <strong className="text-[#38BDF8]">{formatUtcZulu(activeLeg.atdUtc)}</strong>
+                    </span>
+                    <span>→</span>
+                    <span>
+                      当前所选落地 ATA:{' '}
+                      <strong className="text-amber-300">
+                        {formatUtcZulu(utcInputToIso(timeInputUtc))}
+                      </strong>{' '}
+                      ({formatAirportLocal(utcInputToIso(timeInputUtc), activeLeg.arrIcao, customAirports)})
+                    </span>
+                    <span>·</span>
+                    <span>
+                      计算空中耗时:{' '}
+                      <strong className="text-emerald-400">
+                        {formatDurationMinutes(
+                          diffMinutesUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc))
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                  {isEndBeforeStartUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc)) && (
+                    <div className="text-[11px] text-red-400 font-medium">
+                      提示：当前所选落地 ATA 早于起飞 ATD，跨 UTC 零点航班请确认日期是否为次日（+1 Day）。
+                    </div>
+                  )}
                 </div>
               )}
           </div>

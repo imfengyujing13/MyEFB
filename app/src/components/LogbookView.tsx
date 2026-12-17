@@ -12,7 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
-import { Aircraft, AirportMeta, FlightLogEntry, RoutePair } from '../types/efb';
+import {
+  Aircraft,
+  AirportMeta,
+  FlightLogEntry,
+  RoutePair,
+  RouteTag,
+} from '../types/efb';
+import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   addMinutesUtc,
   diffMinutesUtc,
@@ -24,6 +31,7 @@ import {
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
+import { FlightPlanDropzone } from './FlightPlanDropzone';
 
 interface LogbookViewProps {
   logs: FlightLogEntry[];
@@ -33,6 +41,13 @@ interface LogbookViewProps {
   onManualAddLog: (entry: FlightLogEntry, syncFleetStats: boolean) => void;
   onDeleteLog: (logId: string) => void;
 }
+
+const ROUTE_TAG_STYLES: Record<RouteTag, string> = {
+  标准航路: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  延长绕飞: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  '备降/改航': 'bg-red-500/15 text-red-300 border-red-500/30',
+  测试: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+};
 
 export const LogbookView: React.FC<LogbookViewProps> = ({
   logs,
@@ -44,6 +59,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [airacFilter, setAiracFilter] = useState<string>('ALL');
+  const [flightNoFilter, setFlightNoFilter] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
 
@@ -52,7 +68,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [aircraftReg, setAircraftReg] = useState<string>('B-LXS');
   const [depIcao, setDepIcao] = useState<string>('VHHH');
   const [arrIcao, setArrIcao] = useState<string>('YBCS');
+  const [altnIcao, setAltnIcao] = useState<string>('');
   const [airacCycle, setAiracCycle] = useState<string>(DEFAULT_AIRAC_CYCLE);
+  const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
   const [atdInput, setAtdInput] = useState<string>(() =>
     isoToUtcInput(addMinutesUtc(nowRoundedUtcIso(15), -390))
   );
@@ -83,11 +101,13 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       .sort((a, b) => new Date(b.ataUtc).getTime() - new Date(a.ataUtc).getTime())
       .filter((l) => {
         if (airacFilter !== 'ALL' && l.airacCycle !== airacFilter) return false;
+        if (flightNoFilter && l.flightNo !== flightNoFilter) return false;
         if (!q) return true;
         return (
           l.flightNo.toUpperCase().includes(q) ||
           l.depIcao.toUpperCase().includes(q) ||
           l.arrIcao.toUpperCase().includes(q) ||
+          (l.altnIcao || '').toUpperCase().includes(q) ||
           l.aircraftReg.toUpperCase().includes(q) ||
           l.airacCycle.toUpperCase().includes(q) ||
           l.routeString.toUpperCase().includes(q) ||
@@ -95,7 +115,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           l.remarks.toUpperCase().includes(q)
         );
       });
-  }, [logs, searchQuery, airacFilter]);
+  }, [logs, searchQuery, airacFilter, flightNoFilter]);
 
   const handleCopyRoute = async (id: string, text: string) => {
     try {
@@ -123,6 +143,18 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     }
   };
 
+  const handlePlanParsedForLog = (parsed: ParsedFlightPlan) => {
+    if (parsed.flightNo) {
+      setFlightNo(parsed.flightNo);
+    }
+    setDepIcao(parsed.depIcao);
+    setArrIcao(parsed.arrIcao);
+    if (parsed.altnIcao) setAltnIcao(parsed.altnIcao);
+    if (parsed.airacCycle) setAiracCycle(parsed.airacCycle);
+    if (parsed.routeString) setRouteString(parsed.routeString);
+    if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
+  };
+
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const ac = fleet.find((a) => a.registration === aircraftReg);
@@ -141,9 +173,11 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       aircraftType: ac?.type || 'A35K',
       depIcao: depIcao.trim().toUpperCase(),
       arrIcao: arrIcao.trim().toUpperCase(),
+      altnIcao: altnIcao.trim().toUpperCase() || undefined,
       city: cityLabel,
       airacCycle: airacCycle.trim().toUpperCase() || DEFAULT_AIRAC_CYCLE,
       routeString: routeString.trim().toUpperCase(),
+      routeTag,
       atdUtc: atdIso,
       ataUtc: ataIso,
       durationMinutes: duration,
@@ -154,6 +188,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     onManualAddLog(entry, syncFleet);
     setShowAddModal(false);
     setRouteString('');
+    setAltnIcao('');
     setRemarks('');
   };
 
@@ -199,6 +234,16 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               {cycle === 'ALL' ? `全部 (${logs.length})` : `AIRAC ${cycle}`}
             </button>
           ))}
+          {flightNoFilter && (
+            <button
+              onClick={() => setFlightNoFilter(null)}
+              className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40 hover:bg-[#38BDF8]/30 transition"
+              title="点击清除航班号对比筛选"
+            >
+              <span>对比航班: {flightNoFilter}</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         <div className="relative min-w-[270px]">
@@ -247,18 +292,46 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 {/* Top Metadata Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-bold px-2.5 py-1 rounded-md bg-[#006564]/40 text-[#38BDF8] border border-[#006564]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFlightNoFilter((prev) =>
+                          prev === log.flightNo ? null : log.flightNo
+                        )
+                      }
+                      title="点击按此航班号筛选对比历史多版本航路"
+                      className={`font-mono text-sm font-bold px-2.5 py-1 rounded-md border transition ${
+                        flightNoFilter === log.flightNo
+                          ? 'bg-[#38BDF8] text-slate-950 border-[#38BDF8]'
+                          : 'bg-[#006564]/40 text-[#38BDF8] border-[#006564] hover:border-[#38BDF8]'
+                      }`}
+                    >
                       {log.flightNo}
-                    </span>
+                    </button>
                     <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-800 text-white border border-slate-700">
                       {log.aircraftReg} · {log.aircraftType}
                     </span>
                     <span className="font-mono text-xs px-2.5 py-1 rounded-md bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30">
                       AIRAC {log.airacCycle}
                     </span>
+                    {log.altnIcao && (
+                      <span className="font-mono text-xs px-2 py-1 rounded-md bg-slate-800/80 text-amber-300 border border-slate-700">
+                        ALTN {log.altnIcao}
+                      </span>
+                    )}
+                    {log.routeTag && (
+                      <span
+                        className={`text-[11px] px-2 py-0.5 rounded border ${
+                          ROUTE_TAG_STYLES[log.routeTag] ||
+                          'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {log.routeTag}
+                      </span>
+                    )}
                     {versionsForFlight > 1 && (
                       <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                        多版本航路归档 (共 {versionsForFlight} 次执飞)
+                        多版本航路 (共 {versionsForFlight} 次)
                       </span>
                     )}
                   </div>
@@ -340,7 +413,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                         ) : (
                           <>
                             <Copy className="w-3 h-3" />
-                            <span>复制航路</span>
+                            <span>复制航路到 SimBrief</span>
                           </>
                         )}
                       </button>
@@ -379,7 +452,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleManualSubmit} className="p-5 space-y-4">
+            <form onSubmit={handleManualSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+              <FlightPlanDropzone onParsed={handlePlanParsedForLog} compact />
+
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">航班号</label>
@@ -421,7 +496,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">起飞机场 (ICAO)</label>
                   <input
@@ -443,6 +518,30 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     onChange={(e) => setArrIcao(e.target.value.toUpperCase())}
                     className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">备降场 (ALTN)</label>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    value={altnIcao}
+                    onChange={(e) => setAltnIcao(e.target.value.toUpperCase())}
+                    placeholder="如 YBTL"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-amber-300 uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">航路标签</label>
+                  <select
+                    value={routeTag}
+                    onChange={(e) => setRouteTag(e.target.value as RouteTag)}
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                  >
+                    <option value="标准航路">标准航路</option>
+                    <option value="延长绕飞">延长绕飞</option>
+                    <option value="备降/改航">备降/改航</option>
+                    <option value="测试">测试</option>
+                  </select>
                 </div>
               </div>
 
