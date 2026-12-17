@@ -20,6 +20,8 @@ export const en: TranslationDict = {
     searchAirportPlaceholder: 'Search ICAO / IATA / City (e.g. RJAA, EGLL, KJFK)...',
     hubSettings: 'Airline & Hub',
     dataBackup: 'Backup',
+    menuLabel: 'Menu',
+    languageLabel: 'Language',
     storageEngine: 'Storage Engine',
     localStorageNote: 'Local persistence (Supabase cloud sync ready for Phase 2)',
     supabaseReadyNote: 'Supabase env detected; ready for Phase 2 cloud sync',
@@ -158,6 +160,9 @@ export const en: TranslationDict = {
     viewArrivalsBtn: 'View Flights Arriving Here',
     viewInRoutesBtn: 'View Airport in Route Network',
     localTimeNow: 'Local Time',
+    unlockMapZoom: 'Unlock Map Zoom',
+    lockMapZoom: 'Zoom Unlocked (Lock)',
+    scrollHintLocked: 'Page scroll priority · Hold Ctrl/⌘ or unlock to zoom',
   },
   sync: {
     buttonLabel: 'Cloud Sync',

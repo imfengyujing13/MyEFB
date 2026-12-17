@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { geoNaturalEarth1, geoPath, GeoPermissibleObjects } from 'd3-geo';
 import { feature } from 'topojson-client';
 import worldAtlas from 'world-atlas/countries-110m.json';
@@ -8,12 +8,14 @@ import {
   Compass,
   Globe2,
   Layers,
+  Lock,
   MapPin,
   Minus,
   PlaneLanding,
   PlaneTakeoff,
   Plus,
   RotateCcw,
+  Unlock,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
@@ -84,6 +86,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   // Default blueprint overlay ON when user has no logs yet so the map looks rich immediately
   const [showBlueprint, setShowBlueprint] = useState<boolean>(() => logs.length === 0);
+  // Default false: page scroll takes priority; user can unlock map zoom or hold Ctrl/Cmd
+  const [mapInteractive, setMapInteractive] = useState<boolean>(false);
   const [selectedAirportIcao, setSelectedAirportIcao] = useState<string | null>(null);
   const [hoveredRoute, setHoveredRoute] = useState<{
     datum: RouteSegmentDatum;
@@ -303,22 +307,35 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
     };
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    if (!svgRef.current) return;
-    const rect = svgRef.current.getBoundingClientRect();
-    const mx = ((e.clientX - rect.left) / rect.width) * SVG_WIDTH;
-    const my = ((e.clientY - rect.top) / rect.height) * SVG_HEIGHT;
+  // Native non-passive wheel listener to completely prevent page scroll when zooming map
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el || collapsed) return;
 
-    const factor = e.deltaY < 0 ? 1.18 : 0.85;
-    setTransform((prev) => {
-      const nextK = Math.min(8, Math.max(1, prev.k * factor));
-      const ratio = nextK / prev.k;
-      const nextX = mx - (mx - prev.x) * ratio;
-      const nextY = my - (my - prev.y) * ratio;
-      return clampTransform(nextK, nextX, nextY);
-    });
-  };
+    const onNativeWheel = (e: WheelEvent) => {
+      const allowZoom = mapInteractive || e.ctrlKey || e.metaKey;
+      if (!allowZoom) return; // Let page scroll naturally
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rect = el.getBoundingClientRect();
+      const mx = ((e.clientX - rect.left) / rect.width) * SVG_WIDTH;
+      const my = ((e.clientY - rect.top) / rect.height) * SVG_HEIGHT;
+      const factor = e.deltaY < 0 ? 1.18 : 0.85;
+
+      setTransform((prev) => {
+        const nextK = Math.min(8, Math.max(1, prev.k * factor));
+        const ratio = nextK / prev.k;
+        const nextX = mx - (mx - prev.x) * ratio;
+        const nextY = my - (my - prev.y) * ratio;
+        return clampTransform(nextK, nextX, nextY);
+      });
+    };
+
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [mapInteractive, collapsed]);
 
   const handleZoomStep = (factor: number) => {
     setTransform((prev) => {
@@ -333,6 +350,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === 'touch' && !mapInteractive) return;
     dragRef.current = {
       active: true,
       startX: e.clientX,
@@ -410,20 +428,42 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!collapsed && (
-            <button
-              type="button"
-              onClick={() => setShowBlueprint((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition ${
-                showBlueprint
-                  ? 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40'
-                  : 'bg-[#0B0F19] text-slate-400 border-slate-700 hover:text-slate-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>{t.map.showBlueprint}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setMapInteractive((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition ${
+                  mapInteractive
+                    ? 'bg-[#38BDF8]/20 text-[#38BDF8] border-[#38BDF8]/50 font-semibold'
+                    : 'bg-[#0B0F19] text-slate-300 border-slate-700 hover:text-white'
+                }`}
+              >
+                {mapInteractive ? (
+                  <Unlock className="w-3.5 h-3.5" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-amber-400" />
+                )}
+                <span>
+                  {mapInteractive ? t.map.lockMapZoom : t.map.unlockMapZoom}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowBlueprint((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition ${
+                  showBlueprint
+                    ? 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40'
+                    : 'bg-[#0B0F19] text-slate-400 border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.map.showBlueprint}</span>
+                <span className="sm:hidden">{t.map.legendBlueprint}</span>
+              </button>
+            </>
           )}
 
           <button
@@ -452,12 +492,12 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
           <svg
             ref={svgRef}
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
-            onWheel={handleWheel}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerLeave={handlePointerUp}
-            className="w-full h-[290px] sm:h-[360px] lg:h-[420px] cursor-grab active:cursor-grabbing touch-none block"
+            style={{ touchAction: mapInteractive ? 'none' : 'pan-y' }}
+            className="w-full h-[270px] sm:h-[360px] lg:h-[420px] cursor-grab active:cursor-grabbing block"
           >
             {/* Deep Ocean Background */}
             <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="#0C2340" />
@@ -651,8 +691,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
             </div>
           )}
 
-          {/* Legend Strip (Bottom Left) */}
-          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-lg bg-[#0B0F19]/85 backdrop-blur border border-slate-800 text-[11px] text-slate-300">
+          {/* Legend Strip & Scroll Hint (Bottom Left) */}
+          <div className="absolute bottom-3 left-3 flex flex-wrap items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#0B0F19]/85 backdrop-blur border border-slate-800 text-[11px] text-slate-300 max-w-[65%]">
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 bg-[#38BDF8] rounded" />
               <span>{t.map.legendFlown}</span>
@@ -665,6 +705,11 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3 h-0.5 border-b border-dashed border-sky-300/60" />
                 <span>{t.map.legendBlueprint}</span>
+              </span>
+            )}
+            {!mapInteractive && (
+              <span className="hidden md:inline text-[10px] text-slate-400 border-l border-slate-700 pl-2">
+                {t.map.scrollHintLocked}
               </span>
             )}
           </div>

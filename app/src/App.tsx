@@ -639,6 +639,91 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRevertStep = (taskId: string) => {
+    const target = dispatches.find((t) => t.id === taskId);
+    if (!target) return;
+
+    if (target.status === 'OUTBOUND' && target.outbound) {
+      updateDispatches(
+        dispatches.map((t) =>
+          t.id === taskId && t.outbound
+            ? {
+                ...t,
+                status: 'SCHEDULED' as const,
+                updatedAtUtc: new Date().toISOString(),
+                outbound: { ...t.outbound, atdUtc: undefined },
+              }
+            : t
+        )
+      );
+      showToast('已回退至【待执飞】状态', 'info');
+      return;
+    }
+
+    if (target.status === 'TURNAROUND' && target.outbound) {
+      const loggedId = target.outbound.loggedId;
+      const minsToSubtract = target.outbound.flightMinutes || 0;
+      const depIcao = target.outbound.depIcao;
+
+      if (loggedId) {
+        updateLogs(logs.filter((l) => l.id !== loggedId));
+      }
+      updateFleet(
+        fleet.map((ac) =>
+          ac.registration === target.aircraftReg
+            ? {
+                ...ac,
+                currentLocation: depIcao,
+                totalMinutes: Math.max(0, ac.totalMinutes - minsToSubtract),
+                totalCycles: Math.max(0, ac.totalCycles - 1),
+              }
+            : ac
+        )
+      );
+      updateDispatches(
+        dispatches.map((t) =>
+          t.id === taskId && t.outbound
+            ? {
+                ...t,
+                status: 'OUTBOUND' as const,
+                currentParkedIcao: undefined,
+                updatedAtUtc: new Date().toISOString(),
+                outbound: {
+                  ...t.outbound,
+                  ataUtc: undefined,
+                  flightMinutes: undefined,
+                  loggedId: undefined,
+                },
+              }
+            : t
+        )
+      );
+      showToast('已回退至【去程执飞中】并撤销该段工时与日志', 'info');
+      return;
+    }
+
+    if (target.status === 'INBOUND' && target.inbound) {
+      const backToTurnaround = target.tripType === 'ROUND_TRIP' && Boolean(target.outbound?.ataUtc);
+      updateDispatches(
+        dispatches.map((t) =>
+          t.id === taskId && t.inbound
+            ? {
+                ...t,
+                status: backToTurnaround ? ('TURNAROUND' as const) : ('SCHEDULED' as const),
+                currentParkedIcao: backToTurnaround ? t.inbound.depIcao : undefined,
+                updatedAtUtc: new Date().toISOString(),
+                inbound: { ...t.inbound, atdUtc: undefined },
+              }
+            : t
+        )
+      );
+      showToast(
+        backToTurnaround ? '已回退至【外站过站中】' : '已回退至【待执飞】',
+        'info'
+      );
+    }
+  };
+
   const handleDeleteTask = (taskId: string) => {
     updateDispatches(dispatches.filter((d) => d.id !== taskId));
     showToast('签派记录已移除', 'info');
@@ -724,7 +809,7 @@ export const App: React.FC = () => {
       />
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-20 md:pb-6">
         {activeTab === 'dispatch' && (
           <DispatchView
             profile={profile}
@@ -764,6 +849,7 @@ export const App: React.FC = () => {
             onUpdateTurnaround={handleUpdateTurnaround}
             onDepartInbound={handleDepartInbound}
             onLandInbound={handleLandInbound}
+            onRevertStep={handleRevertStep}
             onTerminateAtOutstation={handleTerminateAtOutstation}
             onDeleteTask={handleDeleteTask}
           />
@@ -857,8 +943,8 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Footer Status Strip */}
-      <footer className="border-t border-slate-800/80 bg-[#0B0F19]/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
+      {/* Footer Status Strip (Desktop/Tablet) */}
+      <footer className="hidden md:block border-t border-slate-800/80 bg-[#0B0F19]/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 font-mono">
           <span>{t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase})</span>
           <span>

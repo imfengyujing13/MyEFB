@@ -4,6 +4,25 @@
 
 ---
 
+## [Phase 2 UX 打磨与移动端适配完成] 2026-12-17 19:26 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档任务指令至 `docs/prompts/P05_ux_polish_and_mobile.md`，并在 `docs/supabase_schema.sql` 末尾补齐 `authenticated` 角色最小权限授权语句（`grant usage on schema public` 与 `grant select, insert, update, delete on table public.efb_snapshots`）。
+  2. 修复 `GlobalRouteMap.tsx` 滚轮/触摸与页面滚动冲突：改用原生 `{ passive: false }` `wheel` 监听器，默认「网页滚动优先 / Ctrl+⌘ 缩放」，新增显眼的「解锁/锁定地图缩放」开关，解锁后拦截滚轮并设置 `touch-action: none`。
+  3. 打磨 `DispatchView.tsx` 与 `LogbookView.tsx`：新增 `RouteTokenDisplay.tsx` 按 token `inline-block whitespace-nowrap` 排版防止 `Y577` 等航路号断行；执飞卡片底部航路与备注升级为 2 行 `<textarea>`；增加「复制航班号」与「复制航路」按钮；在 `TURNAROUND` / `OUTBOUND` / `INBOUND` 卡片新增实时倒计时（含“已超期 Xh Xm”柔和提示）与安全「回退上一步」撤销功能（`handleRevertStep` 同步撤销工时与日志）。
+  4. iPhone / iPad 窄屏专项优化：`HeaderBar.tsx` 在 `< 768px` 切换为精简顶栏（含顶部 `env(safe-area-inset-top)`）+ 固定底部 Tab 导航栏（含 `env(safe-area-inset-bottom)`）+「菜单」侧边抽屉；在 `index.css` 中强制 `< 640px` 视口下所有 `input`/`textarea`/`select` 字号 `>= 16px` 防止 iOS Safari 自动放大。
+  5. 以业余长途飞友视角完成全流程 UX 自查并沉淀报告至 `docs/feedback/ux_audit_v2.md`（含体验亮点、摩擦点及按 ROI 排序的 8 条优化建议）。
+- **新增/修改文件列表**：
+  - `docs/prompts/P05_ux_polish_and_mobile.md`, `docs/feedback/ux_audit_v2.md`, `docs/supabase_schema.sql`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/components/RouteTokenDisplay.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/HeaderBar.tsx`
+  - `app/src/App.tsx`, `app/src/index.css`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `git grep` 安全检索确认零真实密钥或项目 URL 被跟踪。
+  - 复测 `VHHHYBCS01.fpl` 与 `VHHHYBCS_M24_16Dec26.pln` 解析器断言全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 可按 `docs/feedback/ux_audit_v2.md` 中的高 ROI 建议（单机跳转日志、日志行内编辑、SimBrief Pilot ID 直连）规划下一阶段迭代，或直接推送 Vercel 上线实测。
+
 ## [Phase 2 完成 — Supabase 双模云端同步与 iOS PWA 封装] 2026-12-17 16:33 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

@@ -2,14 +2,17 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Clock,
   Compass,
+  Copy,
   MapPin,
   PlaneLanding,
   PlaneTakeoff,
   Plus,
   Radio,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import {
@@ -34,6 +37,7 @@ import {
 } from '../utils/timeUtils';
 import { useI18n } from '../i18n/I18nContext';
 import { GlobalRouteMap } from './GlobalRouteMap';
+import { RouteTokenDisplay } from './RouteTokenDisplay';
 
 interface DispatchViewProps {
   profile: PilotProfile;
@@ -53,6 +57,7 @@ interface DispatchViewProps {
   onUpdateTurnaround: (taskId: string, turnaroundMinutes: number, inboundRouteStr: string, inboundAirac: string, inboundRemarks: string) => void;
   onDepartInbound: (taskId: string, atdIso: string, routeString: string, airac: string, remarks: string) => void;
   onLandInbound: (taskId: string, ataIso: string, routeString: string, airac: string, remarks: string) => void;
+  onRevertStep: (taskId: string) => void;
   onTerminateAtOutstation: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
 }
@@ -110,6 +115,7 @@ interface TaskCardProps {
   onUpdateTurnaround: DispatchViewProps['onUpdateTurnaround'];
   onDepartInbound: DispatchViewProps['onDepartInbound'];
   onLandInbound: DispatchViewProps['onLandInbound'];
+  onRevertStep: DispatchViewProps['onRevertStep'];
   onTerminateAtOutstation: DispatchViewProps['onTerminateAtOutstation'];
   onDeleteTask: DispatchViewProps['onDeleteTask'];
 }
@@ -123,6 +129,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   onUpdateTurnaround,
   onDepartInbound,
   onLandInbound,
+  onRevertStep,
   onTerminateAtOutstation,
   onDeleteTask,
 }) => {
@@ -155,12 +162,26 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [nowTickIso, setNowTickIso] = useState<string>(() => new Date().toISOString());
 
   React.useEffect(() => {
-    if (task.status !== 'TURNAROUND') return;
+    if (task.status !== 'TURNAROUND' && task.status !== 'OUTBOUND' && task.status !== 'INBOUND') {
+      return;
+    }
     const timer = window.setInterval(() => {
       setNowTickIso(new Date().toISOString());
     }, 30_000);
     return () => window.clearInterval(timer);
   }, [task.status]);
+
+  const formatCountdownText = (targetIso?: string) => {
+    if (!targetIso) return null;
+    const nowMs = new Date(nowTickIso).getTime();
+    const targetMs = new Date(targetIso).getTime();
+    if (Number.isNaN(targetMs)) return null;
+    const diffMin = Math.round((targetMs - nowMs) / 60_000);
+    if (diffMin >= 0) {
+      return { overdue: false, text: formatDurationMinutes(diffMin) };
+    }
+    return { overdue: true, text: formatDurationMinutes(Math.abs(diffMin)) };
+  };
 
   // Keep editable fields synced when task transitions stages
   React.useEffect(() => {
@@ -276,6 +297,28 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               );
             })}
           </div>
+
+          {(task.status === 'OUTBOUND' ||
+            task.status === 'TURNAROUND' ||
+            task.status === 'INBOUND') && (
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    `确定将 ${task.aircraftReg} 回退到上一阶段吗？（若已归档去程日志将同步撤销该次工时记录）`
+                  )
+                ) {
+                  onRevertStep(task.id);
+                }
+              }}
+              title="回退上一步 / 撤销误操作"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300 transition"
+            >
+              <RotateCcw className="w-3 h-3 text-amber-400" />
+              <span>回退上一步</span>
+            </button>
+          )}
 
           {task.status !== 'OUTBOUND' && task.status !== 'INBOUND' && (
             <button
@@ -421,6 +464,21 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     customAirports
                   )}
                 </div>
+                {(() => {
+                  const cd = formatCountdownText(computedSuggestedBoarding);
+                  if (!cd) return null;
+                  return (
+                    <div
+                      className={`mt-1.5 inline-block font-mono text-[11px] px-2 py-0.5 rounded ${
+                        cd.overdue
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      }`}
+                    >
+                      {cd.overdue ? `已超期 ${cd.text}` : `倒计时 ${cd.text}`}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="rounded-xl bg-[#0B0F19]/90 border border-[#38BDF8]/40 p-3">
@@ -439,6 +497,21 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     customAirports
                   )}
                 </div>
+                {(() => {
+                  const cd = formatCountdownText(computedInboundEtd);
+                  if (!cd) return null;
+                  return (
+                    <div
+                      className={`mt-1.5 inline-block font-mono text-[11px] px-2 py-0.5 rounded ${
+                        cd.overdue
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          : 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30'
+                      }`}
+                    >
+                      {cd.overdue ? `已超期 ${cd.text}` : `距 ETD ${cd.text}`}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="rounded-xl bg-[#0B0F19]/90 border border-slate-800 p-3">
@@ -533,24 +606,24 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 <label className="block text-[11px] text-slate-400 mb-1">
                   当次实际执飞航路字符串 (Route String · 落地归档独立保存)
                 </label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={routeStr}
                   onChange={(e) => setRouteStr(e.target.value.toUpperCase())}
                   placeholder={`输入本次 ${activeLeg.flightNo} 航路，例如: ${activeLeg.depIcao} ... ${activeLeg.arrIcao}`}
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8] resize-y"
                 />
               </div>
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">
                   执飞备注 (油量 / 高空风 / 跑道)
                 </label>
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
                   placeholder="如 RWY 07R, BLOCK 56.7T, FL350"
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8] resize-y"
                 />
               </div>
             </div>
@@ -730,6 +803,21 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         )}
                       </strong>
                     </span>
+                    {(() => {
+                      const cd = formatCountdownText(activeLeg.etaUtc);
+                      if (!cd) return null;
+                      return (
+                        <span
+                          className={`px-2 py-0.5 rounded ${
+                            cd.overdue
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                          }`}
+                        >
+                          {cd.overdue ? `已超预计落地 ${cd.text}` : `距预计落地 ${cd.text}`}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {isEndBeforeStartUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc)) && (
                     <div className="text-[11px] text-red-400 font-medium">
@@ -752,11 +840,22 @@ const LegSummaryBox: React.FC<{
   isDone: boolean;
   customAirports: Record<string, AirportMeta>;
 }> = ({ title, leg, isActive, isDone, customAirports }) => {
+  const [copiedKey, setCopiedKey] = useState<'flight' | 'route' | null>(null);
   const depMeta = resolveAirportMeta(leg.depIcao, customAirports);
   const arrMeta = resolveAirportMeta(leg.arrIcao, customAirports);
 
   const depTime = leg.atdUtc || leg.etdUtc;
   const arrTime = leg.ataUtc || leg.etaUtc;
+
+  const copyText = async (key: 'flight' | 'route', text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 1600);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div
@@ -805,9 +904,19 @@ const LegSummaryBox: React.FC<{
         </div>
 
         <div className="flex flex-col items-center px-2">
-          <span className="font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#006564]/40 text-[#38BDF8] border border-[#006564]">
-            {leg.flightNo}
-          </span>
+          <button
+            type="button"
+            onClick={() => copyText('flight', leg.flightNo)}
+            title="点击复制航班号"
+            className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#006564]/40 hover:bg-[#006564] text-[#38BDF8] border border-[#006564] transition"
+          >
+            <span>{leg.flightNo}</span>
+            {copiedKey === 'flight' ? (
+              <Check className="w-3 h-3 text-emerald-400" />
+            ) : (
+              <Copy className="w-2.5 h-2.5 opacity-75" />
+            )}
+          </button>
           <ArrowRight className="w-4 h-4 text-slate-500 my-1" />
         </div>
 
@@ -828,11 +937,28 @@ const LegSummaryBox: React.FC<{
 
       {leg.routeString && (
         <div className="mt-3 pt-2.5 border-t border-slate-800/80">
-          <div className="text-[10px] text-slate-500 uppercase font-mono mb-0.5">
-            ROUTE STRING
+          <div className="flex items-center justify-between text-[10px] text-slate-500 uppercase font-mono mb-1">
+            <span>ROUTE STRING</span>
+            <button
+              type="button"
+              onClick={() => copyText('route', leg.routeString)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 normal-case transition"
+            >
+              {copiedKey === 'route' ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  <span className="text-emerald-300">已复制</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3" />
+                  <span>复制航路</span>
+                </>
+              )}
+            </button>
           </div>
-          <div className="font-mono text-xs text-slate-200 break-all bg-[#0B0F19] px-2.5 py-1.5 rounded border border-slate-800">
-            {leg.routeString}
+          <div className="text-xs text-slate-200 bg-[#0B0F19] px-2.5 py-2 rounded border border-slate-800">
+            <RouteTokenDisplay routeString={leg.routeString} />
           </div>
         </div>
       )}
@@ -858,6 +984,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onUpdateTurnaround,
   onDepartInbound,
   onLandInbound,
+  onRevertStep,
   onTerminateAtOutstation,
   onDeleteTask,
 }) => {
@@ -1043,6 +1170,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               onUpdateTurnaround={onUpdateTurnaround}
               onDepartInbound={onDepartInbound}
               onLandInbound={onLandInbound}
+              onRevertStep={onRevertStep}
               onTerminateAtOutstation={onTerminateAtOutstation}
               onDeleteTask={onDeleteTask}
             />

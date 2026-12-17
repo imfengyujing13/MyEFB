@@ -23,6 +23,7 @@
 - [x] 接入 Supabase 认证（邮箱 + 密码登录）与 PostgreSQL 数据库表结构
 - [x] 实现云端数据自动同步与一键 JSON 本地备份导出（双保险）
 - [x] 配置 PWA（iOS Safari“添加到主屏幕”全屏运行图标与离线缓存）并部署至 Vercel/GitHub Pages
+- [x] 修复地图滚轮/触摸冲突、航路 token 断行与 iOS 移动端底部导航/安全区打磨
 
 ## Phase 3：进阶模拟飞行增强（可选扩展）
 - [ ] SimBrief OFP 航路字符串/导出文件一键拖入解析

@@ -18,6 +18,8 @@ export const zhCN = {
     searchAirportPlaceholder: '搜索 ICAO / IATA / 城市 (如 RJAA, EGLL, KJFK)...',
     hubSettings: '航司与基地',
     dataBackup: '数据备份',
+    menuLabel: '菜单',
+    languageLabel: '界面语言',
     storageEngine: '当前存储引擎',
     localStorageNote: '本地持久化模式（已预留 Supabase 云同步接口）',
     supabaseReadyNote: '已检测到 Supabase 环境变量，Phase 2 可一键启用云同步',
@@ -156,6 +158,9 @@ export const zhCN = {
     viewArrivalsBtn: '查看降落于该机场的记录',
     viewInRoutesBtn: '在航线库中查看该机场航线',
     localTimeNow: '当地实时',
+    unlockMapZoom: '解锁地图缩放',
+    lockMapZoom: '已解锁缩放 (点击锁定)',
+    scrollHintLocked: '网页滚动优先 · Ctrl/⌘+滚轮或解锁后缩放地图',
   },
   sync: {
     buttonLabel: '云端同步',

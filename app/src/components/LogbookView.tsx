@@ -34,6 +34,7 @@ import {
   utcInputToIso,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
+import { RouteTokenDisplay } from './RouteTokenDisplay';
 
 interface LogbookViewProps {
   logs: FlightLogEntry[];
@@ -343,6 +344,18 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     >
                       {log.flightNo}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyRoute(`fno-${log.id}`, log.flightNo)}
+                      title="复制航班号"
+                      className="p-1 rounded bg-slate-800/70 hover:bg-slate-700 text-slate-400 hover:text-white transition"
+                    >
+                      {copiedId === `fno-${log.id}` ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                    </button>
                     <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-800 text-white border border-slate-700">
                       {log.aircraftReg} · {log.aircraftType}
                     </span>
@@ -454,8 +467,11 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 font-mono text-xs text-slate-200 break-all">
-                    {log.routeString || '（当次未记录详细航路字符串）'}
+                  <div className="rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 text-xs text-slate-200">
+                    <RouteTokenDisplay
+                      routeString={log.routeString}
+                      emptyText="（当次未记录详细航路字符串）"
+                    />
                   </div>
                 </div>
 

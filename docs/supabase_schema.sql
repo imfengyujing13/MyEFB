@@ -53,3 +53,7 @@ create policy "Users can delete own snapshot"
   on public.efb_snapshots
   for delete
   using (auth.uid() = user_id);
+
+-- Minimal required grants for authenticated users (prevents permission denied on newer Supabase projects)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.efb_snapshots to authenticated;
