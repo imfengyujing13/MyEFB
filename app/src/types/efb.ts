@@ -131,6 +131,12 @@ export interface FlightLogEntry {
   createdAtUtc: string;
 }
 
+export interface LogbookFilterPreset {
+  mode: 'route' | 'departure' | 'arrival';
+  depIcao?: string;
+  arrIcao?: string;
+}
+
 export interface EfbSnapshot {
   schemaVersion: number;
   exportedAtUtc: string;

@@ -22,6 +22,8 @@ interface RoutesViewProps {
   routes: RoutePair[];
   profile: PilotProfile;
   customAirports: Record<string, AirportMeta>;
+  externalFilterIcao?: string | null;
+  onClearExternalFilter?: () => void;
   onDispatchRoute: (route: RoutePair, tripType: TripType) => void;
   onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
 }
@@ -49,6 +51,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   routes,
   profile,
   customAirports,
+  externalFilterIcao,
+  onClearExternalFilter,
   onDispatchRoute,
   onAddRoute,
 }) => {
@@ -56,6 +60,13 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (externalFilterIcao) {
+      setSelectedRegion('ALL');
+      setSearchQuery(externalFilterIcao);
+    }
+  }, [externalFilterIcao]);
 
   const hubMeta = resolveAirportMeta(profile.homeBase, customAirports);
 
@@ -224,13 +235,19 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (externalFilterIcao && onClearExternalFilter) onClearExternalFilter();
+            }}
             placeholder={t.routes.searchPlaceholder}
             className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
           />
           {searchQuery && (
             <button
-              onClick={() => setSearchQuery('')}
+              onClick={() => {
+                setSearchQuery('');
+                if (onClearExternalFilter) onClearExternalFilter();
+              }}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
             >
               <X className="w-3.5 h-3.5" />
@@ -238,6 +255,22 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Active Map Airport Filter Chip */}
+      {externalFilterIcao && (
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setSearchQuery('');
+              if (onClearExternalFilter) onClearExternalFilter();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition"
+          >
+            <span>ICAO: {externalFilterIcao}</span>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Routes Cards Grid */}
       {filteredRoutes.length === 0 ? (

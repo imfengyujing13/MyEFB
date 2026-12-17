@@ -17,6 +17,7 @@ import {
   Aircraft,
   AirportMeta,
   FlightLogEntry,
+  LogbookFilterPreset,
   RoutePair,
   RouteTag,
 } from '../types/efb';
@@ -39,6 +40,8 @@ interface LogbookViewProps {
   fleet: Aircraft[];
   routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
+  mapFilter: LogbookFilterPreset | null;
+  onClearMapFilter: () => void;
   onManualAddLog: (entry: FlightLogEntry, syncFleetStats: boolean) => void;
   onDeleteLog: (logId: string) => void;
 }
@@ -55,6 +58,8 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   fleet,
   routes,
   customAirports,
+  mapFilter,
+  onClearMapFilter,
   onManualAddLog,
   onDeleteLog,
 }) => {
@@ -104,6 +109,18 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       .filter((l) => {
         if (airacFilter !== 'ALL' && l.airacCycle !== airacFilter) return false;
         if (flightNoFilter && l.flightNo !== flightNoFilter) return false;
+        if (mapFilter) {
+          if (mapFilter.mode === 'route' && mapFilter.depIcao && mapFilter.arrIcao) {
+            const matchesPair =
+              (l.depIcao === mapFilter.depIcao && l.arrIcao === mapFilter.arrIcao) ||
+              (l.depIcao === mapFilter.arrIcao && l.arrIcao === mapFilter.depIcao);
+            if (!matchesPair) return false;
+          } else if (mapFilter.mode === 'departure' && mapFilter.depIcao) {
+            if (l.depIcao !== mapFilter.depIcao) return false;
+          } else if (mapFilter.mode === 'arrival' && mapFilter.arrIcao) {
+            if (l.arrIcao !== mapFilter.arrIcao) return false;
+          }
+        }
         if (!q) return true;
         return (
           l.flightNo.toUpperCase().includes(q) ||
@@ -117,7 +134,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           l.remarks.toUpperCase().includes(q)
         );
       });
-  }, [logs, searchQuery, airacFilter, flightNoFilter]);
+  }, [logs, searchQuery, airacFilter, flightNoFilter, mapFilter]);
 
   const handleCopyRoute = async (id: string, text: string) => {
     try {
@@ -242,7 +259,23 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40 hover:bg-[#38BDF8]/30 transition"
               title="点击清除航班号对比筛选"
             >
-              <span>对比航班: {flightNoFilter}</span>
+              <span>{t.logbook.clearFlightFilter}: {flightNoFilter}</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {mapFilter && (
+            <button
+              onClick={onClearMapFilter}
+              className="ml-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition"
+              title={t.logbook.clearMapFilter}
+            >
+              <span>
+                {mapFilter.mode === 'route'
+                  ? `${t.logbook.filterRouteLabel}: ${mapFilter.depIcao}↔${mapFilter.arrIcao}`
+                  : mapFilter.mode === 'departure'
+                  ? `${t.logbook.filterDepLabel}: ${mapFilter.depIcao}`
+                  : `${t.logbook.filterArrLabel}: ${mapFilter.arrIcao}`}
+              </span>
               <X className="w-3.5 h-3.5" />
             </button>
           )}

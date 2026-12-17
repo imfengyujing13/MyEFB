@@ -15,6 +15,7 @@ import {
   AirportMeta,
   DispatchTask,
   FlightLogEntry,
+  LogbookFilterPreset,
   NavTab,
   PilotProfile,
   RoutePair,
@@ -42,9 +43,11 @@ export const App: React.FC = () => {
   const [logs, setLogs] = useState<FlightLogEntry[]>([]);
   const [customAirports, setCustomAirports] = useState<Record<string, AirportMeta>>({});
 
-  // Modals State
+  // Modals & Cross-Tab Map Filter State
   const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
+  const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
+  const [routesMapFilterIcao, setRoutesMapFilterIcao] = useState<string | null>(null);
   const [modalRoute, setModalRoute] = useState<RoutePair | null>(null);
   const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
   const [modalAircraftReg, setModalAircraftReg] = useState<string | undefined>(undefined);
@@ -529,7 +532,9 @@ export const App: React.FC = () => {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
         {activeTab === 'dispatch' && (
           <DispatchView
+            profile={profile}
             dispatches={dispatches}
+            logs={logs}
             routes={routes}
             customAirports={customAirports}
             onOpenNewDispatch={() => {
@@ -539,6 +544,26 @@ export const App: React.FC = () => {
               setDispatchModalOpen(true);
             }}
             onGoToRoutes={() => handleSelectTab('routes')}
+            onMapSelectRouteForLogbook={(icaoA, icaoB) => {
+              setLogbookMapFilter({ mode: 'route', depIcao: icaoA, arrIcao: icaoB });
+              handleSelectTab('logbook');
+            }}
+            onMapSelectBlueprintRoute={(destIcao) => {
+              setRoutesMapFilterIcao(destIcao);
+              handleSelectTab('routes');
+            }}
+            onMapSelectAirportDepartures={(icao) => {
+              setLogbookMapFilter({ mode: 'departure', depIcao: icao });
+              handleSelectTab('logbook');
+            }}
+            onMapSelectAirportArrivals={(icao) => {
+              setLogbookMapFilter({ mode: 'arrival', arrIcao: icao });
+              handleSelectTab('logbook');
+            }}
+            onMapSelectAirportInRoutes={(icao) => {
+              setRoutesMapFilterIcao(icao);
+              handleSelectTab('routes');
+            }}
             onDepartOutbound={handleDepartOutbound}
             onLandOutbound={handleLandOutbound}
             onUpdateTurnaround={handleUpdateTurnaround}
@@ -554,6 +579,8 @@ export const App: React.FC = () => {
             routes={routes}
             profile={profile}
             customAirports={customAirports}
+            externalFilterIcao={routesMapFilterIcao}
+            onClearExternalFilter={() => setRoutesMapFilterIcao(null)}
             onDispatchRoute={(route, tripType) => {
               setModalRoute(route);
               setModalTripType(tripType);
@@ -607,6 +634,8 @@ export const App: React.FC = () => {
             fleet={fleet}
             routes={routes}
             customAirports={customAirports}
+            mapFilter={logbookMapFilter}
+            onClearMapFilter={() => setLogbookMapFilter(null)}
             onManualAddLog={(entry, syncFleetStats) => {
               updateLogs([entry, ...logs]);
               if (syncFleetStats) {

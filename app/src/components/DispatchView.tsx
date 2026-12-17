@@ -17,6 +17,8 @@ import {
   DispatchLegPlan,
   DispatchStatus,
   DispatchTask,
+  FlightLogEntry,
+  PilotProfile,
   RoutePair,
 } from '../types/efb';
 import {
@@ -31,13 +33,21 @@ import {
   utcInputToIso,
 } from '../utils/timeUtils';
 import { useI18n } from '../i18n/I18nContext';
+import { GlobalRouteMap } from './GlobalRouteMap';
 
 interface DispatchViewProps {
+  profile: PilotProfile;
   dispatches: DispatchTask[];
+  logs: FlightLogEntry[];
   routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
   onGoToRoutes: () => void;
+  onMapSelectRouteForLogbook: (icaoA: string, icaoB: string) => void;
+  onMapSelectBlueprintRoute: (destIcao: string) => void;
+  onMapSelectAirportDepartures: (icao: string) => void;
+  onMapSelectAirportArrivals: (icao: string) => void;
+  onMapSelectAirportInRoutes: (icao: string) => void;
   onDepartOutbound: (taskId: string, atdIso: string, routeString: string, airac: string, remarks: string) => void;
   onLandOutbound: (taskId: string, ataIso: string, routeString: string, airac: string, remarks: string) => void;
   onUpdateTurnaround: (taskId: string, turnaroundMinutes: number, inboundRouteStr: string, inboundAirac: string, inboundRemarks: string) => void;
@@ -831,11 +841,18 @@ const LegSummaryBox: React.FC<{
 };
 
 export const DispatchView: React.FC<DispatchViewProps> = ({
+  profile,
   dispatches,
+  logs,
   routes,
   customAirports,
   onOpenNewDispatch,
   onGoToRoutes,
+  onMapSelectRouteForLogbook,
+  onMapSelectBlueprintRoute,
+  onMapSelectAirportDepartures,
+  onMapSelectAirportArrivals,
+  onMapSelectAirportInRoutes,
   onDepartOutbound,
   onLandOutbound,
   onUpdateTurnaround,
@@ -863,6 +880,20 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Global Flight Map Overview (Zero-Cost Pure SVG/d3-geo) */}
+      <GlobalRouteMap
+        profile={profile}
+        logs={logs}
+        dispatches={dispatches}
+        routes={routes}
+        customAirports={customAirports}
+        onSelectRouteForLogbook={onMapSelectRouteForLogbook}
+        onSelectBlueprintRoute={onMapSelectBlueprintRoute}
+        onSelectAirportDepartures={onMapSelectAirportDepartures}
+        onSelectAirportArrivals={onMapSelectAirportArrivals}
+        onSelectAirportInRoutes={onMapSelectAirportInRoutes}
+      />
+
       {/* Top Dispatch Summary & Action Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>

@@ -17,6 +17,7 @@
 - [x] 升级顶栏双时钟（UTC + 可搜索切换的全球任意机场本地时钟）
 - [x] 解耦基地与航司：新增 `PilotProfile`、14 家全球航司预设包 + 自定义模式及平滑数据迁移
 - [x] 建立可扩展多语言引擎（i18n：`zh-CN` / `en` 完整双语，预留 `es` / `pt` / `ar` RTL 架构）
+- [x] 打造首页纯前端零付费开源「全球航线统计地图（Flight Map Overview）」及点击航线/机场跨页筛选联动
 
 ## Phase 2：云端同步（Scheme B — Win/Mac/iOS 互通）与 PWA 封装
 - [ ] 接入 Supabase 认证（邮箱 + 密码登录）与 PostgreSQL 数据库表结构

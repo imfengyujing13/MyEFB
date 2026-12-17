@@ -4,6 +4,25 @@
 
 ---
 
+## [Phase 1.5 补充完成 — 首页全球航线统计地图（Flight Map Overview）] 2026-12-17 15:44 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档任务指令至 `docs/prompts/P03_home_route_map.md`，并在 `docs/04_review_and_decisions.md` 记录 `DEC-004`（确立“全栈 100% 永久免费、零付费 API”铁律）。
+  2. 在 `app/` 安装纯前端开源矢量地图依赖 `d3-geo` + `topojson-client` + `world-atlas`（零 API Key、100% 离线可用），实现 `app/src/components/GlobalRouteMap.tsx`：深海蓝海洋（`#0C2340`）+ 清晰绿色陆地（`#1E5631` / `#348251` 海岸线），支持鼠标滚轮缩放、拖拽/触摸平移及 `+` / `-` / `Reset 全球视角` 快捷控制。
+  3. 集成至 `DispatchView` 顶部可折叠主视觉区，附带精简统计条（已点亮机场数、已飞航线数、累计里程 NM、总飞行时长），支持「历史已飞航线（粗细随次数动态增强）」、「执飞/过站中虚线高亮」及「叠加未飞航线库蓝图」图层切换，基于 `d3-geo` 球面大圆插值天然正确切分跨国际日期变更线太平洋航线。
+  4. 实现三大跨视图点击联动：点击已飞航线直达 `Logbook` 按起降机场对过滤；点击未飞蓝图直达 `Routes` 定位；点击任意机场圆点弹出「机场态势卡」（当地实时时间 + 起飞/降落次数统计 + 3 个一键跳转按钮），并在 `LogbookView` 与 `RoutesView` 顶部展示可一键清除的筛选标签。
+  5. 全量接入 `zh-CN.ts` 与 `en.ts` 双语词典。
+- **新增/修改文件列表**：
+  - `docs/prompts/P03_home_route_map.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/package.json`, `app/package-lock.json`
+  - `app/src/components/GlobalRouteMap.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/RoutesView.tsx`, `app/src/App.tsx`
+  - `app/src/types/efb.ts`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与构建结果**：
+  - 复测 `VHHHYBCS01.fpl` 与 `VHHHYBCS_M24_16Dec26.pln` 解析器断言全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（gzip 后总包 346.57 KB）。
+- **遗留问题与后续计划**：
+  - Phase 1.5 全部目标已闭环，下一步进入 **Phase 2（Supabase 云端邮箱登录同步 + PostgreSQL + PWA Service Worker 离线封装与部署）**。
+
 ## [Phase 1.5 完成 — MyEFB V2.0 全球化与开源社区版重构] 2026-12-17 14:52 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：
