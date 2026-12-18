@@ -15,6 +15,7 @@ import { AirportMeta, PilotProfile, Region, RoutePair, TripType } from '../types
 import {
   calculateGreatCircleNm,
   formatAirportLocal,
+  getActiveClockIso,
   resolveAirportMeta,
 } from '../utils/timeUtils';
 
@@ -132,7 +133,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     });
   }, [routes, selectedRegion, searchQuery]);
 
-  const nowIso = new Date().toISOString();
+  const nowIso = getActiveClockIso(profile);
 
   const handleCreateRoute = (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,8 +173,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     setCity('');
     setDestIcao('');
     setDestIata('');
-    setOutboundNo('CX');
-    setInboundNo('CX');
+    setOutboundNo(profile.callsignPrefix || 'CX');
+    setInboundNo(profile.callsignPrefix || 'CX');
     setNotes('');
   };
 
@@ -275,7 +276,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       {/* Routes Cards Grid */}
       {filteredRoutes.length === 0 ? (
         <div className="rounded-2xl bg-[#111827] border border-slate-800 p-10 text-center text-sm text-slate-400">
-          未找到匹配的航线，请尝试其他搜索关键词或切换区域筛选。
+          {t.routes.noMatch}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

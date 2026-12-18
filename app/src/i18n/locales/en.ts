@@ -92,7 +92,13 @@ export const en: TranslationDict = {
     togglePlanImport: 'Import / Replace Flight Plan (SimBrief / .fpl / .pln)',
     hidePlanImport: 'Hide Plan Importer',
     activeAircraftLabel: 'Active Aircraft Reg',
-    copyRouteBtn: 'Copy Route',
+    copyRouteBtn: 'Copy',
+    editRouteBtn: 'Edit',
+    doneEditRouteBtn: 'Done',
+    routeEmptyHint: 'No route string yet — tap Edit or import a flight plan',
+    completedOutboundSummary: 'Completed Outbound',
+    clickToExpandLeg: 'View details & route',
+    clickToCollapseLeg: 'Hide prior leg',
     copiedShort: 'Copied',
     status: {
       SCHEDULED: 'SCHEDULED',
@@ -167,7 +173,7 @@ export const en: TranslationDict = {
     saveEditBtn: 'Save Changes',
   },
   map: {
-    title: 'Global Flight Map Overview',
+    title: 'Flight Map Overview',
     collapse: 'Collapse Map',
     expand: 'Expand Map',
     litAirports: 'Airports Visited',

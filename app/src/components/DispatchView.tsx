@@ -3,15 +3,18 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowRight,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Compass,
   Copy,
   FileUp,
   MapPin,
+  Pencil,
   PlaneLanding,
   PlaneTakeoff,
   Plus,
@@ -36,11 +39,11 @@ import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   addMinutesUtc,
   diffMinutesUtc,
-  formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
   getActiveClockDate,
   getActiveClockIso,
+  getAirportLocalParts,
   isEndBeforeStartUtc,
   isoToUtcInput,
   resolveAirportMeta,
@@ -176,6 +179,105 @@ function isValidDatetimeLocal(val: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(val);
 }
 
+/**
+ * Formats YYYY-MM-DDTHH:mm (UTC) as crisp compact aviation capsule text: e.g. "18 DEC 2026 · 13:09Z"
+ */
+function formatDatetimeLocalCapsule(val: string): string {
+  if (!isValidDatetimeLocal(val)) return '-- --- ---- · --:--Z';
+  const iso = utcInputToIso(val);
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-- --- ---- · --:--Z';
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  const mon = months[d.getUTCMonth()];
+  const yr = d.getUTCFullYear();
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${mon} ${yr} · ${hh}:${mm}Z`;
+}
+
+/**
+ * Renders airport local time with non-breaking `(UTC±X)` offset so it never splits mid-offset.
+ */
+const AirportLocalInline: React.FC<{
+  isoUtc?: string;
+  icao: string;
+  customAirports: Record<string, AirportMeta>;
+  className?: string;
+}> = ({ isoUtc, icao, customAirports, className }) => {
+  if (!isoUtc) return <span className={className}>--:-- LT</span>;
+  const d = new Date(isoUtc);
+  if (Number.isNaN(d.getTime())) return <span className={className}>--:-- LT</span>;
+  const { dateStr, timeShort, offsetLabel } = getAirportLocalParts(d, icao, customAirports);
+  return (
+    <span className={className}>
+      <span className="whitespace-nowrap">
+        {dateStr} {timeShort} LT
+      </span>{' '}
+      <span className="whitespace-nowrap">({offsetLabel})</span>
+    </span>
+  );
+};
+
+/**
+ * Sleek native-feeling aviation datetime capsule:
+ * - Visual layer: refined 13px–14px monospace capsule (~38px tall) with calendar icon
+ * - Interactive overlay: transparent 16px native `<input type="datetime-local">` so iOS
+ *   opens the native wheel picker smoothly WITHOUT triggering page auto-zoom, and desktop
+ *   opens the native calendar picker via showPicker().
+ */
+const AviationDatetimePill: React.FC<{
+  value: string;
+  onChange: (nextVal: string) => void;
+  ariaLabel: string;
+  accent?: 'emerald' | 'amber' | 'sky';
+  className?: string;
+}> = ({ value, onChange, ariaLabel, accent = 'emerald', className = '' }) => {
+  const accentBorder =
+    accent === 'emerald'
+      ? 'border-slate-700 hover:border-emerald-400/70 focus-within:border-emerald-400'
+      : accent === 'amber'
+      ? 'border-slate-700 hover:border-amber-400/70 focus-within:border-amber-400'
+      : 'border-slate-700 hover:border-[#38BDF8]/70 focus-within:border-[#38BDF8]';
+
+  const iconColor =
+    accent === 'emerald'
+      ? 'text-emerald-400/80'
+      : accent === 'amber'
+      ? 'text-amber-400/80'
+      : 'text-[#38BDF8]/80';
+
+  return (
+    <div
+      className={`relative h-[38px] rounded-lg bg-[#0B0F19] border px-3 flex items-center justify-between gap-2 transition select-none ${accentBorder} ${className}`}
+    >
+      <div className="pointer-events-none flex items-center gap-2 min-w-0">
+        <Calendar className={`w-3.5 h-3.5 shrink-0 ${iconColor}`} />
+        <span className="font-mono tabular-nums text-[13px] sm:text-xs font-semibold text-white whitespace-nowrap truncate">
+          {formatDatetimeLocalCapsule(value)}
+        </span>
+      </div>
+      <span className="pointer-events-none text-[10px] font-mono text-slate-500 uppercase shrink-0">
+        UTC
+      </span>
+      <input
+        type="datetime-local"
+        value={value}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+        onClick={(e) => {
+          try {
+            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+          } catch {
+            // Safari / iOS opens native picker automatically on tap
+          }
+        }}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]"
+      />
+    </div>
+  );
+};
+
 interface TaskCardProps {
   task: DispatchTask;
   isHero: boolean;
@@ -224,10 +326,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const activeLeg: DispatchLegPlan | undefined = isReturnPhase ? task.inbound : task.outbound;
   const isAirborne = task.status === 'OUTBOUND' || task.status === 'INBOUND';
 
-  // Progressive disclosure & smooth scroll target for Block B
+  // Progressive disclosure states
   const [expandedDetails, setExpandedDetails] = useState<boolean>(false);
   const [showInflightImporter, setShowInflightImporter] = useState<boolean>(false);
   const [showAtdEditor, setShowAtdEditor] = useState<boolean>(false);
+  const [editingRoute, setEditingRoute] = useState<boolean>(false);
+  const [showPriorOutbound, setShowPriorOutbound] = useState<boolean>(false);
   const [copiedFlight, setCopiedFlight] = useState<boolean>(false);
   const [copiedRoute, setCopiedRoute] = useState<boolean>(false);
   const [ataUserEdited, setAtaUserEdited] = useState<boolean>(false);
@@ -258,18 +362,21 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     };
   }, []);
 
-  // Block A live ETA & ATD inputs
+  // Block 1 live ETA & ATD inputs
   const [etaInputUtc, setEtaInputUtc] = useState<string>(() =>
     isoToUtcInput(
       activeLeg?.etaUtc ||
-        addMinutesUtc(activeLeg?.atdUtc || activeLeg?.etdUtc || getActiveClockIso(profile), estMinutes)
+        addMinutesUtc(
+          activeLeg?.atdUtc || activeLeg?.etdUtc || getActiveClockIso(profile),
+          estMinutes
+        )
     )
   );
   const [atdInputUtc, setAtdInputUtc] = useState<string>(() =>
     isoToUtcInput(activeLeg?.atdUtc || activeLeg?.etdUtc || getActiveClockIso(profile))
   );
 
-  // Block B action timestamp input (ATD for departure / ATA for landing)
+  // Block 2 action timestamp input (ATD for departure / ATA for landing)
   const [timeInputUtc, setTimeInputUtc] = useState<string>(() => {
     if (task.status === 'SCHEDULED') {
       const etd = isSingleInbound ? task.inbound?.etdUtc : task.outbound?.etdUtc;
@@ -353,14 +460,16 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     isReturnPhase,
   ]);
 
-  // Reset ATA manual-edit flag when phase changes
+  // Reset per-phase UI toggles when status changes
   React.useEffect(() => {
     setAtaUserEdited(false);
     setShowInflightImporter(false);
     setShowAtdEditor(false);
+    setEditingRoute(false);
+    setShowPriorOutbound(false);
   }, [task.status]);
 
-  // Keep Block B timestamp prefill strictly consistent with live ETA / Turnaround ETD unless user manually edited ATA
+  // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround ETD unless user manually edited ATA
   React.useEffect(() => {
     if (task.status === 'OUTBOUND') {
       if (!ataUserEdited) {
@@ -591,6 +700,10 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     ? utcInputToIso(timeInputUtc)
     : airborneEta || activeClockIso;
 
+  const hasCompletedPriorOutbound = Boolean(
+    task.status !== 'COMPLETED' && isReturnPhase && task.outbound?.ataUtc
+  );
+
   return (
     <div
       className={`rounded-2xl bg-[#111827] border transition overflow-hidden shadow-xl ${
@@ -613,7 +726,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
             </span>
 
             <span
-              className={`font-mono text-xs sm:text-sm font-bold px-2.5 py-1 rounded-md border transition-all duration-700 ${
+              className={`font-mono text-xs sm:text-sm font-bold px-2.5 py-1 rounded-md border transition-all duration-700 whitespace-nowrap ${
                 regPulse
                   ? 'bg-rose-500/30 text-rose-100 border-rose-400/75 shadow-[0_0_16px_rgba(244,63,94,0.32)]'
                   : 'bg-[#006564]/30 text-white border-[#006564]/70'
@@ -623,13 +736,13 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
             </span>
 
             {displayRole === 'DEADHEAD' && (
-              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 whitespace-nowrap">
                 {isZh ? '乘机/备用 (不计工时)' : 'DEADHEAD'}
               </span>
             )}
 
             {isHero && task.status !== 'COMPLETED' && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400 whitespace-nowrap">
                 {profile.clockMode === 'SIM' ? 'SIM CLOCK' : 'REAL CLOCK'}
               </span>
             )}
@@ -639,7 +752,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
             <button
               type="button"
               onClick={() => setExpandedDetails((prev) => !prev)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 transition"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 transition whitespace-nowrap"
             >
               <span>
                 {expandedDetails
@@ -673,11 +786,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
         {isAirborne && activeLeg && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <button
                   type="button"
                   onClick={() => copyFlightNo(activeLeg.flightNo)}
-                  className="inline-flex items-center gap-1 font-mono text-lg sm:text-xl font-bold text-[#38BDF8] hover:underline"
+                  className="inline-flex items-center gap-1 font-mono text-lg sm:text-xl font-bold text-[#38BDF8] hover:underline whitespace-nowrap"
                 >
                   <span>{activeLeg.flightNo}</span>
                   {copiedFlight ? (
@@ -686,12 +799,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     <Copy className="w-3.5 h-3.5 opacity-60" />
                   )}
                 </button>
-                <div className="font-mono text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                <div className="font-mono text-lg sm:text-xl font-bold text-white flex items-center gap-2 whitespace-nowrap">
                   <span>{activeLeg.depIcao}</span>
-                  <ArrowRight className="w-4 h-4 text-emerald-400" />
+                  <ArrowRight className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{activeLeg.arrIcao}</span>
                 </div>
-                <span className="text-xs text-slate-400 hidden sm:inline">
+                <span className="text-xs text-slate-400 hidden sm:inline whitespace-nowrap">
                   ({resolveAirportMeta(activeLeg.arrIcao, customAirports).city})
                 </span>
               </div>
@@ -699,7 +812,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <button
                 type="button"
                 onClick={handleHeroPrimaryAirborneClick}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition whitespace-nowrap"
               >
                 {expandedDetails && <ArrowDown className="w-3.5 h-3.5" />}
                 <span>
@@ -710,26 +823,28 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 
             {/* Sim-Clock Visual Flight Progress Bar */}
             <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between text-xs font-mono">
-                <span className="text-slate-300">
+              <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                <span className="text-slate-300 whitespace-nowrap">
                   {isZh ? '已飞 ' : 'Elapsed '}
                   <strong className="text-emerald-400">
                     {formatDurationMinutes(elapsedSimMin)}
                   </strong>
                 </span>
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-slate-400 truncate">
                   {profile.clockMode === 'SIM'
                     ? isZh
-                      ? `按模拟时钟估算 · ${progressPct}%`
-                      : `Sim Clock Est. · ${progressPct}%`
+                      ? `模拟时钟 · ${progressPct}%`
+                      : `Sim Est. · ${progressPct}%`
                     : isZh
-                    ? `按现实时间估算 · ${progressPct}%`
-                    : `Real Time Est. · ${progressPct}%`}
+                    ? `现实时间 · ${progressPct}%`
+                    : `Real Est. · ${progressPct}%`}
                 </span>
-                <span className="text-slate-300">
+                <span className="text-slate-300 whitespace-nowrap">
                   {overdueSimMin > 0 ? (
                     <strong className="text-amber-300">
-                      {isZh ? `已超预计 +${formatDurationMinutes(overdueSimMin)}` : `Overdue +${formatDurationMinutes(overdueSimMin)}`}
+                      {isZh
+                        ? `超预计 +${formatDurationMinutes(overdueSimMin)}`
+                        : `Over +${formatDurationMinutes(overdueSimMin)}`}
                     </strong>
                   ) : (
                     <>
@@ -751,7 +866,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                 <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border transition-all duration-700 ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border transition-all duration-700 whitespace-nowrap ${
                     atdPulse
                       ? 'bg-rose-500/30 text-rose-100 border-rose-400/75 shadow-[0_0_14px_rgba(244,63,94,0.3)]'
                       : 'border-transparent'
@@ -761,18 +876,25 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 </span>
 
                 <span
-                  className={`inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-md border transition-all duration-700 ${
+                  className={`inline-flex flex-wrap items-center gap-x-1 gap-y-0.5 px-2 py-0.5 rounded-md border transition-all duration-700 ${
                     etaPulse
                       ? 'bg-rose-500/30 text-rose-100 border-rose-400/75 shadow-[0_0_16px_rgba(244,63,94,0.32)]'
                       : 'bg-emerald-500/10 text-slate-300 border-emerald-500/25'
                   }`}
                 >
-                  <span>ETA</span>
-                  <strong className={etaPulse ? 'text-white' : 'text-emerald-300'}>
-                    {formatUtcZulu(airborneEta)}
-                  </strong>
+                  <span className="whitespace-nowrap">
+                    ETA{' '}
+                    <strong className={etaPulse ? 'text-white' : 'text-emerald-300'}>
+                      {formatUtcZulu(airborneEta)}
+                    </strong>
+                  </span>
                   <span className={etaPulse ? 'text-rose-100/90' : 'text-slate-400'}>
-                    ({formatAirportLocal(airborneEta, activeLeg.arrIcao, customAirports)})
+                    ·{' '}
+                    <AirportLocalInline
+                      isoUtc={airborneEta}
+                      icao={activeLeg.arrIcao}
+                      customAirports={customAirports}
+                    />
                   </span>
                 </span>
               </div>
@@ -786,23 +908,25 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <div className="flex items-center gap-2.5">
                 <MapPin className="w-5 h-5 text-amber-300 shrink-0" />
                 <div>
-                  <div className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                  <div className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span>{isZh ? '停靠' : 'Parked'}</span>
                     <span className="font-mono text-amber-300">{task.currentParkedIcao}</span>
-                    <span className="text-sm font-normal text-slate-300">
+                    <span className="text-sm font-normal text-slate-300 whitespace-nowrap">
                       ({resolveAirportMeta(task.currentParkedIcao, customAirports).city})
                     </span>
-                    <span className="font-mono text-sm text-slate-400">· {displayReg}</span>
+                    <span className="font-mono text-sm text-slate-400 whitespace-nowrap">
+                      · {displayReg}
+                    </span>
                   </div>
                   <div className="text-xs font-mono text-slate-300 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>
+                    <span className="whitespace-nowrap">
                       {isZh ? '计划过站:' : 'Planned Turn:'}{' '}
                       <strong className="text-amber-200">
                         {formatDurationMinutes(task.turnaroundMinutes)}
                       </strong>
                     </span>
                     {task.outbound?.ataUtc && (
-                      <span>
+                      <span className="whitespace-nowrap">
                         {isZh ? '已过站:' : 'Elapsed:'}{' '}
                         <strong className="text-white">
                           {formatDurationMinutes(
@@ -816,7 +940,9 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       if (!cd) return null;
                       return (
                         <span
-                          className={cd.overdue ? 'text-amber-300 font-bold' : 'text-[#38BDF8]'}
+                          className={`whitespace-nowrap ${
+                            cd.overdue ? 'text-amber-300 font-bold' : 'text-[#38BDF8]'
+                          }`}
                         >
                           {cd.overdue
                             ? `${isZh ? '回程已超期' : 'Overdue'} ${cd.text}`
@@ -831,7 +957,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <button
                 type="button"
                 onClick={() => setExpandedDetails(true)}
-                className="px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white transition"
+                className="px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white transition whitespace-nowrap"
               >
                 {isZh ? '展开回程准备' : 'Prepare Return Leg'}
               </button>
@@ -842,15 +968,22 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
         {task.status === 'SCHEDULED' && activeLeg && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0F19] rounded-xl p-3.5 border border-slate-800">
             <div className="space-y-1">
-              <div className="flex items-center gap-2.5 font-mono text-base sm:text-lg font-bold text-white">
+              <div className="flex items-center gap-2.5 font-mono text-base sm:text-lg font-bold text-white whitespace-nowrap">
                 <span className="text-[#38BDF8]">{activeLeg.flightNo}</span>
                 <span>{activeLeg.depIcao}</span>
                 <ArrowRight className="w-4 h-4 text-slate-500" />
                 <span>{activeLeg.arrIcao}</span>
               </div>
               <div className="font-mono text-xs text-slate-400">
-                ETD <strong className="text-slate-200">{formatUtcZulu(activeLeg.etdUtc)}</strong> ·{' '}
-                {formatAirportLocal(activeLeg.etdUtc, activeLeg.depIcao, customAirports)}
+                <span className="whitespace-nowrap">
+                  ETD <strong className="text-slate-200">{formatUtcZulu(activeLeg.etdUtc)}</strong>
+                </span>{' '}
+                ·{' '}
+                <AirportLocalInline
+                  isoUtc={activeLeg.etdUtc}
+                  icao={activeLeg.depIcao}
+                  customAirports={customAirports}
+                />
               </div>
             </div>
 
@@ -879,7 +1012,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   );
                 }
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition whitespace-nowrap"
             >
               <PlaneTakeoff className="w-4 h-4" />
               <span>{isZh ? '按当前时钟推出起飞' : 'Depart Now'}</span>
@@ -902,7 +1035,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <button
                 type="button"
                 onClick={() => onScheduleReturnLeg(task)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006564]/40 hover:bg-[#006564] border border-[#38BDF8]/30 text-xs font-semibold text-white transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006564]/40 hover:bg-[#006564] border border-[#38BDF8]/30 text-xs font-semibold text-white transition whitespace-nowrap"
               >
                 <PlaneTakeoff className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>{isZh ? '安排次日续飞返程' : 'Schedule Return Leg'}</span>
@@ -912,243 +1045,175 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
         )}
       </div>
 
-      {/* PROGRESSIVE DISCLOSURE: DECLUTTERED 2-SECTION OPERATIONS PANEL */}
+      {/* ========================================================================= */}
+      {/* EXPANDED DETAILS — ACTION-FIRST HIERARCHY                                 */}
+      {/* Order: 1. Active Leg Controls -> 2. Landing/Depart -> 3. Folded Prior Leg */}
+      {/* ========================================================================= */}
       {expandedDetails && (
         <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-slate-800/80 space-y-4 bg-[#0B0F19]/40">
-          {/* Turnaround Duration & Boarding Cards (Only in TURNAROUND) */}
-          {task.status === 'TURNAROUND' &&
-            task.inbound &&
-            computedInboundEtd &&
-            computedSuggestedBoarding && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F19] border border-amber-500/30 rounded-xl p-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-slate-300 mr-1">
-                      {isZh ? '调整过站时长:' : 'Turnaround:'}
-                    </span>
-                    {TURNAROUND_QUICK_CHIPS.map((chip) => (
-                      <button
-                        key={chip.minutes}
-                        type="button"
-                        onClick={() =>
-                          onUpdateTurnaround(
-                            task.id,
-                            chip.minutes,
-                            routeStr,
-                            airac,
-                            remarks,
-                            legAircraftReg,
-                            crewRole
-                          )
-                        }
-                        className={`px-2 py-1 rounded text-[11px] font-mono transition ${
-                          task.turnaroundMinutes === chip.minutes
-                            ? 'bg-amber-500 text-slate-950 font-bold'
-                            : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={30}
-                      max={4320}
-                      step={15}
-                      value={task.turnaroundMinutes}
-                      onChange={(e) =>
-                        onUpdateTurnaround(
-                          task.id,
-                          Math.max(30, Number(e.target.value) || 90),
-                          routeStr,
-                          airac,
-                          remarks,
-                          legAircraftReg,
-                          crewRole
-                        )
-                      }
-                      className="w-20 rounded bg-slate-900 border border-slate-700 px-2 py-1 text-base sm:text-xs font-mono text-amber-300"
-                    />
-                    <span className="text-[11px] text-slate-400">min</span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className="rounded-xl bg-[#0B0F19] border border-amber-500/40 p-3">
-                    <div className="text-[11px] text-amber-300 flex items-center justify-between">
-                      <span>{isZh ? '建议登机 (ETD - 45m)' : 'Boarding (ETD - 45m)'}</span>
-                      <Clock className="w-3.5 h-3.5" />
-                    </div>
-                    <div className="mt-1 font-mono text-sm font-bold text-amber-300">
-                      {formatUtcZulu(computedSuggestedBoarding)}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {formatAirportLocal(
-                        computedSuggestedBoarding,
-                        task.inbound.depIcao,
-                        customAirports
-                      )}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#0B0F19] border border-[#38BDF8]/40 p-3">
-                    <div className="text-[11px] text-[#38BDF8]">
-                      {isZh
-                        ? `回程 ETD (${task.inbound.flightNo})`
-                        : `Return ETD (${task.inbound.flightNo})`}
-                    </div>
-                    <div className="mt-1 font-mono text-sm font-bold text-white">
-                      {formatUtcZulu(computedInboundEtd)}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {formatAirportLocal(
-                        computedInboundEtd,
-                        task.inbound.depIcao,
-                        customAirports
-                      )}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3">
-                    <div className="text-[11px] text-emerald-400">
-                      {isZh
-                        ? `预计返抵 (${task.inbound.arrIcao})`
-                        : `Return ETA (${task.inbound.arrIcao})`}
-                    </div>
-                    <div className="mt-1 font-mono text-sm font-bold text-emerald-300">
-                      {formatUtcZulu(computedInboundEta)}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {formatAirportLocal(
-                        computedInboundEta,
-                        task.inbound.arrIcao,
-                        customAirports
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-          {/* Legs Overview (Hide duplicate route string on the currently editable active leg) */}
-          <div
-            className={`grid grid-cols-1 ${
-              task.outbound && task.inbound ? 'lg:grid-cols-2' : ''
-            } gap-3`}
-          >
-            {task.outbound && (
-              <LegSummaryBox
-                title="OUTBOUND LEG"
-                leg={{
-                  ...task.outbound,
-                  aircraftReg: !isReturnPhase
-                    ? legAircraftReg
-                    : task.outbound.aircraftReg || task.aircraftReg,
-                }}
-                isActive={
-                  (task.status === 'SCHEDULED' && !isSingleInbound) ||
-                  task.status === 'OUTBOUND'
-                }
-                isDone={Boolean(task.outbound.ataUtc)}
-                hideRouteString={
-                  task.status !== 'COMPLETED' && !isReturnPhase
-                }
-                customAirports={customAirports}
-              />
-            )}
-            {task.inbound && (
-              <LegSummaryBox
-                title="INBOUND LEG"
-                leg={{
-                  ...task.inbound,
-                  aircraftReg: isReturnPhase
-                    ? legAircraftReg
-                    : task.inbound.aircraftReg || task.aircraftReg,
-                  etdUtc: computedInboundEtd || task.inbound.etdUtc,
-                  etaUtc:
-                    task.status === 'INBOUND'
-                      ? task.inbound.etaUtc
-                      : computedInboundEta || task.inbound.etaUtc,
-                }}
-                isActive={
-                  (task.status === 'SCHEDULED' && isSingleInbound) ||
-                  task.status === 'TURNAROUND' ||
-                  task.status === 'INBOUND'
-                }
-                isDone={Boolean(task.inbound.ataUtc)}
-                hideRouteString={
-                  task.status !== 'COMPLETED' && isReturnPhase
-                }
-                customAirports={customAirports}
-              />
-            )}
-          </div>
-
-          {task.status !== 'COMPLETED' && activeLeg && (
+          {task.status !== 'COMPLETED' && activeLeg ? (
             <>
-              {/* ===================================================================== */}
-              {/* BLOCK A: IN-FLIGHT ADJUSTMENTS / PRE-FLIGHT PARAMETERS                */}
-              {/* ===================================================================== */}
-              <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-4 space-y-4">
+              {/* ----------------------------------------------------------------- */}
+              {/* BLOCK 1: ACTIVE LEG OPERATIONS (ZERO SCROLL RIGHT AT THE TOP)     */}
+              {/* ----------------------------------------------------------------- */}
+              {task.status === 'TURNAROUND' &&
+                task.inbound &&
+                computedInboundEtd &&
+                computedSuggestedBoarding && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F19] border border-amber-500/30 rounded-xl p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs text-slate-300 mr-1">
+                          {isZh ? '调整过站时长:' : 'Turnaround:'}
+                        </span>
+                        {TURNAROUND_QUICK_CHIPS.map((chip) => (
+                          <button
+                            key={chip.minutes}
+                            type="button"
+                            onClick={() =>
+                              onUpdateTurnaround(
+                                task.id,
+                                chip.minutes,
+                                routeStr,
+                                airac,
+                                remarks,
+                                legAircraftReg,
+                                crewRole
+                              )
+                            }
+                            className={`px-2 py-1 rounded text-[11px] font-mono transition ${
+                              task.turnaroundMinutes === chip.minutes
+                                ? 'bg-amber-500 text-slate-950 font-bold'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={30}
+                          max={4320}
+                          step={15}
+                          value={task.turnaroundMinutes}
+                          onChange={(e) =>
+                            onUpdateTurnaround(
+                              task.id,
+                              Math.max(30, Number(e.target.value) || 90),
+                              routeStr,
+                              airac,
+                              remarks,
+                              legAircraftReg,
+                              crewRole
+                            )
+                          }
+                          className="w-20 h-8 rounded bg-slate-900 border border-slate-700 px-2 text-xs font-mono text-amber-300"
+                        />
+                        <span className="text-[11px] text-slate-400">min</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      <div className="rounded-xl bg-[#0B0F19] border border-amber-500/40 p-3">
+                        <div className="text-[11px] text-amber-300 flex items-center justify-between">
+                          <span>{isZh ? '建议登机 (ETD - 45m)' : 'Boarding (ETD - 45m)'}</span>
+                          <Clock className="w-3.5 h-3.5" />
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-amber-300">
+                          {formatUtcZulu(computedSuggestedBoarding)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-400">
+                          <AirportLocalInline
+                            isoUtc={computedSuggestedBoarding}
+                            icao={task.inbound.depIcao}
+                            customAirports={customAirports}
+                          />
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#0B0F19] border border-[#38BDF8]/40 p-3">
+                        <div className="text-[11px] text-[#38BDF8]">
+                          {isZh
+                            ? `回程 ETD (${task.inbound.flightNo})`
+                            : `Return ETD (${task.inbound.flightNo})`}
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-white">
+                          {formatUtcZulu(computedInboundEtd)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-400">
+                          <AirportLocalInline
+                            isoUtc={computedInboundEtd}
+                            icao={task.inbound.depIcao}
+                            customAirports={customAirports}
+                          />
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3">
+                        <div className="text-[11px] text-emerald-400">
+                          {isZh
+                            ? `预计返抵 (${task.inbound.arrIcao})`
+                            : `Return ETA (${task.inbound.arrIcao})`}
+                        </div>
+                        <div className="mt-1 font-mono text-sm font-bold text-emerald-300">
+                          {formatUtcZulu(computedInboundEta)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-400">
+                          <AirportLocalInline
+                            isoUtc={computedInboundEta}
+                            icao={task.inbound.arrIcao}
+                            customAirports={customAirports}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 sm:p-4 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
                   <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                    <SlidersHorizontal className="w-4 h-4 text-[#38BDF8]" />
+                    <SlidersHorizontal className="w-4 h-4 text-[#38BDF8] shrink-0" />
                     <span>
                       {isAirborne
                         ? t.dispatch.sectionInflightTitle
                         : t.dispatch.sectionPreflightTitle}
                     </span>
-                    <span className="font-mono text-[#38BDF8]">
+                    <span className="font-mono text-[#38BDF8] whitespace-nowrap">
                       · {activeLeg.flightNo} ({activeLeg.depIcao}→{activeLeg.arrIcao})
                     </span>
                   </div>
-
-                  {(task.status === 'OUTBOUND' ||
-                    task.status === 'TURNAROUND' ||
-                    task.status === 'INBOUND') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            isZh
-                              ? `确定将 ${displayReg} 回退到上一阶段吗？`
-                              : `Revert ${displayReg} to previous stage?`
-                          )
-                        ) {
-                          onRevertStep(task.id);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-amber-300 transition"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>{isZh ? '回退上一步' : 'Undo Step'}</span>
-                    </button>
-                  )}
                 </div>
 
-                {/* Live ETA & ATD Correction Panel (Prominent at Top during Cruise) */}
+                {/* Live ETA & ATD Correction Card (At Very Top during Cruise) */}
                 {isAirborne && (
-                  <div className="rounded-xl bg-[#111827] border border-emerald-500/30 p-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5" />
+                  <div className="rounded-xl bg-[#111827] border border-emerald-500/30 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <label className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5 whitespace-nowrap">
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
                         <span>{t.dispatch.liveEtaLabel}</span>
                       </label>
                       <span className="text-[11px] font-mono text-slate-300">
-                        {t.dispatch.destLocalPreview} ({activeLeg.arrIcao}):{' '}
+                        <span className="whitespace-nowrap">
+                          {t.dispatch.destLocalPreview} ({activeLeg.arrIcao}):
+                        </span>{' '}
                         <strong className="text-emerald-300">
-                          {formatAirportLocal(airborneEta, activeLeg.arrIcao, customAirports)}
+                          <AirportLocalInline
+                            isoUtc={airborneEta}
+                            icao={activeLeg.arrIcao}
+                            customAirports={customAirports}
+                          />
                         </strong>
                       </span>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                      <input
-                        type="datetime-local"
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <AviationDatetimePill
                         value={etaInputUtc}
-                        onChange={(e) => handleEtaInputChange(e.target.value)}
-                        className="w-full sm:w-52 rounded-lg bg-[#0B0F19] border border-slate-700 focus:border-emerald-400 focus:outline-none px-2.5 py-1.5 text-base sm:text-xs font-mono text-white"
+                        onChange={handleEtaInputChange}
+                        ariaLabel={t.dispatch.liveEtaLabel}
+                        accent="emerald"
+                        className="w-full sm:w-56"
                       />
 
                       <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
@@ -1157,7 +1222,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             key={delta}
                             type="button"
                             onClick={() => handleNudgeEta(delta)}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/50 text-xs font-mono font-semibold text-slate-200 hover:text-emerald-200 transition"
+                            className="h-[38px] sm:h-[38px] px-2.5 rounded-lg bg-[#0B0F19] hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/50 text-xs font-mono font-semibold text-slate-200 hover:text-emerald-200 transition whitespace-nowrap"
                           >
                             {delta > 0 ? `+${delta}m` : `${delta}m`}
                           </button>
@@ -1171,37 +1236,45 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       </div>
                     )}
 
-                    {/* Lightweight ATD (UTC) Correction Toggle */}
+                    {/* Lightweight ATD Correction Toggle */}
                     <div className="pt-2 border-t border-slate-800/80 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                         <span>
-                          ATD: <strong className="text-slate-200">{formatUtcZulu(airborneAtd)}</strong> (
-                          {formatAirportLocal(airborneAtd, activeLeg.depIcao, customAirports)})
+                          <span className="whitespace-nowrap">
+                            ATD:{' '}
+                            <strong className="text-slate-200">
+                              {formatUtcZulu(airborneAtd)}
+                            </strong>
+                          </span>{' '}
+                          ·{' '}
+                          <AirportLocalInline
+                            isoUtc={airborneAtd}
+                            icao={activeLeg.depIcao}
+                            customAirports={customAirports}
+                          />
                         </span>
                         <button
                           type="button"
                           onClick={() => setShowAtdEditor((prev) => !prev)}
-                          className="text-[#38BDF8] hover:underline font-sans text-xs"
+                          className="text-[#38BDF8] hover:underline font-sans text-xs whitespace-nowrap"
                         >
                           {showAtdEditor ? t.dispatch.hideAtdToggle : t.dispatch.adjustAtdToggle}
                         </button>
                       </div>
 
                       {showAtdEditor && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <span className="text-[11px] text-slate-400">
-                            {t.dispatch.atdAdjustLabel}:
-                          </span>
-                          <input
-                            type="datetime-local"
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                          <AviationDatetimePill
                             value={atdInputUtc}
-                            onChange={(e) => handleAtdInputChange(e.target.value)}
-                            className="w-full sm:w-auto rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 py-1.5 text-base sm:text-xs font-mono text-white"
+                            onChange={handleAtdInputChange}
+                            ariaLabel={t.dispatch.atdAdjustLabel}
+                            accent="sky"
+                            className="w-full sm:w-56"
                           />
                           <button
                             type="button"
                             onClick={() => commitLiveAtdIso(getActiveClockIso(profile))}
-                            className="px-2.5 py-1 rounded bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8]"
+                            className="h-[38px] px-3 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-xs font-mono font-semibold text-[#38BDF8] whitespace-nowrap self-start sm:self-auto"
                           >
                             {profile.clockMode === 'SIM' ? 'NOW (SIM UTC)' : 'NOW (UTC)'}
                           </button>
@@ -1211,7 +1284,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </div>
                 )}
 
-                {/* Primary Controls: Active Registration & Crew Role */}
+                {/* Primary Controls: Compact Proportional Selects (font-sans, 14px, h-9) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">
@@ -1220,7 +1293,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     <select
                       value={legAircraftReg}
                       onChange={(e) => handleChangeLegAircraftReg(e.target.value)}
-                      className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs font-mono text-white"
+                      className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
                     >
                       {fleet.map((ac) => (
                         <option key={ac.registration} value={ac.registration}>
@@ -1237,7 +1310,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     <select
                       value={crewRole}
                       onChange={(e) => handleChangeCrewRole(e.target.value as CrewRole)}
-                      className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs text-white"
+                      className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
                     >
                       <option value="PIC">
                         {isZh ? 'PIC 主驾执飞 (计入工时)' : 'PIC (Counts Hours)'}
@@ -1249,18 +1322,18 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </div>
                 </div>
 
-                {/* Single Authoritative Route String + Remarks (Generous Line Height, No Clipping) */}
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-                  <div className="lg:col-span-2">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] text-slate-400">
-                        {isZh ? '当次实际航路字符串 (Route String)' : 'Route String'}
-                      </label>
+                {/* Route String: Read-First Compact Monospace Box + Edit-on-Demand */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] text-slate-400">
+                      {isZh ? '当次实际航路字符串 (Route String)' : 'Route String'}
+                    </label>
+                    <div className="flex items-center gap-1.5">
                       {routeStr.trim() && (
                         <button
                           type="button"
                           onClick={copyActiveRoute}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-300 transition"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-sans text-slate-300 transition whitespace-nowrap"
                         >
                           {copiedRoute ? (
                             <>
@@ -1275,71 +1348,96 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                           )}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (editingRoute) {
+                            persistTextEditsOnBlur();
+                            setEditingRoute(false);
+                          } else {
+                            setEditingRoute(true);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-sans transition whitespace-nowrap ${
+                          editingRoute
+                            ? 'bg-[#006564] text-white font-semibold'
+                            : 'bg-slate-800 hover:bg-slate-700 text-[#38BDF8]'
+                        }`}
+                      >
+                        {editingRoute ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>{t.dispatch.doneEditRouteBtn}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pencil className="w-3 h-3" />
+                            <span>{t.dispatch.editRouteBtn}</span>
+                          </>
+                        )}
+                      </button>
                     </div>
+                  </div>
+
+                  {editingRoute ? (
                     <textarea
                       rows={3}
+                      autoFocus
                       value={routeStr}
                       onChange={(e) => setRouteStr(e.target.value.toUpperCase())}
                       onBlur={persistTextEditsOnBlur}
                       placeholder={`${activeLeg.depIcao} ... ${activeLeg.arrIcao}`}
-                      className="w-full min-h-[86px] rounded-lg bg-[#111827] border border-slate-700 px-3 py-2.5 text-base sm:text-xs font-mono leading-relaxed text-white resize-y"
+                      className="w-full rounded-lg bg-[#111827] border border-[#38BDF8]/50 px-3 py-2 text-[13px] font-mono leading-relaxed text-white resize-y focus:outline-none"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      {isZh ? '执飞备注 (油量/风向/跑道)' : 'Remarks'}
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={remarks}
-                      onChange={(e) => setRemarks(e.target.value)}
-                      onBlur={persistTextEditsOnBlur}
-                      placeholder="FL350, BLOCK 56.7T"
-                      className="w-full min-h-[86px] rounded-lg bg-[#111827] border border-slate-700 px-3 py-2.5 text-base sm:text-xs leading-relaxed text-slate-200 resize-y"
-                    />
-                  </div>
+                  ) : (
+                    <div className="rounded-lg bg-[#111827] border border-slate-800 px-3 py-2 text-[12px] leading-relaxed text-slate-200">
+                      {routeStr.trim() ? (
+                        <RouteTokenDisplay routeString={routeStr} />
+                      ) : (
+                        <span className="text-slate-500 font-sans text-xs">
+                          {t.dispatch.routeEmptyHint}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Quiet Footer Bar: Collapsed Importer (in Cruise) + Demoted Subtle AIRAC */}
-                <div className="pt-2 border-t border-slate-800/70 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    {isAirborne ? (
-                      <button
-                        type="button"
-                        onClick={() => setShowInflightImporter((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 transition"
-                      >
-                        <FileUp className="w-3.5 h-3.5 text-[#38BDF8]" />
-                        <span>
-                          {showInflightImporter
-                            ? t.dispatch.hidePlanImport
-                            : t.dispatch.togglePlanImport}
-                        </span>
-                        {showInflightImporter ? (
-                          <ChevronUp className="w-3 h-3 text-slate-500" />
-                        ) : (
-                          <ChevronDown className="w-3 h-3 text-slate-500" />
-                        )}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] text-slate-500 font-mono">
-                        {isZh ? '航前计划导入' : 'Pre-Flight Plan Import'}
-                      </span>
-                    )}
+                {/* Remarks: Compact Proportional Font (rows={2}, leading-snug) */}
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    {isZh ? '执飞备注 (油量/风向/跑道)' : 'Remarks'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={remarks}
+                    onChange={(e) => setRemarks(e.target.value)}
+                    onBlur={persistTextEditsOnBlur}
+                    placeholder="FL350, BLOCK 56.7T"
+                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 font-sans text-[13px] sm:text-xs leading-snug text-slate-200 resize-y focus:outline-none focus:border-[#38BDF8]"
+                  />
+                </div>
 
-                    {/* Demoted subtle AIRAC metadata input */}
-                    <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 font-mono">
-                      <span>AIRAC</span>
-                      <input
-                        type="text"
-                        value={airac}
-                        maxLength={8}
-                        onChange={(e) => setAirac(e.target.value.toUpperCase())}
-                        onBlur={persistTextEditsOnBlur}
-                        className="w-16 rounded bg-[#111827] border border-slate-800 px-2 py-0.5 text-base sm:text-[11px] font-mono text-slate-300 text-center"
-                      />
-                    </div>
-                  </div>
+                {/* Collapsible Flight Plan Importer (Collapsed in Cruise; Expanded in Pre-flight) */}
+                <div className="pt-1 space-y-2">
+                  {isAirborne && (
+                    <button
+                      type="button"
+                      onClick={() => setShowInflightImporter((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#111827] hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 transition"
+                    >
+                      <FileUp className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                      <span>
+                        {showInflightImporter
+                          ? t.dispatch.hidePlanImport
+                          : t.dispatch.togglePlanImport}
+                      </span>
+                      {showInflightImporter ? (
+                        <ChevronUp className="w-3 h-3 text-slate-500" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3 text-slate-500" />
+                      )}
+                    </button>
+                  )}
 
                   {(!isAirborne || showInflightImporter) && (
                     <FlightPlanDropzone
@@ -1352,12 +1450,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 </div>
               </div>
 
-              {/* ===================================================================== */}
-              {/* BLOCK B: LANDING & ARCHIVE (or DEPARTURE RELEASE)                     */}
-              {/* ===================================================================== */}
+              {/* ----------------------------------------------------------------- */}
+              {/* BLOCK 2: LANDING & ARCHIVE (or DEPARTURE RELEASE)                 */}
+              {/* ----------------------------------------------------------------- */}
               <div
                 ref={landingSectionRef}
-                className={`rounded-xl border p-4 space-y-3 ${
+                className={`rounded-xl border p-3.5 sm:p-4 space-y-3 ${
                   isAirborne
                     ? task.status === 'INBOUND'
                       ? 'bg-emerald-500/[0.04] border-emerald-500/35'
@@ -1368,9 +1466,9 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-white">
                     {isAirborne ? (
-                      <PlaneLanding className="w-4 h-4 text-amber-400" />
+                      <PlaneLanding className="w-4 h-4 text-amber-400 shrink-0" />
                     ) : (
-                      <Radio className="w-4 h-4 text-[#38BDF8]" />
+                      <Radio className="w-4 h-4 text-[#38BDF8] shrink-0" />
                     )}
                     <span>
                       {isAirborne
@@ -1386,57 +1484,60 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 </div>
 
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="text-xs text-slate-300 font-medium">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+                    <label className="text-xs text-slate-300 font-medium whitespace-nowrap">
                       {task.status === 'SCHEDULED' || task.status === 'TURNAROUND'
                         ? 'ATD (UTC):'
                         : isZh
                         ? '实际落地 ATA (UTC):'
                         : 'Actual ATA (UTC):'}
                     </label>
-                    <input
-                      type="datetime-local"
+                    <AviationDatetimePill
                       value={timeInputUtc}
-                      onChange={(e) => {
-                        setTimeInputUtc(e.target.value);
+                      onChange={(val) => {
+                        setTimeInputUtc(val);
                         if (isAirborne) setAtaUserEdited(true);
                       }}
-                      className="w-full sm:w-auto rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-1.5 text-base sm:text-xs font-mono text-white"
+                      ariaLabel="Actual Timestamp UTC"
+                      accent={isAirborne ? 'amber' : 'sky'}
+                      className="w-full sm:w-56"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTimeInputUtc(isoToUtcInput(getActiveClockIso(profile)));
-                        if (isAirborne) setAtaUserEdited(true);
-                      }}
-                      className="px-2.5 py-1.5 rounded bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8]"
-                    >
-                      {profile.clockMode === 'SIM' ? 'NOW (SIM UTC)' : 'NOW (UTC)'}
-                    </button>
-                    {isAirborne && airborneEta && (
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
-                          setTimeInputUtc(isoToUtcInput(airborneEta));
-                          setAtaUserEdited(false);
-                        }}
-                        className="px-2.5 py-1.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-mono text-emerald-300"
-                      >
-                        {t.dispatch.useCurrentEtaBtn}
-                      </button>
-                    )}
-                    {profile.clockMode === 'SIM' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTimeInputUtc(isoToUtcInput(new Date().toISOString()));
+                          setTimeInputUtc(isoToUtcInput(getActiveClockIso(profile)));
                           if (isAirborne) setAtaUserEdited(true);
                         }}
-                        className="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-300"
+                        className="h-8 px-2.5 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8] whitespace-nowrap"
                       >
-                        {isZh ? '现实UTC' : 'Real UTC'}
+                        {profile.clockMode === 'SIM' ? 'NOW (SIM UTC)' : 'NOW (UTC)'}
                       </button>
-                    )}
+                      {isAirborne && airborneEta && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTimeInputUtc(isoToUtcInput(airborneEta));
+                            setAtaUserEdited(false);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-mono text-emerald-300 whitespace-nowrap"
+                        >
+                          {t.dispatch.useCurrentEtaBtn}
+                        </button>
+                      )}
+                      {profile.clockMode === 'SIM' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTimeInputUtc(isoToUtcInput(new Date().toISOString()));
+                            if (isAirborne) setAtaUserEdited(true);
+                          }}
+                          className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-300 whitespace-nowrap"
+                        >
+                          {isZh ? '现实UTC' : 'Real UTC'}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1454,7 +1555,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             legAircraftReg
                           )
                         }
-                        className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
                       >
                         <PlaneTakeoff className="w-4 h-4" />
                         <span>{isZh ? '推出起飞' : 'Depart Outbound'}</span>
@@ -1475,7 +1576,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             crewRole
                           )
                         }
-                        className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
                       >
                         <PlaneTakeoff className="w-4 h-4" />
                         <span>{isZh ? '外站起飞返程' : 'Depart Return'}</span>
@@ -1496,7 +1597,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             legAircraftReg
                           )
                         }
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20"
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20"
                       >
                         <PlaneLanding className="w-4 h-4" />
                         <span>
@@ -1533,7 +1634,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                               crewRole
                             )
                           }
-                          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
+                          className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
                         >
                           <PlaneTakeoff className="w-4 h-4" />
                           <span>{isZh ? '回程推出起飞' : 'Depart Return'}</span>
@@ -1555,7 +1656,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             crewRole
                           )
                         }
-                        className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20"
+                        className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>{isZh ? '确认返港落地 · 完结归档' : 'Land & Complete'}</span>
@@ -1565,18 +1666,29 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 </div>
 
                 {isAirborne && airborneAtd && (
-                  <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1 border-t border-slate-800/60">
-                    <span>
+                  <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 border-t border-slate-800/60">
+                    <span className="whitespace-nowrap">
                       ATD <strong className="text-[#38BDF8]">{formatUtcZulu(airborneAtd)}</strong>
                     </span>
                     <span>→</span>
                     <span>
-                      ATA <strong className="text-amber-300">{formatUtcZulu(previewAtaIso)}</strong>{' '}
-                      ({formatAirportLocal(previewAtaIso, activeLeg.arrIcao, customAirports)})
+                      <span className="whitespace-nowrap">
+                        ATA{' '}
+                        <strong className="text-amber-300">
+                          {formatUtcZulu(previewAtaIso)}
+                        </strong>
+                      </span>{' '}
+                      (
+                      <AirportLocalInline
+                        isoUtc={previewAtaIso}
+                        icao={activeLeg.arrIcao}
+                        customAirports={customAirports}
+                      />
+                      )
                     </span>
                     <span>·</span>
-                    <span>
-                      {isZh ? '归档空中耗时:' : 'Logged Flight Time:'}{' '}
+                    <span className="whitespace-nowrap">
+                      {isZh ? '归档空中耗时:' : 'Logged Time:'}{' '}
                       <strong className="text-emerald-400">
                         {formatDurationMinutes(diffMinutesUtc(airborneAtd, previewAtaIso))}
                       </strong>
@@ -1589,7 +1701,128 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* ----------------------------------------------------------------- */}
+              {/* BLOCK 3: FOLDED PRIOR COMPLETED LEG + QUIET FOOTER (AIRAC / UNDO) */}
+              {/* ----------------------------------------------------------------- */}
+              {hasCompletedPriorOutbound && task.outbound && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPriorOutbound((prev) => !prev)}
+                    className="w-full flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 text-left text-xs transition"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-slate-300">
+                      {showPriorOutbound ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      )}
+                      <span className="font-sans text-emerald-300 font-medium">
+                        {t.dispatch.completedOutboundSummary}：
+                      </span>
+                      <span className="text-white font-semibold whitespace-nowrap">
+                        {task.outbound.flightNo} {task.outbound.depIcao}→{task.outbound.arrIcao}
+                      </span>
+                      <span className="text-slate-400 whitespace-nowrap">
+                        · {task.outbound.aircraftReg || task.aircraftReg}
+                      </span>
+                      <span className="text-emerald-400 whitespace-nowrap">
+                        · {formatDurationMinutes(task.outbound.flightMinutes)}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-sans whitespace-nowrap">
+                      {showPriorOutbound
+                        ? t.dispatch.clickToCollapseLeg
+                        : t.dispatch.clickToExpandLeg}
+                    </span>
+                  </button>
+
+                  {showPriorOutbound && (
+                    <LegSummaryBox
+                      title="OUTBOUND LEG"
+                      leg={{
+                        ...task.outbound,
+                        aircraftReg: task.outbound.aircraftReg || task.aircraftReg,
+                      }}
+                      isActive={false}
+                      isDone={true}
+                      customAirports={customAirports}
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* Quiet Secondary Footer Row: AIRAC & Safe Bottom Undo Step */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 font-mono">
+                  <span>AIRAC</span>
+                  <input
+                    type="text"
+                    value={airac}
+                    maxLength={8}
+                    onChange={(e) => setAirac(e.target.value.toUpperCase())}
+                    onBlur={persistTextEditsOnBlur}
+                    className="w-16 h-6 rounded bg-[#0B0F19] border border-slate-800 px-1.5 text-[11px] font-mono text-slate-300 text-center focus:outline-none focus:border-slate-600"
+                  />
+                </div>
+
+                {(task.status === 'OUTBOUND' ||
+                  task.status === 'TURNAROUND' ||
+                  task.status === 'INBOUND') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          isZh
+                            ? `确定将 ${displayReg} 回退到上一阶段吗？`
+                            : `Revert ${displayReg} to previous stage?`
+                        )
+                      ) {
+                        onRevertStep(task.id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-transparent hover:bg-amber-500/10 border border-slate-800 hover:border-amber-500/40 text-[11px] text-slate-400 hover:text-amber-300 transition whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{isZh ? '回退上一步' : 'Undo Step'}</span>
+                  </button>
+                )}
+              </div>
             </>
+          ) : (
+            /* COMPLETED TASK DETAILS */
+            <div
+              className={`grid grid-cols-1 ${
+                task.outbound && task.inbound ? 'lg:grid-cols-2' : ''
+              } gap-3`}
+            >
+              {task.outbound && (
+                <LegSummaryBox
+                  title="OUTBOUND LEG"
+                  leg={{
+                    ...task.outbound,
+                    aircraftReg: task.outbound.aircraftReg || task.aircraftReg,
+                  }}
+                  isActive={false}
+                  isDone={Boolean(task.outbound.ataUtc)}
+                  customAirports={customAirports}
+                />
+              )}
+              {task.inbound && (
+                <LegSummaryBox
+                  title="INBOUND LEG"
+                  leg={{
+                    ...task.inbound,
+                    aircraftReg: task.inbound.aircraftReg || task.aircraftReg,
+                  }}
+                  isActive={false}
+                  isDone={Boolean(task.inbound.ataUtc)}
+                  customAirports={customAirports}
+                />
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1602,9 +1835,8 @@ const LegSummaryBox: React.FC<{
   leg: DispatchLegPlan;
   isActive: boolean;
   isDone: boolean;
-  hideRouteString?: boolean;
   customAirports: Record<string, AirportMeta>;
-}> = ({ title, leg, isActive, isDone, hideRouteString = false, customAirports }) => {
+}> = ({ title, leg, isActive, isDone, customAirports }) => {
   const [copiedKey, setCopiedKey] = useState<'flight' | 'route' | null>(null);
   const depMeta = resolveAirportMeta(leg.depIcao, customAirports);
   const arrMeta = resolveAirportMeta(leg.arrIcao, customAirports);
@@ -1628,7 +1860,7 @@ const LegSummaryBox: React.FC<{
         isActive
           ? 'bg-[#182235]/65 border-[#38BDF8]/45'
           : isDone
-          ? 'bg-[#0B0F19]/70 border-emerald-500/30'
+          ? 'bg-[#0B0F19]/80 border-emerald-500/30'
           : 'bg-[#0B0F19]/40 border-slate-800/80 opacity-85'
       }`}
     >
@@ -1638,12 +1870,12 @@ const LegSummaryBox: React.FC<{
         </span>
         <div className="flex items-center gap-2">
           {isDone && (
-            <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap">
               <CheckCircle2 className="w-3 h-3" />
               {formatDurationMinutes(leg.flightMinutes)}
             </span>
           )}
-          <span className="font-mono text-[10px] text-slate-500">
+          <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap">
             AIRAC {leg.airacCycle}
           </span>
         </div>
@@ -1651,24 +1883,30 @@ const LegSummaryBox: React.FC<{
 
       <div className="flex items-center justify-between gap-2">
         <div>
-          <div className="font-mono text-base sm:text-lg font-bold text-white flex items-center gap-1.5">
+          <div className="font-mono text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-1.5">
             <span>{leg.depIcao}</span>
-            <span className="text-xs font-normal text-slate-400">({depMeta.city})</span>
+            <span className="text-xs font-normal text-slate-400 whitespace-nowrap">
+              ({depMeta.city})
+            </span>
           </div>
-          <div className="font-mono text-xs text-[#38BDF8] mt-0.5">
+          <div className="font-mono text-xs text-[#38BDF8] mt-0.5 whitespace-nowrap">
             {leg.atdUtc ? 'ATD ' : 'ETD '}
             {formatUtcZulu(depTime)}
           </div>
           <div className="font-mono text-[11px] text-slate-400">
-            {formatAirportLocal(depTime, leg.depIcao, customAirports)}
+            <AirportLocalInline
+              isoUtc={depTime}
+              icao={leg.depIcao}
+              customAirports={customAirports}
+            />
           </div>
         </div>
 
-        <div className="flex flex-col items-center px-2">
+        <div className="flex flex-col items-center px-2 shrink-0">
           <button
             type="button"
             onClick={() => copyText('flight', leg.flightNo)}
-            className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#006564]/40 hover:bg-[#006564] text-[#38BDF8] border border-[#006564] transition"
+            className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#006564]/40 hover:bg-[#006564] text-[#38BDF8] border border-[#006564] transition whitespace-nowrap"
           >
             <span>{leg.flightNo}</span>
             {copiedKey === 'flight' ? (
@@ -1681,21 +1919,27 @@ const LegSummaryBox: React.FC<{
         </div>
 
         <div className="text-right">
-          <div className="font-mono text-base sm:text-lg font-bold text-white flex items-center justify-end gap-1.5">
-            <span className="text-xs font-normal text-slate-400">({arrMeta.city})</span>
+          <div className="font-mono text-base sm:text-lg font-bold text-white flex flex-wrap items-center justify-end gap-1.5">
+            <span className="text-xs font-normal text-slate-400 whitespace-nowrap">
+              ({arrMeta.city})
+            </span>
             <span>{leg.arrIcao}</span>
           </div>
-          <div className="font-mono text-xs text-emerald-400 mt-0.5">
+          <div className="font-mono text-xs text-emerald-400 mt-0.5 whitespace-nowrap">
             {leg.ataUtc ? 'ATA ' : 'ETA '}
             {formatUtcZulu(arrTime)}
           </div>
           <div className="font-mono text-[11px] text-slate-400">
-            {formatAirportLocal(arrTime, leg.arrIcao, customAirports)}
+            <AirportLocalInline
+              isoUtc={arrTime}
+              icao={leg.arrIcao}
+              customAirports={customAirports}
+            />
           </div>
         </div>
       </div>
 
-      {!hideRouteString && leg.routeString && (
+      {leg.routeString && (
         <div className="mt-3 pt-2.5 border-t border-slate-800/80">
           <div className="flex items-center justify-between text-[10px] text-slate-500 uppercase font-mono mb-1">
             <span>ROUTE STRING</span>
@@ -1712,12 +1956,12 @@ const LegSummaryBox: React.FC<{
               ) : (
                 <>
                   <Copy className="w-3 h-3" />
-                  <span>复制航路</span>
+                  <span>复制</span>
                 </>
               )}
             </button>
           </div>
-          <div className="text-xs text-slate-200 bg-[#0B0F19] px-2.5 py-2 rounded border border-slate-800">
+          <div className="text-[12px] leading-relaxed text-slate-200 bg-[#0B0F19] px-2.5 py-2 rounded border border-slate-800">
             <RouteTokenDisplay routeString={leg.routeString} />
           </div>
         </div>

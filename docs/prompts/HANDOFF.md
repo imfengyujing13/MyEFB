@@ -1,10 +1,11 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P09（巡航态实时 ETA/ATD 调整 + 展开面板两区块减法重构 + 机长代入式全流程自查）已完成并推送 GitHub，Vercel 自动部署中
+- **当前阶段**：P10（建立永久 UX 记忆与门禁 + 手机展开页行动优先层级重构 + 航空胶囊日期与按需编辑航路排版精修 + 跨页 Sim Clock 一致性修复）已完成并推送 GitHub，Vercel 自动部署中
 - **已完成（Phase 0 ~ Phase 3 核心能力）**：
-  - **巡航实时 ETA / ATD 调整与全链路联动（P09）**：`OUTBOUND` / `INBOUND` 支持直接改 `ETA (UTC)` 或一键 `-15m/-5m/+5m/+15m` 微调（旁显目的站 LT），并提供折叠式 `修正 ATD`；修改即时联动 Hero 缩略栏（约 `1.2s` 柔和暖红脉冲提示）、剩余时长/进度条 %、`GlobalRouteMap` 分段与动态飞机位置、以及 Supabase 防抖同步。
-  - **主界面展开面板两区块减法重构（P09）**：拆分为 **区块 A（巡航中动态调整）** 与 **区块 B（落地确认与归档）**；巡航态折叠计划导入器、消除活跃航路重复展示、降级 `AIRAC`、优化 3 行航路输入框防截断，Hero 按钮在展开态切换为「跳至落地确认」平滑定位区块 B；`ATA` 预填与当前 `ETA` 保持一致并提供「填入当前 ETA」。
-  - **机长代入式自查报告**：已修补顶栏机场搜索时钟同步与手机端 Toast 防遮挡，并在 `docs/feedback/pilot_walkthrough_p09.md` 沉淀 `Routes` / `Fleet` / `Logbook` 6 条真实摩擦点供后续决策。
-  - **既有核心能力**：Sim Clock 模拟时钟引擎、零 AIRAC 真实轨迹与 V3 动态进度地图、SimBrief 无 Key 在线直连、14 家航司预设、Supabase 双模云同步与 iOS PWA。
+  - **永久 UX 记忆与门禁（P10）**：新建 `docs/06_ux_design_principles.md` 沉淀 10 条实战设计铁律，已写入 `AGENT.md` 开工必读顺序与提交前强制自检流程。
+  - **手机端行动优先展开层级（P10）**：展开活跃任务零滚动直达「当前航段调整 → 落地/推出确认 → 底部折叠的前序已完成航段条」；移除重复活跃概览卡，将「回退上一步」沉底至 `AIRAC` 静默次级行防误触。
+  - **精致化移动端排版（P10）**：移除全局 `16px !important` 粗暴覆写；日期时间升级为 `13px` 航空胶囊 + 透明 `16px` 原生 `datetime-local` 交互覆盖层（iOS 滚轮不放大、桌面自动 `showPicker`）；下拉框改紧凑 `font-sans 14px h-9`；航路采用「`12px` 紧凑只读 + 按需编辑」；城市括注与 `(UTC±X)` 全加 `whitespace-nowrap`，地图标题纯单语。
+  - **跨页一致性修补（P10）**：`RoutesView` 目的站时钟与自定义航线前缀、`LogbookView` 手动补录默认时间戳与双语词典均已统一对齐 `Sim Clock` 与当前语言。
+  - **既有核心能力**：实时 ETA/ATD 调整与暖红脉冲联动、Sim Clock 模拟时钟、零 AIRAC 真实轨迹与 V3 动态进度地图、SimBrief 无 Key 直连、14 家航司预设、Supabase 双模云同步与 iOS PWA。
 - **待执行**：
-  - 机长在 `my-efb.vercel.app` 实机验收 P09 巡航改 `ETA`/`ATD` 与两区块展开面板体验；审阅 `docs/feedback/pilot_walkthrough_p09.md` 决定下一轮次级页面打磨优先级。
+  - 机长在 iPhone（390px PWA）与桌面端验收 `my-efb.vercel.app` 的 P10 行动优先层级与精致排版体验；如需继续打磨次级页面，可参考 `docs/feedback/pilot_walkthrough_p09.md` 剩余条目（FleetView 机型统计与窄屏筛选）。

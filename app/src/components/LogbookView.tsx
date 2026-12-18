@@ -31,8 +31,8 @@ import {
   formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
+  getActiveClockIso,
   isoToUtcInput,
-  nowRoundedUtcIso,
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
@@ -121,10 +121,10 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
   const [crewRole, setCrewRole] = useState<CrewRole>('PIC');
   const [atdInput, setAtdInput] = useState<string>(() =>
-    isoToUtcInput(addMinutesUtc(nowRoundedUtcIso(15), -390))
+    isoToUtcInput(addMinutesUtc(getActiveClockIso(profile), -390))
   );
   const [ataInput, setAtaInput] = useState<string>(() =>
-    isoToUtcInput(nowRoundedUtcIso(15))
+    isoToUtcInput(getActiveClockIso(profile))
   );
   const [routeString, setRouteString] = useState<string>('');
   const [trackPoints, setTrackPoints] = useState<[number, number][] | undefined>(undefined);
@@ -273,7 +273,12 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
         </div>
 
         <button
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            const simNowIso = getActiveClockIso(profile);
+            setAtaInput(isoToUtcInput(simNowIso));
+            setAtdInput(isoToUtcInput(addMinutesUtc(simNowIso, -390)));
+            setShowAddModal(true);
+          }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/20 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
@@ -286,7 +291,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-slate-400 mr-1 flex items-center gap-1">
             <Layers className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>AIRAC 版本:</span>
+            <span>{t.logbook.airacFilterLabel}:</span>
           </span>
           {airacList.map((cycle) => (
             <button
@@ -298,7 +303,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                   : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
               }`}
             >
-              {cycle === 'ALL' ? `全部 (${logs.length})` : `AIRAC ${cycle}`}
+              {cycle === 'ALL' ? `${t.logbook.allLogs} (${logs.length})` : `AIRAC ${cycle}`}
             </button>
           ))}
           {flightNoFilter && (
@@ -337,7 +342,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="按航班号 / 机场 / 注册号 / 航路点搜索..."
+            placeholder={t.logbook.searchPlaceholder}
             className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
           />
           {searchQuery && (
@@ -357,9 +362,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mx-auto text-[#38BDF8]">
             <BookOpen className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-semibold text-white">暂无匹配的飞行日志记录</h3>
+          <h3 className="text-base font-semibold text-white">{t.logbook.emptyTitle}</h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
-            在“签派与过站看板”完成去程落地或回程落地时，系统会自动将当次航班、AIRAC 周期及完整航路独立归档至此；您也可以点击右上角手动补录过往执飞记录。
+            {t.logbook.emptyDesc}
           </p>
         </div>
       ) : (

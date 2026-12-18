@@ -4,6 +4,37 @@
 
 ---
 
+## [P10 永久 UX 记忆建立、手机展开页行动优先重构与字号排版精修完成] 2026-12-18 17:06 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **建立永久 UX 记忆与自检门禁**：归档本轮任务至 `docs/prompts/P10_mobile_hierarchy_typography_and_ux_memory.md`，新建 `docs/06_ux_design_principles.md`（沉淀 10 条实战设计铁律），并更新 `AGENT.md` 将其纳入开工前必读顺序与提交前强制 UX 铁律自检门禁。
+  2. **重构主界面展开页行动优先（Action-First）信息层级**（`DispatchView.tsx`）：
+     - 严格按「第 1 块：当前活跃航段操作（实时 ETA + `-15m/-5m/+5m/+15m` / 过站时长 / 换机 / 航路 / 备注）→ 第 2 块：落地确认与归档（或推出起飞）→ 第 3 块：默认折叠的单行前序已完成航段条（如 `▸ 已完成去程：CX837 VHHH→CYUL · B-LXS · 14h 17m`）」三段排序，展开零滚动直达高频操作。
+     - 彻底移除与顶部 Hero 卡重复的活跃航段概览卡，并将易误触的「回退上一步」从顶部标题栏移至操作面板底部的静默次级行（与 `AIRAC` 并排、保留二次确认）。
+  3. **精细化手机端表单与字号排版**（`index.css`、`DispatchView.tsx`）：
+     - 移除 `index.css` 中 `< 640px` 全局强制 `input/textarea/select` 为 `16px !important` 的粗暴规则。
+     - 新增 `AviationDatetimePill` 组件：以 `h-[38px]`、`13px` 等宽胶囊展示 `18 DEC 2026 · 13:09Z` + 日历小图标，上方覆盖透明 `text-[16px]` 原生 `<input type="datetime-local">` 交互层（iOS 丝滑唤起原生滚轮且不放大页面，桌面端调用 `showPicker()` 弹出选择器）。
+     - 下拉框（注册号 / 执飞角色）改为 `font-sans text-[14px] h-9 px-3`；长航路字符串升级为「`12px` 紧凑只读 token 块 + `复制`/`编辑` 按需切换 `<textarea>`」；备注改为紧凑 `font-sans rows={2} leading-snug`。
+  4. **细节瑕疵与跨页一致性修补**：
+     - 封装 `AirportLocalInline`，对所有城市名括注（如 `（蒙特利尔）`）与时区偏移（如 `(UTC-5)`）统一加 `whitespace-nowrap` 彻底杜绝拆行。
+     - `zh-CN.ts` / `en.ts` 将首页地图标题统一为单语洁癖（中文纯中文 `全球航线统计地图`，英文纯英文 `Flight Map Overview`）。
+     - 修补 `pilot_walkthrough_p09.md` 中 3 项低风险一致性 Bug：`RoutesView.tsx` 目的站当地时钟接入 `Sim Clock` 且新增自定义航线后前缀复位跟随 `profile.callsignPrefix`；`LogbookView.tsx` 手动补录默认 `ATD/ATA` 跟随 `Sim Clock` 并补齐残留硬编码中文的双语词典键。
+- **UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 10 条逐项核验，1440px & 390px）**：
+  - ✅ #1 行动优先 & #2 无重复占位：展开即见实时 ETA/过站操作，无重复活跃概览卡，已完成去程折叠于底部。
+  - ✅ #3 三端同步 & #4 边界清晰：修改 ETA/ATD/机号/角色/航路均即时联动 Hero（1.2s 暖红脉冲）、地图进度与防抖云同步，ATA 与 ETA 物理分区清晰。
+  - ✅ #5 手机端字号克制 & #6 航路只读按需编辑：已移除全局 `16px !important`，日期采用 `13px` 胶囊 + 透明 `16px` 交互层，航路默认 `12px` 只读不裁切。
+  - ✅ #7 防误触隔离 & #8 Sim Clock 一致 & #9 无断词单语 & #10 安全区防遮挡：`回退上一步` 沉底静默、`RoutesView`/`LogbookView`/`HeaderBar` 全域跟随 `Sim Clock`、城市/时区 `whitespace-nowrap`、地图标题纯单语、Toast 避开底部 Tab 栏。
+- **新增/修改文件列表**：
+  - `docs/06_ux_design_principles.md`, `AGENT.md`, `docs/prompts/P10_mobile_hierarchy_typography_and_ux_memory.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/index.css`, `app/src/components/DispatchView.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/LogbookView.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 复测 `VHHHYBCS01.fpl`（42 点）、`VHHHYBCS_M24_16Dec26.pln`（40 航点）、`VHHHCYUL_M24_17Dec26.pln`（10 跨洋坐标点）与 Sim Clock `2x`/暂停/跨零点数学全部断言通过。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 iPhone 与电脑端实机验收手机端展开页层级、日期胶囊与按需编辑航路体验。
+
 ## [P09 巡航态实时 ETA/ATD 调整、主界面展开面板减法重构与机长代入式自查完成] 2026-12-18 16:48 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

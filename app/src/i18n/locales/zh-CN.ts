@@ -90,7 +90,13 @@ export const zhCN = {
     togglePlanImport: '导入 / 替换计划（SimBrief / .fpl / .pln）',
     hidePlanImport: '收起计划导入区',
     activeAircraftLabel: '执飞注册号 (可换机)',
-    copyRouteBtn: '复制航路',
+    copyRouteBtn: '复制',
+    editRouteBtn: '编辑',
+    doneEditRouteBtn: '完成',
+    routeEmptyHint: '暂未填写航路，点击右侧“编辑”输入或导入飞行计划',
+    completedOutboundSummary: '已完成去程',
+    clickToExpandLeg: '点击查看详情与航路',
+    clickToCollapseLeg: '收起前序航段',
     copiedShort: '已复制',
     status: {
       SCHEDULED: '待执飞',
@@ -165,7 +171,7 @@ export const zhCN = {
     saveEditBtn: '保存修改',
   },
   map: {
-    title: '全球航线统计地图 · Flight Map Overview',
+    title: '全球航线统计地图',
     collapse: '收起地图',
     expand: '展开地图',
     litAirports: '已点亮机场',
