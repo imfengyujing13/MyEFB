@@ -318,6 +318,10 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   );
 
   useEffect(() => {
+    setNowTickMs(Date.now());
+  }, [profile.clockMode, profile.simAnchorUtc, profile.realAnchorMs, profile.simRate, profile.simPaused]);
+
+  useEffect(() => {
     if (!hasAirborneDispatch || collapsed) return;
     const timer = window.setInterval(() => setNowTickMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
@@ -457,11 +461,14 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
         const estMin = matchedRoute?.estMinutes || 360;
         const atd = leg.atdUtc || leg.etdUtc;
         const eta = leg.etaUtc;
-        const totalPlannedMin = Math.max(1, diffMinutesUtc(atd, eta) || estMin);
-        const elapsedSimMin = atd
-          ? Math.max(0, (activeClockMs - new Date(atd).getTime()) / 60_000)
-          : 0;
-        progress = Math.min(1, Math.max(0, elapsedSimMin / totalPlannedMin));
+        const atdMs = atd ? new Date(atd).getTime() : NaN;
+        const etaMs = eta ? new Date(eta).getTime() : NaN;
+        const totalPlannedMs =
+          Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+            ? etaMs - atdMs
+            : Math.max(1, diffMinutesUtc(atd, eta) || estMin) * 60_000;
+        const elapsedMs = Number.isFinite(atdMs) ? Math.max(0, activeClockMs - atdMs) : 0;
+        progress = Math.min(1, Math.max(0, elapsedMs / totalPlannedMs));
       }
 
       const activeReg = leg.aircraftReg || dsp.aircraftReg;

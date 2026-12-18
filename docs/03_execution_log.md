@@ -4,6 +4,31 @@
 
 ---
 
+## [P09 巡航态实时 ETA/ATD 调整、主界面展开面板减法重构与机长代入式自查完成] 2026-12-18 16:48 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档本轮任务指令至 `docs/prompts/P09_inflight_eta_and_pilot_ux_audit.md`，建立“15 小时跨洋长途机长”真实操作视角，集中打磨主界面闭环，不对 `Routes` / `Fleet` / `Logbook` 做未授权大改。
+  2. 补齐巡航态**实时 `ETA (UTC)` 调整**与**轻量 `ATD (UTC)` 修正**（`DispatchView.tsx`、`App.tsx`、`GlobalRouteMap.tsx`）：
+     - 在 `OUTBOUND` / `INBOUND` 展开面板顶部提供 `实时预计到达 ETA (UTC)` 编辑框、目的站当地时刻实时预览与 **`-15m` / `-5m` / `+5m` / `+15m`** 4 个快捷微调按钮；同时在旁侧提供可折叠的 `修正 ATD` 入口（含 `NOW (SIM UTC)`）。
+     - 全链路即时联动：修改 `ETA` / `ATD` 后立即刷新 Hero 缩略栏（并在 Hero 的 `ETA` / `ATD` 胶囊上触发约 `1.2s` 柔和暖红/玫瑰红过渡脉冲）、重算剩余时长/已飞时长/进度条 %、实时更新 `GlobalRouteMap` 已飞/待飞切分点与动态飞机位置，并触发既有 Supabase 防抖云同步。
+     - 修复 `handleDepartOutbound` / `handleDepartInbound` 推出晚点时未按原计划飞行时长顺延 `etaUtc` 的断层，以及去程航段同样支持实时换机与落地按最终注册号归档。
+  3. 主界面展开面板“做减法”与两区块重构（`DispatchView.tsx`、`zh-CN.ts`、`en.ts`）：
+     - 明确拆分为 **区块 A（巡航中动态调整）** 与 **区块 B（落地确认与归档）**；区块 B 明确提示仅点击确认落地才写入日志与工时，修正 `ATA` 默认预填跟随最新 `ETA`（除非用户手动改过 `ATA`），并提供 `NOW (SIM UTC)` / `填入当前 ETA` / `现实 UTC` 按钮。
+     - 巡航态将 SimBrief / `.fpl` / `.pln` 导入器收折为一行切换按钮（`SCHEDULED` / `TURNAROUND` 保持直接展开）；消除活跃航段 `ROUTE STRING` 重复展示两遍，航路与备注 `<textarea>` 扩容至 `rows={3}` + `leading-relaxed` 并内置「复制航路」按钮；将 `AIRAC` 降级为静默次级字段；Hero 橙色主按钮在展开态切换为 `跳至落地确认` 并平滑滚动至区块 B。
+  4. 机长代入式全流程自查与轻量修补：
+     - 顺手修复 `HeaderBar.tsx` 机场时钟搜索列表未读取 `Sim Clock`、以及移动端 Toast 被底部导航栏遮挡（调整为 `bottom-20 md:bottom-5`）与窄屏日期输入框宽度问题。
+     - 将 `Routes` / `Fleet` / `Logbook` 走查发现的 6 条真实摩擦点精炼记录至 `docs/feedback/pilot_walkthrough_p09.md` 供后续决策。
+- **新增/修改文件列表**：
+  - `docs/prompts/P09_inflight_eta_and_pilot_ux_audit.md`, `docs/feedback/pilot_walkthrough_p09.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/components/DispatchView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 复测 `VHHHYBCS01.fpl`、`VHHHYBCS_M24_16Dec26.pln`、`VHHHCYUL_M24_17Dec26.pln`、SimBrief JSON 与跨零点 `ETA`/`ATD` 进度计算全部断言通过。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 `my-efb.vercel.app` 实机验收巡航实时改 `ETA`/`ATD` 与全新两区块展开面板；后续可按 `docs/feedback/pilot_walkthrough_p09.md` 决定次级页面迭代优先级。
+
 ## [P08 返程换机实时联动、精简顶栏与动态进度地图 V3 完成] 2026-12-18 15:48 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

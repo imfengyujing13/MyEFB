@@ -393,10 +393,18 @@ export const App: React.FC = () => {
     routeString: string,
     airac: string,
     remarks: string,
-    crewRole: CrewRole
+    crewRole: CrewRole,
+    outboundAircraftReg?: string
   ) => {
+    const swappedAc = outboundAircraftReg
+      ? fleet.find((a) => a.registration === outboundAircraftReg)
+      : undefined;
     const next = dispatches.map((t) => {
       if (t.id !== taskId || !t.outbound) return t;
+      const matchedRoute = routes.find((r) => r.id === t.routeId);
+      const estMin = matchedRoute?.estMinutes || 360;
+      const plannedDur = diffMinutesUtc(t.outbound.etdUtc, t.outbound.etaUtc) || estMin;
+      const nextEtaIso = addMinutesUtc(atdIso, plannedDur);
       return {
         ...t,
         status: 'OUTBOUND' as const,
@@ -404,9 +412,12 @@ export const App: React.FC = () => {
         outbound: {
           ...t.outbound,
           atdUtc: atdIso,
+          etaUtc: nextEtaIso,
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          aircraftReg: outboundAircraftReg || t.outbound.aircraftReg || t.aircraftReg,
+          aircraftType: swappedAc?.type || t.outbound.aircraftType || t.aircraftType,
           crewRole,
         },
       };
@@ -421,7 +432,8 @@ export const App: React.FC = () => {
     routeString: string,
     airac: string,
     remarks: string,
-    crewRole: CrewRole
+    crewRole: CrewRole,
+    outboundAircraftReg?: string
   ) => {
     const target = dispatches.find((t) => t.id === taskId);
     if (!target || !target.outbound) return;
@@ -429,8 +441,9 @@ export const App: React.FC = () => {
     const atdIso = target.outbound.atdUtc || target.outbound.etdUtc;
     const duration = diffMinutesUtc(atdIso, ataIso);
     const outstationIcao = target.outbound.arrIcao;
-    const legReg = target.outbound.aircraftReg || target.aircraftReg;
-    const legType = target.outbound.aircraftType || target.aircraftType;
+    const legReg = outboundAircraftReg || target.outbound.aircraftReg || target.aircraftReg;
+    const swappedAc = fleet.find((a) => a.registration === legReg);
+    const legType = swappedAc?.type || target.outbound.aircraftType || target.aircraftType;
     const countsHours = crewRole !== 'DEADHEAD';
     const matchedRoute = routes.find((r) => r.id === target.routeId);
     const estMin = matchedRoute?.estMinutes || 360;
@@ -492,6 +505,8 @@ export const App: React.FC = () => {
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          aircraftReg: legReg,
+          aircraftType: legType,
           crewRole,
           loggedId: logEntry.id,
         },
@@ -596,6 +611,10 @@ export const App: React.FC = () => {
       : undefined;
     const next = dispatches.map((t) => {
       if (t.id !== taskId || !t.inbound) return t;
+      const matchedRoute = routes.find((r) => r.id === t.routeId);
+      const estMin = matchedRoute?.estMinutes || 360;
+      const plannedDur = diffMinutesUtc(t.inbound.etdUtc, t.inbound.etaUtc) || estMin;
+      const nextEtaIso = addMinutesUtc(atdIso, plannedDur);
       return {
         ...t,
         status: 'INBOUND' as const,
@@ -604,6 +623,7 @@ export const App: React.FC = () => {
         inbound: {
           ...t.inbound,
           atdUtc: atdIso,
+          etaUtc: nextEtaIso,
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
@@ -1135,9 +1155,9 @@ export const App: React.FC = () => {
         />
       )}
 
-      {/* Toast Notification */}
+      {/* Toast Notification (Positioned cleanly above mobile bottom nav bar) */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-[#111827] border border-[#38BDF8]/50 shadow-2xl flex items-center gap-2.5 text-xs text-white">
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-[#111827] border border-[#38BDF8]/50 shadow-2xl flex items-center gap-2.5 text-xs text-white">
           {toast.tone === 'info' ? (
             <Info className="w-4 h-4 text-[#38BDF8] shrink-0" />
           ) : (

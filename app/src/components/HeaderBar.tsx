@@ -501,7 +501,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
                     <div className="max-h-56 overflow-y-auto space-y-1">
                       {airportSearchResults.map((ap) => {
-                        const apLocal = getAirportLocalParts(now, ap.icao, customAirports);
+                        const apLocal = getAirportLocalParts(activeClockDate, ap.icao, customAirports);
                         return (
                           <button
                             key={ap.icao}

@@ -1,10 +1,10 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P08（返程换机实时联动 + 柔和脉冲提示 + 移除顶栏 AIRAC + 零 AIRAC 真实轨迹与 V3 动态进度地图）已完成并推送 GitHub，Vercel 自动部署中
+- **当前阶段**：P09（巡航态实时 ETA/ATD 调整 + 展开面板两区块减法重构 + 机长代入式全流程自查）已完成并推送 GitHub，Vercel 自动部署中
 - **已完成（Phase 0 ~ Phase 3 核心能力）**：
-  - **返程换机实时联动（P08）**：`INBOUND` / `TURNAROUND` 切换返程注册号、执飞角色或导入计划后，Hero 顶栏机号徽章即时刷新并触发约 `1.2s` 柔和暖红/玫瑰红过渡高亮提示；最终落地归档严格以落地时刻生效注册号为准。
-  - **精简顶栏（DEC-006）**：移除桌面与移动端顶栏固定的 `AIRAC 2612` 全局徽章，保留单次签派与日志独立 `airacCycle` 字段。
-  - **零 AIRAC 真实轨迹与动态进度地图 V3**：从 SimBrief `navlog.fix` / `.fpl` / `.pln` 提取轻量 `trackPoints`（≤48 点，`<1.5 KB`）；首页地图升级为三层清晰语法——Layer 1 历史已飞方向双车道（三维球面右手法则微偏 + `#38BDF8` 3 档频次）、Layer 2 当前执飞分段（翡翠绿 `#10B981` 已飞实线 + 柔和虚线待飞段）、Layer 3 按屏幕切线自动对齐航向的动态飞机图标（含跨日期变更线防跳变兜底）与外站过站琥珀色呼吸圈。
-  - **Sim Clock Engine & SimBrief 直连（P07）**：`SIM / REAL` 模拟时钟、极简首屏状态卡、`PIC / DEADHEAD` 执飞角色、SimBrief 无 Key 在线拉取与 Supabase 免费档云端同步。
+  - **巡航实时 ETA / ATD 调整与全链路联动（P09）**：`OUTBOUND` / `INBOUND` 支持直接改 `ETA (UTC)` 或一键 `-15m/-5m/+5m/+15m` 微调（旁显目的站 LT），并提供折叠式 `修正 ATD`；修改即时联动 Hero 缩略栏（约 `1.2s` 柔和暖红脉冲提示）、剩余时长/进度条 %、`GlobalRouteMap` 分段与动态飞机位置、以及 Supabase 防抖同步。
+  - **主界面展开面板两区块减法重构（P09）**：拆分为 **区块 A（巡航中动态调整）** 与 **区块 B（落地确认与归档）**；巡航态折叠计划导入器、消除活跃航路重复展示、降级 `AIRAC`、优化 3 行航路输入框防截断，Hero 按钮在展开态切换为「跳至落地确认」平滑定位区块 B；`ATA` 预填与当前 `ETA` 保持一致并提供「填入当前 ETA」。
+  - **机长代入式自查报告**：已修补顶栏机场搜索时钟同步与手机端 Toast 防遮挡，并在 `docs/feedback/pilot_walkthrough_p09.md` 沉淀 `Routes` / `Fleet` / `Logbook` 6 条真实摩擦点供后续决策。
+  - **既有核心能力**：Sim Clock 模拟时钟引擎、零 AIRAC 真实轨迹与 V3 动态进度地图、SimBrief 无 Key 在线直连、14 家航司预设、Supabase 双模云同步与 iOS PWA。
 - **待执行**：
-  - 机长在 `my-efb.vercel.app` 实机验收 P08 返程换机同步反馈、精简顶栏与首页 V3 动态进度地图。
+  - 机长在 `my-efb.vercel.app` 实机验收 P09 巡航改 `ETA`/`ATD` 与两区块展开面板体验；审阅 `docs/feedback/pilot_walkthrough_p09.md` 决定下一轮次级页面打磨优先级。
