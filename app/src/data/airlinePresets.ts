@@ -84,6 +84,12 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   airlineName: 'Cathay Pacific',
   callsignPrefix: 'CX',
   themeAccent: '#006564',
+  clockMode: 'SIM',
+  simAnchorUtc: new Date().toISOString(),
+  realAnchorMs: Date.now(),
+  simRate: 1,
+  simPaused: false,
+  simbriefUsername: '',
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [

@@ -1,5 +1,37 @@
 import { lookupGlobalAirport } from '../data/airportDb';
-import { AirportMeta } from '../types/efb';
+import { AirportMeta, PilotProfile } from '../types/efb';
+
+/**
+ * Sim Clock Engine:
+ * - Unpaused: SimNow = simAnchorUtc + (realNowMs - realAnchorMs) * simRate
+ * - Paused: SimNow = simAnchorUtc
+ */
+export function computeSimClockDate(
+  profile: Pick<PilotProfile, 'simAnchorUtc' | 'realAnchorMs' | 'simRate' | 'simPaused'>,
+  realNowMs = Date.now()
+): Date {
+  const anchorMs = new Date(profile.simAnchorUtc).getTime();
+  if (Number.isNaN(anchorMs)) return new Date(realNowMs);
+  if (profile.simPaused) return new Date(anchorMs);
+  const elapsedRealMs = Math.max(0, realNowMs - (profile.realAnchorMs || realNowMs));
+  const rate = Number.isFinite(profile.simRate) && profile.simRate > 0 ? profile.simRate : 1;
+  return new Date(anchorMs + elapsedRealMs * rate);
+}
+
+export function getActiveClockDate(
+  profile: Pick<PilotProfile, 'clockMode' | 'simAnchorUtc' | 'realAnchorMs' | 'simRate' | 'simPaused'>,
+  realNowMs = Date.now()
+): Date {
+  if (profile.clockMode === 'REAL') return new Date(realNowMs);
+  return computeSimClockDate(profile, realNowMs);
+}
+
+export function getActiveClockIso(
+  profile: Pick<PilotProfile, 'clockMode' | 'simAnchorUtc' | 'realAnchorMs' | 'simRate' | 'simPaused'>,
+  realNowMs = Date.now()
+): string {
+  return getActiveClockDate(profile, realNowMs).toISOString();
+}
 
 export function resolveAirportMeta(
   icao: string,

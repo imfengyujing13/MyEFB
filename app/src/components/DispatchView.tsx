@@ -4,6 +4,8 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
   Copy,
@@ -15,8 +17,11 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
+import { useI18n } from '../i18n/I18nContext';
 import {
+  Aircraft,
   AirportMeta,
+  CrewRole,
   DispatchLegPlan,
   DispatchStatus,
   DispatchTask,
@@ -24,82 +29,131 @@ import {
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   addMinutesUtc,
   diffMinutesUtc,
   formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
+  getActiveClockDate,
+  getActiveClockIso,
   isEndBeforeStartUtc,
   isoToUtcInput,
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
-import { useI18n } from '../i18n/I18nContext';
+import { FlightPlanDropzone } from './FlightPlanDropzone';
 import { GlobalRouteMap } from './GlobalRouteMap';
 import { RouteTokenDisplay } from './RouteTokenDisplay';
 
 interface DispatchViewProps {
   profile: PilotProfile;
+  fleet: Aircraft[];
   dispatches: DispatchTask[];
   logs: FlightLogEntry[];
   routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
+  onScheduleReturnLeg: (completedTask: DispatchTask) => void;
   onGoToRoutes: () => void;
+  onSaveSimbriefUsername: (username: string) => void;
   onMapSelectRouteForLogbook: (icaoA: string, icaoB: string) => void;
   onMapSelectBlueprintRoute: (destIcao: string) => void;
   onMapSelectAirportDepartures: (icao: string) => void;
   onMapSelectAirportArrivals: (icao: string) => void;
   onMapSelectAirportInRoutes: (icao: string) => void;
-  onDepartOutbound: (taskId: string, atdIso: string, routeString: string, airac: string, remarks: string) => void;
-  onLandOutbound: (taskId: string, ataIso: string, routeString: string, airac: string, remarks: string) => void;
-  onUpdateTurnaround: (taskId: string, turnaroundMinutes: number, inboundRouteStr: string, inboundAirac: string, inboundRemarks: string) => void;
-  onDepartInbound: (taskId: string, atdIso: string, routeString: string, airac: string, remarks: string) => void;
-  onLandInbound: (taskId: string, ataIso: string, routeString: string, airac: string, remarks: string) => void;
+  onDepartOutbound: (
+    taskId: string,
+    atdIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string,
+    crewRole: CrewRole
+  ) => void;
+  onLandOutbound: (
+    taskId: string,
+    ataIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string,
+    crewRole: CrewRole
+  ) => void;
+  onUpdateTurnaround: (
+    taskId: string,
+    turnaroundMinutes: number,
+    inboundRouteStr: string,
+    inboundAirac: string,
+    inboundRemarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
+  ) => void;
+  onDepartInbound: (
+    taskId: string,
+    atdIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
+  ) => void;
+  onLandInbound: (
+    taskId: string,
+    ataIso: string,
+    routeString: string,
+    airac: string,
+    remarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
+  ) => void;
   onRevertStep: (taskId: string) => void;
   onTerminateAtOutstation: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
 }
 
 const TURNAROUND_QUICK_CHIPS = [
-  { label: '90m 快速过站', minutes: 90 },
-  { label: '2h 标准过站', minutes: 120 },
-  { label: '12h 过夜休整', minutes: 720 },
-  { label: '16h 次日执飞', minutes: 960 },
-  { label: '24h 隔日同刻', minutes: 1440 },
+  { label: '90m', minutes: 90 },
+  { label: '2h', minutes: 120 },
+  { label: '12h', minutes: 720 },
+  { label: '16h', minutes: 960 },
+  { label: '24h', minutes: 1440 },
 ];
 
 const STATUS_META: Record<
   DispatchStatus,
-  { label: string; code: string; badgeClass: string; dotClass: string }
+  { labelZh: string; labelEn: string; code: string; badgeClass: string; dotClass: string }
 > = {
   SCHEDULED: {
-    label: '待执飞',
+    labelZh: '待执飞',
+    labelEn: 'SCHEDULED',
     code: 'SCHEDULED',
     badgeClass: 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40',
     dotClass: 'bg-[#38BDF8]',
   },
   OUTBOUND: {
-    label: '去程执飞中',
+    labelZh: '去程执飞中',
+    labelEn: 'OUTBOUND',
     code: 'OUTBOUND',
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
     dotClass: 'bg-emerald-400 animate-pulse',
   },
   TURNAROUND: {
-    label: '外站过站中',
+    labelZh: '外站过站中',
+    labelEn: 'TURNAROUND',
     code: 'TURNAROUND',
     badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
     dotClass: 'bg-amber-400 animate-ping',
   },
   INBOUND: {
-    label: '回程执飞中',
+    labelZh: '回程执飞中',
+    labelEn: 'INBOUND',
     code: 'INBOUND',
     badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
     dotClass: 'bg-emerald-400 animate-pulse',
   },
   COMPLETED: {
-    label: '已完成',
+    labelZh: '已完成',
+    labelEn: 'COMPLETED',
     code: 'COMPLETED',
     badgeClass: 'bg-slate-800 text-slate-300 border-slate-700',
     dotClass: 'bg-slate-400',
@@ -108,8 +162,13 @@ const STATUS_META: Record<
 
 interface TaskCardProps {
   task: DispatchTask;
+  isHero: boolean;
+  profile: PilotProfile;
+  fleet: Aircraft[];
   estMinutes: number;
   customAirports: Record<string, AirportMeta>;
+  onSaveSimbriefUsername: (username: string) => void;
+  onScheduleReturnLeg: (completedTask: DispatchTask) => void;
   onDepartOutbound: DispatchViewProps['onDepartOutbound'];
   onLandOutbound: DispatchViewProps['onLandOutbound'];
   onUpdateTurnaround: DispatchViewProps['onUpdateTurnaround'];
@@ -122,8 +181,13 @@ interface TaskCardProps {
 
 const DispatchTaskCard: React.FC<TaskCardProps> = ({
   task,
+  isHero,
+  profile,
+  fleet,
   estMinutes,
   customAirports,
+  onSaveSimbriefUsername,
+  onScheduleReturnLeg,
   onDepartOutbound,
   onLandOutbound,
   onUpdateTurnaround,
@@ -133,16 +197,21 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   onTerminateAtOutstation,
   onDeleteTask,
 }) => {
+  const { locale } = useI18n();
+  const isZh = locale === 'zh-CN';
   const isSingleInbound = task.tripType === 'ONE_WAY_IN';
-  const activeLeg: DispatchLegPlan | undefined =
-    task.status === 'TURNAROUND' || task.status === 'INBOUND' || isSingleInbound
-      ? task.inbound
-      : task.outbound;
+  const isReturnPhase =
+    task.status === 'TURNAROUND' || task.status === 'INBOUND' || isSingleInbound;
+  const activeLeg: DispatchLegPlan | undefined = isReturnPhase ? task.inbound : task.outbound;
+
+  // Progressive disclosure: keep Hero clean on first screen; expand on click
+  const [expandedDetails, setExpandedDetails] = useState<boolean>(false);
+  const [copiedFlight, setCopiedFlight] = useState<boolean>(false);
 
   const [timeInputUtc, setTimeInputUtc] = useState<string>(() => {
     if (task.status === 'SCHEDULED') {
       const etd = isSingleInbound ? task.inbound?.etdUtc : task.outbound?.etdUtc;
-      return isoToUtcInput(etd || new Date().toISOString());
+      return isoToUtcInput(etd || getActiveClockIso(profile));
     }
     if (task.status === 'OUTBOUND' && task.outbound?.atdUtc) {
       return isoToUtcInput(addMinutesUtc(task.outbound.atdUtc, estMinutes));
@@ -153,45 +222,33 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     if (task.status === 'INBOUND' && task.inbound?.atdUtc) {
       return isoToUtcInput(addMinutesUtc(task.inbound.atdUtc, estMinutes));
     }
-    return isoToUtcInput(new Date().toISOString());
+    return isoToUtcInput(getActiveClockIso(profile));
   });
 
   const [routeStr, setRouteStr] = useState<string>(activeLeg?.routeString || '');
   const [airac, setAirac] = useState<string>(activeLeg?.airacCycle || '2612');
   const [remarks, setRemarks] = useState<string>(activeLeg?.remarks || '');
-  const [nowTickIso, setNowTickIso] = useState<string>(() => new Date().toISOString());
+  const [legAircraftReg, setLegAircraftReg] = useState<string>(
+    activeLeg?.aircraftReg || task.aircraftReg
+  );
+  const [crewRole, setCrewRole] = useState<CrewRole>(activeLeg?.crewRole || 'PIC');
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
   React.useEffect(() => {
     if (task.status !== 'TURNAROUND' && task.status !== 'OUTBOUND' && task.status !== 'INBOUND') {
       return;
     }
-    const timer = window.setInterval(() => {
-      setNowTickIso(new Date().toISOString());
-    }, 30_000);
+    const timer = window.setInterval(() => setNowTickMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
   }, [task.status]);
 
-  const formatCountdownText = (targetIso?: string) => {
-    if (!targetIso) return null;
-    const nowMs = new Date(nowTickIso).getTime();
-    const targetMs = new Date(targetIso).getTime();
-    if (Number.isNaN(targetMs)) return null;
-    const diffMin = Math.round((targetMs - nowMs) / 60_000);
-    if (diffMin >= 0) {
-      return { overdue: false, text: formatDurationMinutes(diffMin) };
-    }
-    return { overdue: true, text: formatDurationMinutes(Math.abs(diffMin)) };
-  };
-
-  // Keep editable fields synced when task transitions stages
   React.useEffect(() => {
-    const leg =
-      task.status === 'TURNAROUND' || task.status === 'INBOUND' || isSingleInbound
-        ? task.inbound
-        : task.outbound;
+    const leg = isReturnPhase ? task.inbound : task.outbound;
     setRouteStr(leg?.routeString || '');
     setAirac(leg?.airacCycle || '2612');
     setRemarks(leg?.remarks || '');
+    setLegAircraftReg(leg?.aircraftReg || task.aircraftReg);
+    setCrewRole(leg?.crewRole || 'PIC');
 
     if (task.status === 'OUTBOUND' && task.outbound?.atdUtc) {
       setTimeInputUtc(isoToUtcInput(addMinutesUtc(task.outbound.atdUtc, estMinutes)));
@@ -202,14 +259,41 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     } else if (task.status === 'INBOUND' && task.inbound?.atdUtc) {
       setTimeInputUtc(isoToUtcInput(addMinutesUtc(task.inbound.atdUtc, estMinutes)));
     }
-  }, [task.status, task.turnaroundMinutes, task.outbound, task.inbound, estMinutes, isSingleInbound]);
+  }, [
+    task.status,
+    task.turnaroundMinutes,
+    task.outbound,
+    task.inbound,
+    task.aircraftReg,
+    estMinutes,
+    isReturnPhase,
+  ]);
+
+  const activeClockIso = getActiveClockIso(profile, nowTickMs);
+  const activeClockMs = getActiveClockDate(profile, nowTickMs).getTime();
+
+  const formatSimCountdown = (targetIso?: string) => {
+    if (!targetIso) return null;
+    const targetMs = new Date(targetIso).getTime();
+    if (Number.isNaN(targetMs)) return null;
+    const diffMin = Math.round((targetMs - activeClockMs) / 60_000);
+    if (diffMin >= 0) {
+      return { overdue: false, text: formatDurationMinutes(diffMin) };
+    }
+    return { overdue: true, text: formatDurationMinutes(Math.abs(diffMin)) };
+  };
+
+  const handleParsedPlanForLeg = (parsed: ParsedFlightPlan) => {
+    if (parsed.routeString) setRouteStr(parsed.routeString);
+    if (parsed.airacCycle) setAirac(parsed.airacCycle);
+    if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
+  };
 
   const statusMeta = STATUS_META[task.status];
-  const parkedMeta = task.currentParkedIcao
-    ? resolveAirportMeta(task.currentParkedIcao, customAirports)
-    : null;
+  const displayReg = activeLeg?.aircraftReg || task.aircraftReg;
+  const displayRole: CrewRole = activeLeg?.crewRole || 'PIC';
 
-  // Compute turnaround derived times when in TURNAROUND
+  // Turnaround derived times
   const lockedOutboundAta = task.outbound?.ataUtc;
   const computedInboundEtd = lockedOutboundAta
     ? addMinutesUtc(lockedOutboundAta, task.turnaroundMinutes)
@@ -221,523 +305,628 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     ? addMinutesUtc(computedInboundEtd, estMinutes)
     : undefined;
 
-  const pipelineSteps: { key: DispatchStatus; label: string }[] =
-    task.tripType === 'ROUND_TRIP'
-      ? [
-          { key: 'SCHEDULED', label: '1. 待执飞' },
-          { key: 'OUTBOUND', label: '2. 去程执飞中' },
-          { key: 'TURNAROUND', label: '3. 外站过站中' },
-          { key: 'INBOUND', label: '4. 回程执飞中' },
-          { key: 'COMPLETED', label: '5. 已完成' },
-        ]
-      : [
-          { key: 'SCHEDULED', label: '1. 待执飞' },
-          {
-            key: isSingleInbound ? 'INBOUND' : 'OUTBOUND',
-            label: '2. 空中执飞中',
-          },
-          { key: 'COMPLETED', label: '3. 已完成' },
-        ];
+  // Airborne Sim-Clock Progress Bar calculations
+  const isAirborne = task.status === 'OUTBOUND' || task.status === 'INBOUND';
+  const airborneAtd = activeLeg?.atdUtc || activeLeg?.etdUtc;
+  const airborneEta = activeLeg?.etaUtc;
+  const totalPlannedMin = Math.max(1, diffMinutesUtc(airborneAtd, airborneEta) || estMinutes);
+  const elapsedSimMin = airborneAtd
+    ? Math.max(0, Math.round((activeClockMs - new Date(airborneAtd).getTime()) / 60_000))
+    : 0;
+  const remainingSimMin = Math.max(0, totalPlannedMin - elapsedSimMin);
+  const progressPct = Math.min(100, Math.max(0, Math.round((elapsedSimMin / totalPlannedMin) * 100)));
 
-  const currentStepIdx = pipelineSteps.findIndex((s) => s.key === task.status);
+  const copyFlightNo = async (fno: string) => {
+    try {
+      await navigator.clipboard.writeText(fno);
+      setCopiedFlight(true);
+      window.setTimeout(() => setCopiedFlight(false), 1500);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <div
       className={`rounded-2xl bg-[#111827] border transition overflow-hidden shadow-xl ${
         task.status === 'TURNAROUND'
           ? 'border-amber-500/60 shadow-amber-500/10'
-          : task.status === 'OUTBOUND' || task.status === 'INBOUND'
+          : isAirborne
           ? 'border-emerald-500/50 shadow-emerald-500/10'
           : 'border-slate-800'
       }`}
     >
-      {/* Top Status Pipeline & Aircraft Header */}
-      <div className="px-5 py-4 bg-[#0B0F19]/60 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span
-            className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-md border text-xs font-semibold ${statusMeta.badgeClass}`}
-          >
-            <span className={`w-2 h-2 rounded-full ${statusMeta.dotClass}`} />
-            <span>{statusMeta.label}</span>
-            <span className="font-mono text-[10px] opacity-80">{statusMeta.code}</span>
-          </span>
+      {/* HERO COMPACT STATUS HEADER */}
+      <div className="p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold ${statusMeta.badgeClass}`}
+            >
+              <span className={`w-2 h-2 rounded-full ${statusMeta.dotClass}`} />
+              <span>{isZh ? statusMeta.labelZh : statusMeta.labelEn}</span>
+            </span>
 
-          <span className="font-mono text-sm font-bold px-2.5 py-1 rounded-md bg-[#006564]/30 text-white border border-[#006564]/70">
-            {task.aircraftReg} · {task.aircraftType}
-          </span>
+            <span className="font-mono text-xs sm:text-sm font-bold px-2.5 py-1 rounded-md bg-[#006564]/30 text-white border border-[#006564]/70">
+              {displayReg}
+            </span>
 
-          <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-            {task.region} · {task.city}
-          </span>
-        </div>
+            {displayRole === 'DEADHEAD' && (
+              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                {isZh ? '乘机/备用 (不计工时)' : 'DEADHEAD'}
+              </span>
+            )}
 
-        <div className="flex items-center gap-2">
-          {/* Mini Progress Stepper */}
-          <div className="hidden md:flex items-center gap-1">
-            {pipelineSteps.map((step, idx) => {
-              const done = idx < currentStepIdx || task.status === 'COMPLETED';
-              const active = idx === currentStepIdx && task.status !== 'COMPLETED';
-              return (
-                <React.Fragment key={step.key}>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                      active
-                        ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
-                        : done
-                        ? 'bg-emerald-500/15 text-emerald-400'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    {step.label}
-                  </span>
-                  {idx < pipelineSteps.length - 1 && (
-                    <span className="text-slate-700 text-xs">→</span>
-                  )}
-                </React.Fragment>
-              );
-            })}
+            {isHero && task.status !== 'COMPLETED' && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">
+                {profile.clockMode === 'SIM' ? 'SIM CLOCK' : 'REAL CLOCK'}
+              </span>
+            )}
           </div>
 
-          {(task.status === 'OUTBOUND' ||
-            task.status === 'TURNAROUND' ||
-            task.status === 'INBOUND') && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `确定将 ${task.aircraftReg} 回退到上一阶段吗？（若已归档去程日志将同步撤销该次工时记录）`
-                  )
-                ) {
-                  onRevertStep(task.id);
-                }
-              }}
-              title="回退上一步 / 撤销误操作"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300 transition"
+              onClick={() => setExpandedDetails((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 transition"
             >
-              <RotateCcw className="w-3 h-3 text-amber-400" />
-              <span>回退上一步</span>
+              <span>
+                {expandedDetails
+                  ? isZh
+                    ? '收起操作详情'
+                    : 'Hide Details'
+                  : isZh
+                  ? '展开操作 & 详情'
+                  : 'Details & Edit'}
+              </span>
+              {expandedDetails ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
             </button>
-          )}
 
-          {task.status !== 'OUTBOUND' && task.status !== 'INBOUND' && (
-            <button
-              onClick={() => onDeleteTask(task.id)}
-              title="删除此签派记录"
-              className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
+            {task.status !== 'OUTBOUND' && task.status !== 'INBOUND' && (
+              <button
+                onClick={() => onDeleteTask(task.id)}
+                title={isZh ? '删除签派记录' : 'Delete Task'}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* HIGHLIGHT BANNER: OUTSTATION TURNAROUND (核心痛点 #1) */}
-      {task.status === 'TURNAROUND' && task.currentParkedIcao && (
-        <div className="px-5 py-4 bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border-b border-amber-500/40">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 mt-0.5">
-                <MapPin className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                    OUTSTATION TURNAROUND · 外站过站停靠中
-                  </span>
-                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-amber-500/25 text-amber-200 border border-amber-400/40">
-                    去程 ATA 已锁定
-                  </span>
+        {/* HERO BODY PER STATUS */}
+        {isAirborne && activeLeg && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => copyFlightNo(activeLeg.flightNo)}
+                  className="inline-flex items-center gap-1 font-mono text-lg sm:text-xl font-bold text-[#38BDF8] hover:underline"
+                >
+                  <span>{activeLeg.flightNo}</span>
+                  {copiedFlight ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 opacity-60" />
+                  )}
+                </button>
+                <div className="font-mono text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                  <span>{activeLeg.depIcao}</span>
+                  <ArrowRight className="w-4 h-4 text-emerald-400" />
+                  <span>{activeLeg.arrIcao}</span>
                 </div>
-                <div className="mt-1 text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-amber-300">{task.aircraftReg}</span>
-                  <span>当前停靠外站：</span>
-                  <span className="font-mono text-xl px-2.5 py-0.5 rounded-lg bg-[#0B0F19] border border-amber-400/60 text-amber-300">
-                    {task.currentParkedIcao}
-                  </span>
-                  <span className="text-sm font-normal text-slate-200">
-                    ({parkedMeta?.city} / <span className="font-mono">{parkedMeta?.iata}</span>)
-                  </span>
-                </div>
-                {task.outbound?.ataUtc && (
-                  <div className="mt-1.5 text-xs text-slate-300 font-mono flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span>
-                      去程 {task.outbound.flightNo} 实际落地 ATA:{' '}
-                      <strong className="text-white">{formatUtcZulu(task.outbound.ataUtc)}</strong> (
-                      {formatAirportLocal(
-                        task.outbound.ataUtc,
-                        task.currentParkedIcao,
-                        customAirports
-                      )}
-                      )
-                    </span>
-                    <span>
-                      空中耗时:{' '}
-                      <strong className="text-emerald-400">
-                        {formatDurationMinutes(task.outbound.flightMinutes)}
-                      </strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200">
-                      当前已过站时长:{' '}
-                      <strong>
-                        {formatDurationMinutes(
-                          diffMinutesUtc(task.outbound.ataUtc, nowTickIso)
-                        )}
-                      </strong>
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Turnaround Duration Adjuster */}
-            <div className="bg-[#0B0F19]/85 border border-amber-500/30 rounded-xl p-3 min-w-[280px]">
-              <div className="text-[11px] text-slate-400 mb-1.5 flex items-center justify-between">
-                <span>设置外站过站/过夜时长：</span>
-                <span className="font-mono text-amber-300 font-bold">
-                  {formatDurationMinutes(task.turnaroundMinutes)}
+                <span className="text-xs text-slate-400 hidden sm:inline">
+                  ({resolveAirportMeta(activeLeg.arrIcao, customAirports).city})
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1 mb-2">
-                {TURNAROUND_QUICK_CHIPS.map((chip) => (
-                  <button
-                    key={chip.minutes}
-                    type="button"
-                    onClick={() =>
-                      onUpdateTurnaround(
-                        task.id,
-                        chip.minutes,
-                        routeStr,
-                        airac,
-                        remarks
-                      )
-                    }
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono transition ${
-                      task.turnaroundMinutes === chip.minutes
-                        ? 'bg-amber-500 text-slate-950 font-bold'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={30}
-                  max={4320}
-                  step={15}
-                  value={task.turnaroundMinutes}
-                  onChange={(e) =>
-                    onUpdateTurnaround(
-                      task.id,
-                      Math.max(30, Number(e.target.value) || 90),
-                      routeStr,
-                      airac,
-                      remarks
-                    )
-                  }
-                  className="w-24 rounded bg-slate-900 border border-slate-700 px-2 py-1 text-xs font-mono text-amber-300 focus:outline-none focus:border-amber-400"
-                />
-                <span className="text-[11px] text-slate-400">分钟 (自动重算回程时刻)</span>
-              </div>
+
+              <button
+                type="button"
+                onClick={() => setExpandedDetails(true)}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition"
+              >
+                {isZh ? '记录落地 / 展开操作' : 'Log Landing / Ops'}
+              </button>
             </div>
-          </div>
 
-          {/* Auto-Calculated Return Boarding & ETD Cards */}
-          {task.inbound && computedInboundEtd && computedSuggestedBoarding && (
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="rounded-xl bg-[#0B0F19]/90 border border-amber-500/40 p-3">
-                <div className="text-[11px] text-amber-300/90 font-medium flex items-center justify-between">
-                  <span>回程建议登机 / 进场准备 (ETD - 45m)</span>
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                </div>
-                <div className="mt-1 font-mono text-base font-bold text-amber-300">
-                  {formatUtcZulu(computedSuggestedBoarding)}
-                </div>
-                <div className="font-mono text-xs text-slate-300 mt-0.5">
-                  {task.inbound.depIcao} 当地:{' '}
-                  {formatAirportLocal(
-                    computedSuggestedBoarding,
-                    task.inbound.depIcao,
-                    customAirports
-                  )}
-                </div>
-                {(() => {
-                  const cd = formatCountdownText(computedSuggestedBoarding);
-                  if (!cd) return null;
-                  return (
-                    <div
-                      className={`mt-1.5 inline-block font-mono text-[11px] px-2 py-0.5 rounded ${
-                        cd.overdue
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                      }`}
-                    >
-                      {cd.overdue ? `已超期 ${cd.text}` : `倒计时 ${cd.text}`}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <div className="rounded-xl bg-[#0B0F19]/90 border border-[#38BDF8]/40 p-3">
-                <div className="text-[11px] text-[#38BDF8] font-medium flex items-center justify-between">
-                  <span>回程预计起飞时间 ({task.inbound.flightNo} ETD)</span>
-                  <PlaneTakeoff className="w-3.5 h-3.5 text-[#38BDF8]" />
-                </div>
-                <div className="mt-1 font-mono text-base font-bold text-white">
-                  {formatUtcZulu(computedInboundEtd)}
-                </div>
-                <div className="font-mono text-xs text-slate-300 mt-0.5">
-                  {task.inbound.depIcao} 当地:{' '}
-                  {formatAirportLocal(
-                    computedInboundEtd,
-                    task.inbound.depIcao,
-                    customAirports
-                  )}
-                </div>
-                {(() => {
-                  const cd = formatCountdownText(computedInboundEtd);
-                  if (!cd) return null;
-                  return (
-                    <div
-                      className={`mt-1.5 inline-block font-mono text-[11px] px-2 py-0.5 rounded ${
-                        cd.overdue
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30'
-                      }`}
-                    >
-                      {cd.overdue ? `已超期 ${cd.text}` : `距 ETD ${cd.text}`}
-                    </div>
-                  );
-                })()}
-              </div>
-
-              <div className="rounded-xl bg-[#0B0F19]/90 border border-slate-800 p-3">
-                <div className="text-[11px] text-emerald-400 font-medium flex items-center justify-between">
-                  <span>预计返抵香港基地 ({task.inbound.arrIcao} ETA)</span>
-                  <PlaneLanding className="w-3.5 h-3.5 text-emerald-400" />
-                </div>
-                <div className="mt-1 font-mono text-base font-bold text-emerald-300">
-                  {formatUtcZulu(computedInboundEta)}
-                </div>
-                <div className="font-mono text-xs text-slate-300 mt-0.5">
-                  {task.inbound.arrIcao} 当地:{' '}
-                  {formatAirportLocal(
-                    computedInboundEta,
-                    task.inbound.arrIcao,
-                    customAirports
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Body: Leg Summaries & Active Stage Controls */}
-      <div className="p-5 space-y-4">
-        {/* Legs Overview Grid */}
-        <div
-          className={`grid grid-cols-1 ${
-            task.outbound && task.inbound ? 'lg:grid-cols-2' : ''
-          } gap-4`}
-        >
-          {task.outbound && (
-            <LegSummaryBox
-              title="去程航段 · OUTBOUND LEG"
-              leg={task.outbound}
-              isActive={
-                (task.status === 'SCHEDULED' && !isSingleInbound) ||
-                task.status === 'OUTBOUND'
-              }
-              isDone={Boolean(task.outbound.ataUtc)}
-              customAirports={customAirports}
-            />
-          )}
-
-          {task.inbound && (
-            <LegSummaryBox
-              title="回程航段 · INBOUND LEG"
-              leg={{
-                ...task.inbound,
-                etdUtc: computedInboundEtd || task.inbound.etdUtc,
-                etaUtc: computedInboundEta || task.inbound.etaUtc,
-              }}
-              isActive={
-                (task.status === 'SCHEDULED' && isSingleInbound) ||
-                task.status === 'TURNAROUND' ||
-                task.status === 'INBOUND'
-              }
-              isDone={Boolean(task.inbound.ataUtc)}
-              customAirports={customAirports}
-            />
-          )}
-        </div>
-
-        {/* Interactive Flight Deck Operation Panel (for non-completed tasks) */}
-        {task.status !== 'COMPLETED' && activeLeg && (
-          <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                <Radio className="w-4 h-4 text-[#38BDF8]" />
-                <span>
-                  当前操作航段：
-                  <strong className="font-mono text-[#38BDF8] ml-1">
-                    {activeLeg.flightNo} ({activeLeg.depIcao} → {activeLeg.arrIcao})
+            {/* Sim-Clock Visual Flight Progress Bar */}
+            <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs font-mono">
+                <span className="text-slate-300">
+                  {isZh ? '已飞 ' : 'Elapsed '}
+                  <strong className="text-emerald-400">
+                    {formatDurationMinutes(elapsedSimMin)}
+                  </strong>
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {profile.clockMode === 'SIM'
+                    ? isZh
+                      ? `按模拟时钟估算 · ${progressPct}%`
+                      : `Sim Clock Est. · ${progressPct}%`
+                    : isZh
+                    ? `按现实时间估算 · ${progressPct}%`
+                    : `Real Time Est. · ${progressPct}%`}
+                </span>
+                <span className="text-slate-300">
+                  {isZh ? '剩余 ' : 'Rem '}
+                  <strong className="text-[#38BDF8]">
+                    {formatDurationMinutes(remainingSimMin)}
                   </strong>
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400">当次 AIRAC:</span>
-                <input
-                  type="text"
-                  value={airac}
-                  onChange={(e) => setAirac(e.target.value.toUpperCase())}
-                  className="w-16 rounded bg-[#111827] border border-slate-700 px-2 py-1 text-xs font-mono text-[#38BDF8] font-bold text-center focus:outline-none focus:border-[#38BDF8]"
+              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#008987] via-[#38BDF8] to-emerald-400 transition-all duration-500"
+                  style={{ width: `${progressPct}%` }}
                 />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                <span>
+                  ATD {formatUtcZulu(airborneAtd)}
+                </span>
+                <span>
+                  ETA <strong className="text-emerald-300">{formatUtcZulu(airborneEta)}</strong> (
+                  {formatAirportLocal(airborneEta, activeLeg.arrIcao, customAirports)})
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {task.status === 'TURNAROUND' && task.currentParkedIcao && (
+          <div className="rounded-xl bg-gradient-to-r from-amber-500/20 via-amber-500/10 to-transparent border border-amber-500/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <MapPin className="w-5 h-5 text-amber-300 shrink-0" />
+                <div>
+                  <div className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
+                    <span>{isZh ? '停靠' : 'Parked'}</span>
+                    <span className="font-mono text-amber-300">{task.currentParkedIcao}</span>
+                    <span className="text-sm font-normal text-slate-300">
+                      ({resolveAirportMeta(task.currentParkedIcao, customAirports).city})
+                    </span>
+                    <span className="font-mono text-sm text-slate-400">· {displayReg}</span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-300 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>
+                      {isZh ? '计划过站:' : 'Planned Turn:'}{' '}
+                      <strong className="text-amber-200">
+                        {formatDurationMinutes(task.turnaroundMinutes)}
+                      </strong>
+                    </span>
+                    {task.outbound?.ataUtc && (
+                      <span>
+                        {isZh ? '已过站:' : 'Elapsed:'}{' '}
+                        <strong className="text-white">
+                          {formatDurationMinutes(
+                            diffMinutesUtc(task.outbound.ataUtc, activeClockIso)
+                          )}
+                        </strong>
+                      </span>
+                    )}
+                    {(() => {
+                      const cd = formatSimCountdown(computedInboundEtd);
+                      if (!cd) return null;
+                      return (
+                        <span
+                          className={cd.overdue ? 'text-amber-300 font-bold' : 'text-[#38BDF8]'}
+                        >
+                          {cd.overdue
+                            ? `${isZh ? '回程已超期' : 'Overdue'} ${cd.text}`
+                            : `${isZh ? '距回程 ETD' : 'To ETD'} ${cd.text}`}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setExpandedDetails(true)}
+                className="px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white transition"
+              >
+                {isZh ? '展开回程准备' : 'Prepare Return Leg'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {task.status === 'SCHEDULED' && activeLeg && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0F19] rounded-xl p-3.5 border border-slate-800">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2.5 font-mono text-base sm:text-lg font-bold text-white">
+                <span className="text-[#38BDF8]">{activeLeg.flightNo}</span>
+                <span>{activeLeg.depIcao}</span>
+                <ArrowRight className="w-4 h-4 text-slate-500" />
+                <span>{activeLeg.arrIcao}</span>
+              </div>
+              <div className="font-mono text-xs text-slate-400">
+                ETD <strong className="text-slate-200">{formatUtcZulu(activeLeg.etdUtc)}</strong> ·{' '}
+                {formatAirportLocal(activeLeg.etdUtc, activeLeg.depIcao, customAirports)}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              <div className="lg:col-span-2">
-                <label className="block text-[11px] text-slate-400 mb-1">
-                  当次实际执飞航路字符串 (Route String · 落地归档独立保存)
-                </label>
-                <textarea
-                  rows={2}
-                  value={routeStr}
-                  onChange={(e) => setRouteStr(e.target.value.toUpperCase())}
-                  placeholder={`输入本次 ${activeLeg.flightNo} 航路，例如: ${activeLeg.depIcao} ... ${activeLeg.arrIcao}`}
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs font-mono text-white placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8] resize-y"
-                />
+            <button
+              type="button"
+              onClick={() => {
+                if (isSingleInbound) {
+                  onDepartInbound(
+                    task.id,
+                    activeClockIso,
+                    routeStr,
+                    airac,
+                    remarks,
+                    legAircraftReg,
+                    crewRole
+                  );
+                } else {
+                  onDepartOutbound(
+                    task.id,
+                    activeClockIso,
+                    routeStr,
+                    airac,
+                    remarks,
+                    crewRole
+                  );
+                }
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition"
+            >
+              <PlaneTakeoff className="w-4 h-4" />
+              <span>{isZh ? '按当前时钟推出起飞' : 'Depart Now'}</span>
+            </button>
+          </div>
+        )}
+
+        {task.status === 'COMPLETED' && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0F19] rounded-xl p-3.5 border border-slate-800">
+            <div className="font-mono text-xs sm:text-sm text-slate-200">
+              {task.outbound ? `${task.outbound.flightNo} (${task.outbound.depIcao}→${task.outbound.arrIcao})` : ''}
+              {task.outbound && task.inbound ? ' · ' : ''}
+              {task.inbound ? `${task.inbound.flightNo} (${task.inbound.depIcao}→${task.inbound.arrIcao})` : ''}
+            </div>
+            {task.tripType === 'ONE_WAY_OUT' && (
+              <button
+                type="button"
+                onClick={() => onScheduleReturnLeg(task)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006564]/40 hover:bg-[#006564] border border-[#38BDF8]/30 text-xs font-semibold text-white transition"
+              >
+                <PlaneTakeoff className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>{isZh ? '安排次日续飞返程' : 'Schedule Return Leg'}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* PROGRESSIVE DISCLOSURE: EXPANDED OPERATIONS & DETAILS */}
+      {expandedDetails && (
+        <div className="px-4 sm:px-5 pb-5 pt-2 border-t border-slate-800/80 space-y-4 bg-[#0B0F19]/40">
+          {/* Turnaround Duration & Boarding Cards */}
+          {task.status === 'TURNAROUND' && task.inbound && computedInboundEtd && computedSuggestedBoarding && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F19] border border-amber-500/30 rounded-xl p-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-slate-300 mr-1">
+                    {isZh ? '调整过站时长:' : 'Turnaround:'}
+                  </span>
+                  {TURNAROUND_QUICK_CHIPS.map((chip) => (
+                    <button
+                      key={chip.minutes}
+                      type="button"
+                      onClick={() =>
+                        onUpdateTurnaround(
+                          task.id,
+                          chip.minutes,
+                          routeStr,
+                          airac,
+                          remarks,
+                          legAircraftReg,
+                          crewRole
+                        )
+                      }
+                      className={`px-2 py-1 rounded text-[11px] font-mono transition ${
+                        task.turnaroundMinutes === chip.minutes
+                          ? 'bg-amber-500 text-slate-950 font-bold'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={30}
+                    max={4320}
+                    step={15}
+                    value={task.turnaroundMinutes}
+                    onChange={(e) =>
+                      onUpdateTurnaround(
+                        task.id,
+                        Math.max(30, Number(e.target.value) || 90),
+                        routeStr,
+                        airac,
+                        remarks,
+                        legAircraftReg,
+                        crewRole
+                      )
+                    }
+                    className="w-20 rounded bg-slate-900 border border-slate-700 px-2 py-1 text-base sm:text-xs font-mono text-amber-300"
+                  />
+                  <span className="text-[11px] text-slate-400">min</span>
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
-                  执飞备注 (油量 / 高空风 / 跑道)
-                </label>
-                <textarea
-                  rows={2}
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="如 RWY 07R, BLOCK 56.7T, FL350"
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8] resize-y"
-                />
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="rounded-xl bg-[#0B0F19] border border-amber-500/40 p-3">
+                  <div className="text-[11px] text-amber-300 flex items-center justify-between">
+                    <span>{isZh ? '建议登机 (ETD - 45m)' : 'Boarding (ETD - 45m)'}</span>
+                    <Clock className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-bold text-amber-300">
+                    {formatUtcZulu(computedSuggestedBoarding)}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    {formatAirportLocal(computedSuggestedBoarding, task.inbound.depIcao, customAirports)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0B0F19] border border-[#38BDF8]/40 p-3">
+                  <div className="text-[11px] text-[#38BDF8]">
+                    {isZh ? `回程 ETD (${task.inbound.flightNo})` : `Return ETD (${task.inbound.flightNo})`}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-bold text-white">
+                    {formatUtcZulu(computedInboundEtd)}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    {formatAirportLocal(computedInboundEtd, task.inbound.depIcao, customAirports)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3">
+                  <div className="text-[11px] text-emerald-400">
+                    {isZh ? `预计返抵 (${task.inbound.arrIcao})` : `Return ETA (${task.inbound.arrIcao})`}
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-bold text-emerald-300">
+                    {formatUtcZulu(computedInboundEta)}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    {formatAirportLocal(computedInboundEta, task.inbound.arrIcao, customAirports)}
+                  </div>
+                </div>
               </div>
             </div>
+          )}
 
-            {/* Stage Transition Controls */}
-            <div className="pt-2 border-t border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-xs text-slate-300 font-medium">
-                  {task.status === 'SCHEDULED' || task.status === 'TURNAROUND'
-                    ? '实际起飞 ATD (UTC):'
-                    : '实际落地 ATA (UTC):'}
-                </label>
-                <input
-                  type="datetime-local"
-                  value={timeInputUtc}
-                  onChange={(e) => setTimeInputUtc(e.target.value)}
-                  className="rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-[#38BDF8]"
+          {/* Legs Overview */}
+          <div
+            className={`grid grid-cols-1 ${
+              task.outbound && task.inbound ? 'lg:grid-cols-2' : ''
+            } gap-4`}
+          >
+            {task.outbound && (
+              <LegSummaryBox
+                title="OUTBOUND LEG"
+                leg={task.outbound}
+                isActive={
+                  (task.status === 'SCHEDULED' && !isSingleInbound) ||
+                  task.status === 'OUTBOUND'
+                }
+                isDone={Boolean(task.outbound.ataUtc)}
+                customAirports={customAirports}
+              />
+            )}
+            {task.inbound && (
+              <LegSummaryBox
+                title="INBOUND LEG"
+                leg={{
+                  ...task.inbound,
+                  aircraftReg: legAircraftReg,
+                  etdUtc: computedInboundEtd || task.inbound.etdUtc,
+                  etaUtc: computedInboundEta || task.inbound.etaUtc,
+                }}
+                isActive={
+                  (task.status === 'SCHEDULED' && isSingleInbound) ||
+                  task.status === 'TURNAROUND' ||
+                  task.status === 'INBOUND'
+                }
+                isDone={Boolean(task.inbound.ataUtc)}
+                customAirports={customAirports}
+              />
+            )}
+          </div>
+
+          {/* Interactive Flight Deck Operation Panel */}
+          {task.status !== 'COMPLETED' && activeLeg && (
+            <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <Radio className="w-4 h-4 text-[#38BDF8]" />
+                  <span>
+                    {isZh ? '操作航段:' : 'Active Leg:'}{' '}
+                    <strong className="font-mono text-[#38BDF8]">
+                      {activeLeg.flightNo} ({activeLeg.depIcao} → {activeLeg.arrIcao})
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(task.status === 'OUTBOUND' ||
+                    task.status === 'TURNAROUND' ||
+                    task.status === 'INBOUND') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            isZh
+                              ? `确定将 ${displayReg} 回退到上一阶段吗？`
+                              : `Revert ${displayReg} to previous stage?`
+                          )
+                        ) {
+                          onRevertStep(task.id);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-amber-300 transition"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isZh ? '回退上一步' : 'Undo Step'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Return-leg / active-leg SimBrief + .fpl/.pln importer */}
+              {(task.status === 'TURNAROUND' ||
+                task.status === 'SCHEDULED' ||
+                task.status === 'INBOUND') && (
+                <FlightPlanDropzone
+                  compact
+                  simbriefUsername={profile.simbriefUsername}
+                  onSaveSimbriefUsername={onSaveSimbriefUsername}
+                  onParsed={handleParsedPlanForLeg}
                 />
-                <button
-                  type="button"
-                  onClick={() => setTimeInputUtc(isoToUtcInput(new Date().toISOString()))}
-                  className="px-2.5 py-1 rounded bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8] transition"
-                >
-                  NOW (UTC)
-                </button>
-                {(task.status === 'OUTBOUND' || task.status === 'INBOUND') &&
-                  activeLeg.atdUtc && (
+              )}
+
+              {/* Return-Leg Aircraft Tail Swap & Crew Role & AIRAC */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {isReturnPhase && (
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      {isZh ? '返程执飞注册号 (可换机)' : 'Return Aircraft Reg'}
+                    </label>
+                    <select
+                      value={legAircraftReg}
+                      onChange={(e) => setLegAircraftReg(e.target.value)}
+                      className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs font-mono text-white"
+                    >
+                      {fleet.map((ac) => (
+                        <option key={ac.registration} value={ac.registration}>
+                          {ac.registration} ({ac.type}) · @{ac.currentLocation}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    {isZh ? '执飞角色 (工时统计)' : 'Crew Role'}
+                  </label>
+                  <select
+                    value={crewRole}
+                    onChange={(e) => setCrewRole(e.target.value as CrewRole)}
+                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs text-white"
+                  >
+                    <option value="PIC">
+                      {isZh ? 'PIC 主驾执飞 (计入工时)' : 'PIC (Counts Hours)'}
+                    </option>
+                    <option value="DEADHEAD">
+                      {isZh ? 'DEADHEAD 乘机/备用 (不计工时)' : 'DEADHEAD (No Hours)'}
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">AIRAC</label>
+                  <input
+                    type="text"
+                    value={airac}
+                    onChange={(e) => setAirac(e.target.value.toUpperCase())}
+                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs font-mono text-[#38BDF8] font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    {isZh ? '当次实际航路字符串 (Route String)' : 'Route String'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={routeStr}
+                    onChange={(e) => setRouteStr(e.target.value.toUpperCase())}
+                    placeholder={`${activeLeg.depIcao} ... ${activeLeg.arrIcao}`}
+                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs font-mono text-white resize-y"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    {isZh ? '执飞备注 (油量/风向/跑道)' : 'Remarks'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={remarks}
+                    onChange={(e) => setRemarks(e.target.value)}
+                    placeholder="FL350, BLOCK 56.7T"
+                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-base sm:text-xs text-slate-200 resize-y"
+                  />
+                </div>
+              </div>
+
+              {/* Timestamp & Stage Action Controls */}
+              <div className="pt-2 border-t border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs text-slate-300 font-medium">
+                    {task.status === 'SCHEDULED' || task.status === 'TURNAROUND'
+                      ? 'ATD (UTC):'
+                      : 'ATA (UTC):'}
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={timeInputUtc}
+                    onChange={(e) => setTimeInputUtc(e.target.value)}
+                    className="rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-1.5 text-base sm:text-xs font-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setTimeInputUtc(isoToUtcInput(getActiveClockIso(profile)))}
+                    className="px-2.5 py-1 rounded bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-[11px] font-mono font-semibold text-[#38BDF8]"
+                  >
+                    {profile.clockMode === 'SIM' ? 'NOW (SIM UTC)' : 'NOW (UTC)'}
+                  </button>
+                  {profile.clockMode === 'SIM' && (
+                    <button
+                      type="button"
+                      onClick={() => setTimeInputUtc(isoToUtcInput(new Date().toISOString()))}
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-300"
+                    >
+                      {isZh ? '现实UTC' : 'Real UTC'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {task.status === 'SCHEDULED' && !isSingleInbound && (
                     <button
                       type="button"
                       onClick={() =>
-                        setTimeInputUtc(
-                          isoToUtcInput(addMinutesUtc(activeLeg.atdUtc!, estMinutes))
+                        onDepartOutbound(
+                          task.id,
+                          utcInputToIso(timeInputUtc),
+                          routeStr,
+                          airac,
+                          remarks,
+                          crewRole
                         )
                       }
-                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-emerald-300 transition"
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
                     >
-                      按参考航时 ({formatDurationMinutes(estMinutes)})
+                      <PlaneTakeoff className="w-4 h-4" />
+                      <span>{isZh ? '推出起飞' : 'Depart Outbound'}</span>
                     </button>
                   )}
-              </div>
 
-              {/* Action Buttons per Status */}
-              <div className="flex flex-wrap items-center gap-2">
-                {task.status === 'SCHEDULED' && !isSingleInbound && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onDepartOutbound(
-                        task.id,
-                        utcInputToIso(timeInputUtc),
-                        routeStr,
-                        airac,
-                        remarks
-                      )
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40 shadow-lg shadow-[#006564]/25 transition"
-                  >
-                    <PlaneTakeoff className="w-4 h-4" />
-                    <span>推出起飞 · 进入【去程执飞中】</span>
-                  </button>
-                )}
-
-                {task.status === 'SCHEDULED' && isSingleInbound && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onDepartInbound(
-                        task.id,
-                        utcInputToIso(timeInputUtc),
-                        routeStr,
-                        airac,
-                        remarks
-                      )
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40 transition"
-                  >
-                    <PlaneTakeoff className="w-4 h-4" />
-                    <span>外站起飞 · 进入【回程执飞中】</span>
-                  </button>
-                )}
-
-                {task.status === 'OUTBOUND' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onLandOutbound(
-                        task.id,
-                        utcInputToIso(timeInputUtc),
-                        routeStr,
-                        airac,
-                        remarks
-                      )
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition"
-                  >
-                    <PlaneLanding className="w-4 h-4" />
-                    <span>
-                      {task.tripType === 'ROUND_TRIP'
-                        ? `确认去程落地 · 停靠 ${activeLeg.arrIcao} 过站`
-                        : `确认去程落地 · 完结归档`}
-                    </span>
-                  </button>
-                )}
-
-                {task.status === 'TURNAROUND' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onTerminateAtOutstation(task.id)}
-                      className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition"
-                      title="飞机保留在外站停场，不再执飞回程"
-                    >
-                      在此站结束任务
-                    </button>
+                  {task.status === 'SCHEDULED' && isSingleInbound && (
                     <button
                       type="button"
                       onClick={() =>
@@ -746,89 +935,128 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                           utcInputToIso(timeInputUtc),
                           routeStr,
                           airac,
-                          remarks
+                          remarks,
+                          legAircraftReg,
+                          crewRole
                         )
                       }
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40 shadow-lg shadow-[#006564]/25 transition"
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
                     >
                       <PlaneTakeoff className="w-4 h-4" />
-                      <span>回程推出起飞 · 飞返 VHHH</span>
+                      <span>{isZh ? '外站起飞返程' : 'Depart Return'}</span>
                     </button>
-                  </>
-                )}
+                  )}
 
-                {task.status === 'INBOUND' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onLandInbound(
-                        task.id,
-                        utcInputToIso(timeInputUtc),
-                        routeStr,
-                        airac,
-                        remarks
-                      )
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20 transition"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>确认抵港落地 · 完成任务归档</span>
-                  </button>
-                )}
+                  {task.status === 'OUTBOUND' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onLandOutbound(
+                          task.id,
+                          utcInputToIso(timeInputUtc),
+                          routeStr,
+                          airac,
+                          remarks,
+                          crewRole
+                        )
+                      }
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950"
+                    >
+                      <PlaneLanding className="w-4 h-4" />
+                      <span>
+                        {task.tripType === 'ROUND_TRIP'
+                          ? isZh
+                            ? `确认去程落地 · 停靠 ${activeLeg.arrIcao}`
+                            : `Land at ${activeLeg.arrIcao}`
+                          : isZh
+                          ? '确认落地 · 完结归档'
+                          : 'Land & Archive'}
+                      </span>
+                    </button>
+                  )}
+
+                  {task.status === 'TURNAROUND' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onTerminateAtOutstation(task.id)}
+                        className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+                      >
+                        {isZh ? '在此站结束任务' : 'End Here'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDepartInbound(
+                            task.id,
+                            utcInputToIso(timeInputUtc),
+                            routeStr,
+                            airac,
+                            remarks,
+                            legAircraftReg,
+                            crewRole
+                          )
+                        }
+                        className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/40"
+                      >
+                        <PlaneTakeoff className="w-4 h-4" />
+                        <span>{isZh ? '回程推出起飞' : 'Depart Return'}</span>
+                      </button>
+                    </>
+                  )}
+
+                  {task.status === 'INBOUND' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onLandInbound(
+                          task.id,
+                          utcInputToIso(timeInputUtc),
+                          routeStr,
+                          airac,
+                          remarks,
+                          legAircraftReg,
+                          crewRole
+                        )
+                      }
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{isZh ? '确认返港落地 · 完结归档' : 'Land & Complete'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {/* Live Duration Preview before landing */}
-            {(task.status === 'OUTBOUND' || task.status === 'INBOUND') &&
-              activeLeg.atdUtc && (
-                <div className="space-y-1">
-                  <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-3">
-                    <span>
-                      锁定起飞 ATD: <strong className="text-[#38BDF8]">{formatUtcZulu(activeLeg.atdUtc)}</strong>
-                    </span>
-                    <span>→</span>
-                    <span>
-                      当前所选落地 ATA:{' '}
-                      <strong className="text-amber-300">
-                        {formatUtcZulu(utcInputToIso(timeInputUtc))}
-                      </strong>{' '}
-                      ({formatAirportLocal(utcInputToIso(timeInputUtc), activeLeg.arrIcao, customAirports)})
-                    </span>
-                    <span>·</span>
-                    <span>
-                      计算空中耗时:{' '}
-                      <strong className="text-emerald-400">
-                        {formatDurationMinutes(
-                          diffMinutesUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc))
-                        )}
-                      </strong>
-                    </span>
-                    {(() => {
-                      const cd = formatCountdownText(activeLeg.etaUtc);
-                      if (!cd) return null;
-                      return (
-                        <span
-                          className={`px-2 py-0.5 rounded ${
-                            cd.overdue
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                          }`}
-                        >
-                          {cd.overdue ? `已超预计落地 ${cd.text}` : `距预计落地 ${cd.text}`}
-                        </span>
-                      );
-                    })()}
-                  </div>
+              {(task.status === 'OUTBOUND' || task.status === 'INBOUND') && activeLeg.atdUtc && (
+                <div className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center gap-3">
+                  <span>
+                    ATD <strong className="text-[#38BDF8]">{formatUtcZulu(activeLeg.atdUtc)}</strong>
+                  </span>
+                  <span>→</span>
+                  <span>
+                    ATA <strong className="text-amber-300">{formatUtcZulu(utcInputToIso(timeInputUtc))}</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {isZh ? '空中耗时:' : 'Flight Time:'}{' '}
+                    <strong className="text-emerald-400">
+                      {formatDurationMinutes(
+                        diffMinutesUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc))
+                      )}
+                    </strong>
+                  </span>
                   {isEndBeforeStartUtc(activeLeg.atdUtc, utcInputToIso(timeInputUtc)) && (
-                    <div className="text-[11px] text-red-400 font-medium">
-                      提示：当前所选落地 ATA 早于起飞 ATD，跨 UTC 零点航班请确认日期是否为次日（+1 Day）。
-                    </div>
+                    <span className="text-red-400">
+                      {isZh ? '（提示：ATA 早于 ATD，请检查跨日）' : '(ATA before ATD)'}
+                    </span>
                   )}
                 </div>
               )}
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -869,22 +1097,18 @@ const LegSummaryBox: React.FC<{
     >
       <div className="flex items-center justify-between mb-2.5">
         <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
-          {title}
+          {title} {leg.aircraftReg ? `· ${leg.aircraftReg}` : ''}
         </span>
         <div className="flex items-center gap-2">
           <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
             AIRAC {leg.airacCycle}
           </span>
-          {isDone ? (
+          {isDone && (
             <span className="inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
               <CheckCircle2 className="w-3 h-3" />
-              已落地归档 ({formatDurationMinutes(leg.flightMinutes)})
+              {formatDurationMinutes(leg.flightMinutes)}
             </span>
-          ) : isActive ? (
-            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30">
-              当前航段
-            </span>
-          ) : null}
+          )}
         </div>
       </div>
 
@@ -907,7 +1131,6 @@ const LegSummaryBox: React.FC<{
           <button
             type="button"
             onClick={() => copyText('flight', leg.flightNo)}
-            title="点击复制航班号"
             className="inline-flex items-center gap-1 font-mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#006564]/40 hover:bg-[#006564] text-[#38BDF8] border border-[#006564] transition"
           >
             <span>{leg.flightNo}</span>
@@ -968,12 +1191,15 @@ const LegSummaryBox: React.FC<{
 
 export const DispatchView: React.FC<DispatchViewProps> = ({
   profile,
+  fleet,
   dispatches,
   logs,
   routes,
   customAirports,
   onOpenNewDispatch,
+  onScheduleReturnLeg,
   onGoToRoutes,
+  onSaveSimbriefUsername,
   onMapSelectRouteForLogbook,
   onMapSelectBlueprintRoute,
   onMapSelectAirportDepartures,
@@ -988,7 +1214,8 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onTerminateAtOutstation,
   onDeleteTask,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh-CN';
   const [filterMode, setFilterMode] = useState<'ACTIVE' | 'COMPLETED'>('ACTIVE');
 
   const activeTasks = dispatches.filter((d) => d.status !== 'COMPLETED');
@@ -997,6 +1224,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   const airborneCount = activeTasks.filter(
     (d) => d.status === 'OUTBOUND' || d.status === 'INBOUND'
   ).length;
+  const scheduledCount = activeTasks.filter((d) => d.status === 'SCHEDULED').length;
 
   const displayedTasks = filterMode === 'ACTIVE' ? activeTasks : completedTasks;
 
@@ -1006,43 +1234,48 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Global Flight Map Overview (Zero-Cost Pure SVG/d3-geo) */}
-      <GlobalRouteMap
-        profile={profile}
-        logs={logs}
-        dispatches={dispatches}
-        routes={routes}
-        customAirports={customAirports}
-        onSelectRouteForLogbook={onMapSelectRouteForLogbook}
-        onSelectBlueprintRoute={onMapSelectBlueprintRoute}
-        onSelectAirportDepartures={onMapSelectAirportDepartures}
-        onSelectAirportArrivals={onMapSelectAirportArrivals}
-        onSelectAirportInRoutes={onMapSelectAirportInRoutes}
-      />
-
-      {/* Top Dispatch Summary & Action Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Compact Header & Primary Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+          <h1 className="text-lg sm:text-2xl font-bold text-white tracking-tight">
             {t.dispatch.title}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            {t.dispatch.subtitle}
-          </p>
+          {/* 1-Line Compact KPI Summary Strip */}
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-mono text-slate-400">
+            <span>
+              {isZh ? '执飞中' : 'Airborne'}{' '}
+              <strong className="text-emerald-400">{airborneCount}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              {isZh ? '过站' : 'Turn'}{' '}
+              <strong className="text-amber-300">{turnaroundCount}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              {isZh ? '待飞' : 'Sched'}{' '}
+              <strong className="text-[#38BDF8]">{scheduledCount}</strong>
+            </span>
+            <span>·</span>
+            <span>
+              {isZh ? '已归档' : 'Done'}{' '}
+              <strong className="text-slate-200">{completedTasks.length}</strong>
+            </span>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             onClick={onGoToRoutes}
-            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <Compass className="w-4 h-4 text-[#38BDF8]" />
             <span>{t.dispatch.pickFromRoutes}</span>
           </button>
           <button
             onClick={onOpenNewDispatch}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
           >
             <Plus className="w-4 h-4" />
             <span>{t.dispatch.newDispatch}</span>
@@ -1050,57 +1283,11 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         </div>
       </div>
 
-      {/* Status Metric Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-slate-400">{t.dispatch.activeTasks}</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-white">
-            {activeTasks.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">{t.dispatch.activeTasksSub}</div>
-        </div>
-
-        <div
-          className={`rounded-xl p-4 border ${
-            turnaroundCount > 0
-              ? 'bg-amber-500/10 border-amber-500/50'
-              : 'bg-[#111827] border-slate-800'
-          }`}
-        >
-          <div className="text-xs text-amber-300 flex items-center justify-between">
-            <span>{t.dispatch.turnaroundTasks}</span>
-            {turnaroundCount > 0 && (
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-            )}
-          </div>
-          <div className="mt-1 font-mono text-2xl font-bold text-amber-300">
-            {turnaroundCount}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">{t.dispatch.turnaroundTasksSub}</div>
-        </div>
-
-        <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-emerald-400">{t.dispatch.airborneTasks}</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-emerald-400">
-            {airborneCount}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">OUTBOUND / INBOUND</div>
-        </div>
-
-        <div className="rounded-xl bg-[#111827] border border-slate-800 p-4">
-          <div className="text-xs text-slate-400">{t.dispatch.completedTasks}</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-[#38BDF8]">
-            {completedTasks.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">{t.dispatch.completedTasksSub}</div>
-        </div>
-      </div>
-
       {/* Filter Toggle */}
-      <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+      <div className="flex items-center gap-2 border-b border-slate-800 pb-2.5">
         <button
           onClick={() => setFilterMode('ACTIVE')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
             filterMode === 'ACTIVE'
               ? 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/40'
               : 'bg-[#111827] text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -1110,7 +1297,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         </button>
         <button
           onClick={() => setFilterMode('COMPLETED')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
             filterMode === 'COMPLETED'
               ? 'bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/40'
               : 'bg-[#111827] text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -1120,51 +1307,52 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         </button>
       </div>
 
-      {/* Task List or Empty State */}
+      {/* HERO STATUS CARD & TASK LIST */}
       {displayedTasks.length === 0 ? (
-        <div className="rounded-2xl bg-[#111827]/90 border border-dashed border-slate-700/80 p-10 text-center space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-[#006564]/25 border border-[#006564]/60 flex items-center justify-center mx-auto text-[#38BDF8]">
-            <AlertCircle className="w-6 h-6" />
+        <div className="rounded-2xl bg-[#111827]/90 border border-dashed border-slate-700/80 p-8 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-[#006564]/25 border border-[#006564]/60 flex items-center justify-center mx-auto text-[#38BDF8]">
+            <AlertCircle className="w-5 h-5" />
           </div>
-          <div className="max-w-md mx-auto space-y-1.5">
-            <h3 className="text-base font-semibold text-white">
-              {filterMode === 'ACTIVE'
-                ? '当前暂无进行中的执飞或过站任务'
-                : '暂无已完结的签派任务'}
+          <div className="max-w-md mx-auto space-y-1">
+            <h3 className="text-sm font-semibold text-white">
+              {filterMode === 'ACTIVE' ? t.dispatch.emptyActiveTitle : t.dispatch.emptyCompletedTitle}
             </h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              {filterMode === 'ACTIVE'
-                ? '您可以点击“新建签派任务”或在“国泰航线库”中任选一条往返航线（例如 VHHH ↔ YBCS 凯恩斯 CX147/146），指派主力机 B-LXS 开始执飞。'
-                : '完成回程落地或单程落地后，任务会自动归档至此，并将航段写入历史飞行日志。'}
+            <p className="text-xs text-slate-400">
+              {filterMode === 'ACTIVE' ? t.dispatch.emptyActiveDesc : t.dispatch.emptyCompletedDesc}
             </p>
           </div>
           {filterMode === 'ACTIVE' && (
-            <div className="flex items-center justify-center gap-3 pt-1">
+            <div className="flex items-center justify-center gap-2.5 pt-1">
               <button
                 onClick={onOpenNewDispatch}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30 transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30"
               >
                 <Plus className="w-4 h-4" />
-                <span>立即签派新航班</span>
+                <span>{t.dispatch.dispatchNowBtn}</span>
               </button>
               <button
                 onClick={onGoToRoutes}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
               >
                 <Compass className="w-4 h-4 text-[#38BDF8]" />
-                <span>浏览 33 组国泰航线</span>
+                <span>{t.dispatch.browseRoutesBtn}</span>
               </button>
             </div>
           )}
         </div>
       ) : (
-        <div className="space-y-5">
-          {displayedTasks.map((task) => (
+        <div className="space-y-4">
+          {displayedTasks.map((task, idx) => (
             <DispatchTaskCard
               key={task.id}
               task={task}
+              isHero={idx === 0}
+              profile={profile}
+              fleet={fleet}
               estMinutes={getEstMinutes(task)}
               customAirports={customAirports}
+              onSaveSimbriefUsername={onSaveSimbriefUsername}
+              onScheduleReturnLeg={onScheduleReturnLeg}
               onDepartOutbound={onDepartOutbound}
               onLandOutbound={onLandOutbound}
               onUpdateTurnaround={onUpdateTurnaround}
@@ -1177,6 +1365,20 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
           ))}
         </div>
       )}
+
+      {/* Global Flight Map Overview (Collapsible & Remembered, defaults collapsed on mobile <768px) */}
+      <GlobalRouteMap
+        profile={profile}
+        logs={logs}
+        dispatches={dispatches}
+        routes={routes}
+        customAirports={customAirports}
+        onSelectRouteForLogbook={onMapSelectRouteForLogbook}
+        onSelectBlueprintRoute={onMapSelectBlueprintRoute}
+        onSelectAirportDepartures={onMapSelectAirportDepartures}
+        onSelectAirportArrivals={onMapSelectAirportArrivals}
+        onSelectAirportInRoutes={onMapSelectAirportInRoutes}
+      />
     </div>
   );
 };

@@ -23,6 +23,9 @@ export interface AirportMeta {
   timezone: string; // IANA timezone string, e.g., 'Asia/Hong_Kong'
 }
 
+export type ClockMode = 'SIM' | 'REAL';
+export type CrewRole = 'PIC' | 'DEADHEAD';
+
 export interface PilotProfile {
   homeBase: string;        // e.g., 'VHHH'
   clockAirportIcao: string; // Top-right local clock airport ICAO (defaults to homeBase)
@@ -31,6 +34,14 @@ export interface PilotProfile {
   airlineName: string;     // e.g., 'Cathay Pacific'
   callsignPrefix: string;  // e.g., 'CX'
   themeAccent: string;     // e.g., '#006564'
+  // Sim Clock Engine (P07)
+  clockMode: ClockMode;
+  simAnchorUtc: string;
+  realAnchorMs: number;
+  simRate: number;
+  simPaused: boolean;
+  // SimBrief Live Fetch (P07)
+  simbriefUsername?: string;
 }
 
 export interface Aircraft {
@@ -82,6 +93,9 @@ export interface DispatchLegPlan {
   depIcao: string;
   arrIcao: string;
   altnIcao?: string;
+  aircraftReg?: string; // Optional per-leg override (e.g. different tail for return leg)
+  aircraftType?: string;
+  crewRole?: CrewRole; // 'PIC' (counts toward captain hours) | 'DEADHEAD'
   airacCycle: string; // Default '2612'
   routeString: string;
   routeTag?: RouteTag;
@@ -117,6 +131,7 @@ export interface FlightLogEntry {
   flightNo: string;
   aircraftReg: string;
   aircraftType: string;
+  crewRole?: CrewRole; // Defaults to 'PIC' for legacy logs
   depIcao: string;
   arrIcao: string;
   altnIcao?: string;

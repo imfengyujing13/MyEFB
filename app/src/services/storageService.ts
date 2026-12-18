@@ -69,6 +69,11 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
   if (!profile.clockAirportIcao) {
     profile.clockAirportIcao = profile.homeBase || 'VHHH';
   }
+  if (!profile.clockMode) profile.clockMode = 'SIM';
+  if (!profile.simAnchorUtc) profile.simAnchorUtc = new Date().toISOString();
+  if (!Number.isFinite(profile.realAnchorMs)) profile.realAnchorMs = Date.now();
+  if (!Number.isFinite(profile.simRate) || profile.simRate <= 0) profile.simRate = 1;
+  if (typeof profile.simPaused !== 'boolean') profile.simPaused = false;
 
   const fleet =
     Array.isArray(parsed.fleet) && parsed.fleet.length > 0

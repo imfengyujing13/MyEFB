@@ -1,7 +1,7 @@
 import type { RoutePair, TripType } from '../types/efb';
 
 export interface ParsedFlightPlan {
-  format: 'fpl' | 'pln';
+  format: 'fpl' | 'pln' | 'simbrief';
   fileName?: string;
   rawFlightId?: string; // e.g. 'CPA147'
   flightNo?: string; // e.g. 'CX147'
@@ -15,6 +15,8 @@ export interface ParsedFlightPlan {
   sid?: string;
   arrRunway?: string;
   star?: string;
+  eteMinutes?: number;
+  schedOutUtc?: string;
   routeString: string;
   remarksSummary: string;
   waypointCount: number;

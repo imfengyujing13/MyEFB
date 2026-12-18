@@ -11,10 +11,13 @@ import {
   Globe2,
   Languages,
   Menu,
+  Pause,
   Plane,
+  Play,
   Radio,
   RotateCcw,
   Search,
+  Timer,
   Upload,
   X,
 } from 'lucide-react';
@@ -23,7 +26,13 @@ import { searchGlobalAirports } from '../data/airportDb';
 import { useI18n } from '../i18n/I18nContext';
 import { supabaseEnvConfig } from '../services/storageService';
 import { AirportMeta, DispatchTask, NavTab, PilotProfile } from '../types/efb';
-import { getAirportLocalParts, resolveAirportMeta } from '../utils/timeUtils';
+import {
+  getActiveClockDate,
+  getAirportLocalParts,
+  isoToUtcInput,
+  resolveAirportMeta,
+  utcInputToIso,
+} from '../utils/timeUtils';
 
 interface HeaderBarProps {
   activeTab: NavTab;
@@ -35,6 +44,7 @@ interface HeaderBarProps {
   fleetCount: number;
   logsCount: number;
   onSelectClockAirport: (icao: string) => void;
+  onUpdateProfile: (next: PilotProfile) => void;
   onOpenHubModal: () => void;
   syncStatus: CloudSyncStatus;
   cloudEmail: string | null;
@@ -54,6 +64,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   fleetCount,
   logsCount,
   onSelectClockAirport,
+  onUpdateProfile,
   onOpenHubModal,
   syncStatus,
   cloudEmail,
@@ -67,7 +78,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const [showDataMenu, setShowDataMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showClockSearch, setShowClockSearch] = useState(false);
+  const [showSimClockMenu, setShowSimClockMenu] = useState(false);
   const [clockQuery, setClockQuery] = useState('');
+  const [simCalibrateInput, setSimCalibrateInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -75,12 +88,52 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  const utcTimeStr = now.toISOString().slice(11, 19) + 'Z';
-  const utcDateStr = now.toUTCString().slice(5, 16).toUpperCase();
+  const activeClockDate = getActiveClockDate(profile, now.getTime());
+  const utcTimeStr = activeClockDate.toISOString().slice(11, 19) + 'Z';
+  const utcDateStr = activeClockDate.toUTCString().slice(5, 16).toUpperCase();
 
   const clockIcao = profile.clockAirportIcao || profile.homeBase || 'VHHH';
   const clockMeta = resolveAirportMeta(clockIcao, customAirports);
-  const clockLocal = getAirportLocalParts(now, clockIcao, customAirports);
+  const clockLocal = getAirportLocalParts(activeClockDate, clockIcao, customAirports);
+
+  const openSimClockPopover = () => {
+    setSimCalibrateInput(isoToUtcInput(activeClockDate.toISOString()));
+    setShowSimClockMenu((prev) => !prev);
+  };
+
+  const handleTogglePause = () => {
+    const currentSimIso = getActiveClockDate(profile, Date.now()).toISOString();
+    onUpdateProfile({
+      ...profile,
+      clockMode: 'SIM',
+      simAnchorUtc: currentSimIso,
+      realAnchorMs: Date.now(),
+      simPaused: !profile.simPaused,
+    });
+  };
+
+  const handleChangeSimRate = (rate: number) => {
+    const currentSimIso = getActiveClockDate(profile, Date.now()).toISOString();
+    onUpdateProfile({
+      ...profile,
+      clockMode: 'SIM',
+      simAnchorUtc: currentSimIso,
+      realAnchorMs: Date.now(),
+      simRate: rate,
+    });
+  };
+
+  const handleApplyCalibrate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!simCalibrateInput) return;
+    onUpdateProfile({
+      ...profile,
+      clockMode: 'SIM',
+      simAnchorUtc: utcInputToIso(simCalibrateInput),
+      realAnchorMs: Date.now(),
+    });
+    setShowSimClockMenu(false);
+  };
 
   const airportSearchResults = useMemo(
     () => searchGlobalAirports(clockQuery, customAirports, 10),
@@ -228,14 +281,168 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <div className="flex items-center justify-between md:justify-end gap-2 shrink-0">
             {/* Dual Aviation Clock */}
             <div className="relative w-full md:w-auto flex items-center justify-between md:justify-start gap-2.5 px-3 py-1.5 rounded-lg bg-[#111827] border border-slate-800">
-              <div className="text-left md:text-right">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-mono">
-                  UTC <span className="hidden sm:inline">· {utcDateStr}</span>
+              <button
+                type="button"
+                onClick={openSimClockPopover}
+                title={locale === 'zh-CN' ? '点击校准/暂停/切换模拟时钟' : 'Click to calibrate / pause / switch Sim Clock'}
+                className="text-left md:text-right hover:bg-slate-800/70 rounded px-1.5 py-0.5 -my-0.5 transition group"
+              >
+                <div className="text-[10px] uppercase tracking-wider font-mono flex items-center md:justify-end gap-1">
+                  <span
+                    className={`px-1 rounded text-[9px] font-bold ${
+                      profile.clockMode === 'SIM'
+                        ? profile.simPaused
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                          : 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
+                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    }`}
+                  >
+                    {profile.clockMode === 'SIM'
+                      ? profile.simPaused
+                        ? 'SIM PAUSED'
+                        : profile.simRate !== 1
+                        ? `SIM ${profile.simRate}x`
+                        : 'SIM'
+                      : 'REAL'}
+                  </span>
+                  <span className="text-slate-400">UTC</span>
+                  <span className="hidden sm:inline text-slate-400">· {utcDateStr}</span>
+                  <ChevronDown className="w-2.5 h-2.5 text-slate-500 group-hover:text-slate-300" />
                 </div>
                 <div className="font-mono tabular-nums text-xs sm:text-base font-bold text-[#38BDF8] leading-tight">
                   {utcTimeStr}
                 </div>
-              </div>
+              </button>
+
+              {/* Sim Clock Engine Popover */}
+              {showSimClockMenu && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setShowSimClockMenu(false)}
+                  />
+                  <div className="absolute left-0 md:right-0 md:left-auto top-full mt-2 w-72 sm:w-80 rounded-xl bg-[#111827] border border-slate-700 shadow-2xl z-50 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Timer className="w-3.5 h-3.5 text-[#38BDF8]" />
+                        <span>{locale === 'zh-CN' ? '模拟时钟引擎 (Sim Clock)' : 'Sim Clock Engine'}</span>
+                      </span>
+                      <div className="flex rounded-lg bg-[#0B0F19] p-0.5 border border-slate-800 text-[10px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProfile({
+                              ...profile,
+                              clockMode: 'SIM',
+                              realAnchorMs: Date.now(),
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded ${
+                            profile.clockMode === 'SIM'
+                              ? 'bg-[#38BDF8] text-slate-950 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          SIM
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateProfile({ ...profile, clockMode: 'REAL' })
+                          }
+                          className={`px-2 py-0.5 rounded ${
+                            profile.clockMode === 'REAL'
+                              ? 'bg-emerald-400 text-slate-950 font-bold'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          REAL
+                        </button>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleApplyCalibrate} className="space-y-2">
+                      <label className="block text-[11px] text-slate-400">
+                        {locale === 'zh-CN' ? '校准游戏内 UTC 时刻：' : 'Calibrate Sim UTC:'}
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="datetime-local"
+                          value={simCalibrateInput}
+                          onChange={(e) => setSimCalibrateInput(e.target.value)}
+                          className="flex-1 min-w-0 rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1.5 text-base sm:text-xs font-mono text-white"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white shrink-0"
+                        >
+                          {locale === 'zh-CN' ? '校准' : 'Set'}
+                        </button>
+                      </div>
+                    </form>
+
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                      <button
+                        type="button"
+                        onClick={handleTogglePause}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                          profile.simPaused
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                        }`}
+                      >
+                        {profile.simPaused ? (
+                          <>
+                            <Play className="w-3 h-3" />
+                            <span>{locale === 'zh-CN' ? '恢复' : 'Resume'}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="w-3 h-3" />
+                            <span>{locale === 'zh-CN' ? '暂停' : 'Pause'}</span>
+                          </>
+                        )}
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        {[0.5, 1, 2, 4].map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => handleChangeSimRate(r)}
+                            className={`px-1.5 py-1 rounded text-[10px] font-mono border transition ${
+                              profile.simRate === r && profile.clockMode === 'SIM'
+                                ? 'bg-[#38BDF8]/20 text-[#38BDF8] border-[#38BDF8]/50 font-bold'
+                                : 'bg-[#0B0F19] text-slate-400 border-slate-800'
+                            }`}
+                          >
+                            {r}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const realIso = new Date().toISOString();
+                        setSimCalibrateInput(isoToUtcInput(realIso));
+                        onUpdateProfile({
+                          ...profile,
+                          clockMode: 'SIM',
+                          simAnchorUtc: realIso,
+                          realAnchorMs: Date.now(),
+                          simRate: 1,
+                          simPaused: false,
+                        });
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-slate-200 transition"
+                    >
+                      {locale === 'zh-CN' ? '重置并同步至当前现实 UTC' : 'Sync to Real UTC Now'}
+                    </button>
+                  </div>
+                </>
+              )}
 
               <div className="h-6 sm:h-7 w-px bg-slate-800" />
 

@@ -1,11 +1,11 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P06（移动端两行顶栏修复 + 高 ROI 飞友体验优化 + Vite 构建分包）已完成并推送 GitHub，Vercel 自动部署中
-- **已完成（Phase 0 ~ Phase 2 + P05 + P06）**：
-  - **iPhone / iPad 窄屏体验**：`< 768px` 两行顶栏（第 1 行 Logo/完整基地徽章/菜单；第 2 行全宽 `tabular-nums` 双时钟）、双语底部 Tab 栏、地图图例防挤与 `< 768px` 默认折叠记忆。
-  - **高 ROI 飞友闭环**：机队卡片一键跳转该机历史日志、已归档日志编辑弹窗（修改航路/标签/ALTN/AIRAC/备注并同步云端）、签派弹窗「复用上次同航线航路」与单程「交换去/回程」。
-  - **构建分包优化**：`vite.config.ts` 已拆出 `airports-db`、`map-vendor`、`supabase-vendor`，主包 gzip 降至 109.72 KB。
-  - **云端同步与地图**：Supabase 双模云同步（含首次登录冲突保护与 1.8s 防抖自动同步）+ 零付费离线 `d3-geo` 全球航线地图。
-- **待执行（Phase 3 可选增强）**：
-  - SimBrief Pilot ID / 公开 XML 一键拉取最新 OFP（`ux_audit_v2.md` ROI #3）。
-  - 完善 `en` 模式下的城市名/标签全英文化（ROI #6）与 `es` / `pt` / `ar` 社区多语言贡献。
+- **当前阶段**：P07（Sim Clock 模拟时钟引擎 + 极简首屏状态卡 + 返程换机/导计划 + SimBrief 在线直连）已完成并推送 GitHub，Vercel 自动部署中
+- **已完成（Phase 0 ~ Phase 3 核心能力）**：
+  - **Sim Clock Engine（DEC-005）**：支持 `SIM / REAL` 切换、锚点校准、暂停/恢复与 `0.5x/1x/2x/4x` 倍速，所有 `NOW` 与航程进度条基于游戏内时间推算。
+  - **极简首屏 Hero 状态卡**：顶部 1 行摘要条 + 渐进式披露 Hero 卡片（含 Sim-Clock 航程进度条），iPhone 390px 打开即见核心操作。
+  - **返程自定义 & 执飞角色**：`TURNAROUND`/`INBOUND` 支持单独更换返程飞机注册号与导入 `.fpl`/`.pln`/SimBrief；区分 `PIC`（计入工时）与 `DEADHEAD`（仅归档不虚增工时），支持已落地单程「安排次日续飞返程」。
+  - **SimBrief 免费在线拉取**：`simbriefService.ts` 直连 `xml.fetcher.php`（CORS `*`、零 API Key），保留 `.fpl`/`.pln` 拖拽兜底。
+  - **未来可选备忘**：`docs/05_future_simconnect_bridge.md` 已沉淀联机版 SimConnect 最小可行架构。
+- **待执行**：
+  - 机长在 `my-efb.vercel.app` 实机验收 P07 全部体验。

@@ -20,6 +20,7 @@ import { isSupabaseConfigured, supabase } from './services/supabaseClient';
 import {
   Aircraft,
   AirportMeta,
+  CrewRole,
   DispatchTask,
   FlightLogEntry,
   LogbookFilterPreset,
@@ -296,8 +297,28 @@ export const App: React.FC = () => {
     updateProfile({ ...profile, clockAirportIcao: icao });
   };
 
+  const handleSaveSimbriefUsername = (username: string) => {
+    updateProfile({ ...profile, simbriefUsername: username.trim() });
+  };
+
+  const handleScheduleReturnLeg = (completedTask: DispatchTask) => {
+    const matchedRoute =
+      routes.find((r) => r.id === completedTask.routeId) ||
+      routes.find(
+        (r) =>
+          r.destIcao === completedTask.outbound?.arrIcao ||
+          r.outboundFlightNo === completedTask.outbound?.flightNo
+      ) ||
+      null;
+    setModalRoute(matchedRoute);
+    setModalTripType('ONE_WAY_IN');
+    setModalAircraftReg(completedTask.aircraftReg);
+    setDispatchModalOpen(true);
+  };
+
   const handleApplyPreset = (preset: AirlinePreset, mode: 'append' | 'replace') => {
     const nextProfile: PilotProfile = {
+      ...profile,
       homeBase: preset.homeBase,
       clockAirportIcao: preset.homeBase,
       activeAirlineId: preset.id,
@@ -370,7 +391,8 @@ export const App: React.FC = () => {
     atdIso: string,
     routeString: string,
     airac: string,
-    remarks: string
+    remarks: string,
+    crewRole: CrewRole
   ) => {
     const next = dispatches.map((t) => {
       if (t.id !== taskId || !t.outbound) return t;
@@ -384,6 +406,7 @@ export const App: React.FC = () => {
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          crewRole,
         },
       };
     });
@@ -396,7 +419,8 @@ export const App: React.FC = () => {
     ataIso: string,
     routeString: string,
     airac: string,
-    remarks: string
+    remarks: string,
+    crewRole: CrewRole
   ) => {
     const target = dispatches.find((t) => t.id === taskId);
     if (!target || !target.outbound) return;
@@ -404,6 +428,9 @@ export const App: React.FC = () => {
     const atdIso = target.outbound.atdUtc || target.outbound.etdUtc;
     const duration = diffMinutesUtc(atdIso, ataIso);
     const outstationIcao = target.outbound.arrIcao;
+    const legReg = target.outbound.aircraftReg || target.aircraftReg;
+    const legType = target.outbound.aircraftType || target.aircraftType;
+    const countsHours = crewRole !== 'DEADHEAD';
     const matchedRoute = routes.find((r) => r.id === target.routeId);
     const estMin = matchedRoute?.estMinutes || 360;
 
@@ -412,8 +439,9 @@ export const App: React.FC = () => {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
       flightNo: target.outbound.flightNo,
-      aircraftReg: target.aircraftReg,
-      aircraftType: target.aircraftType,
+      aircraftReg: legReg,
+      aircraftType: legType,
+      crewRole,
       depIcao: target.outbound.depIcao,
       arrIcao: outstationIcao,
       altnIcao: target.outbound.altnIcao,
@@ -429,14 +457,14 @@ export const App: React.FC = () => {
     };
     updateLogs([logEntry, ...logs]);
 
-    // 2. Update Aircraft Fleet Hours, Cycles & Outstation Parked Location
+    // 2. Update Aircraft Fleet Hours, Cycles & Outstation Parked Location (only PIC counts hours)
     const nextFleet = fleet.map((ac) =>
-      ac.registration === target.aircraftReg
+      ac.registration === legReg
         ? {
             ...ac,
             currentLocation: outstationIcao,
-            totalMinutes: ac.totalMinutes + duration,
-            totalCycles: ac.totalCycles + 1,
+            totalMinutes: countsHours ? ac.totalMinutes + duration : ac.totalMinutes,
+            totalCycles: countsHours ? ac.totalCycles + 1 : ac.totalCycles,
           }
         : ac
     );
@@ -462,6 +490,7 @@ export const App: React.FC = () => {
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          crewRole,
           loggedId: logEntry.id,
         },
         inbound: t.inbound
@@ -477,7 +506,7 @@ export const App: React.FC = () => {
 
     showToast(
       isRoundTrip
-        ? `${target.aircraftReg} 已落地 ${outstationIcao}！进入【外站过站中】并自动推算回程时刻`
+        ? `${legReg} 已落地 ${outstationIcao}！进入【外站过站中】`
         : `${target.outbound.flightNo} 单程任务已完成并归档写入日志`
     );
   };
@@ -487,8 +516,13 @@ export const App: React.FC = () => {
     turnaroundMinutes: number,
     inboundRouteStr: string,
     inboundAirac: string,
-    inboundRemarks: string
+    inboundRemarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
   ) => {
+    const swappedAc = inboundAircraftReg
+      ? fleet.find((a) => a.registration === inboundAircraftReg)
+      : undefined;
     const next = dispatches.map((t) => {
       if (t.id !== taskId) return t;
       const matchedRoute = routes.find((r) => r.id === t.routeId);
@@ -509,6 +543,9 @@ export const App: React.FC = () => {
               routeString: inboundRouteStr,
               airacCycle: inboundAirac || t.inbound.airacCycle,
               remarks: inboundRemarks,
+              aircraftReg: inboundAircraftReg || t.inbound.aircraftReg,
+              aircraftType: swappedAc?.type || t.inbound.aircraftType,
+              crewRole: inboundCrewRole || t.inbound.crewRole,
             }
           : undefined,
       };
@@ -521,8 +558,13 @@ export const App: React.FC = () => {
     atdIso: string,
     routeString: string,
     airac: string,
-    remarks: string
+    remarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
   ) => {
+    const swappedAc = inboundAircraftReg
+      ? fleet.find((a) => a.registration === inboundAircraftReg)
+      : undefined;
     const next = dispatches.map((t) => {
       if (t.id !== taskId || !t.inbound) return t;
       return {
@@ -536,6 +578,9 @@ export const App: React.FC = () => {
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          aircraftReg: inboundAircraftReg || t.inbound.aircraftReg || t.aircraftReg,
+          aircraftType: swappedAc?.type || t.inbound.aircraftType || t.aircraftType,
+          crewRole: inboundCrewRole || t.inbound.crewRole || 'PIC',
         },
       };
     });
@@ -548,7 +593,9 @@ export const App: React.FC = () => {
     ataIso: string,
     routeString: string,
     airac: string,
-    remarks: string
+    remarks: string,
+    inboundAircraftReg?: string,
+    inboundCrewRole?: CrewRole
   ) => {
     const target = dispatches.find((t) => t.id === taskId);
     if (!target || !target.inbound) return;
@@ -556,14 +603,20 @@ export const App: React.FC = () => {
     const atdIso = target.inbound.atdUtc || target.inbound.etdUtc;
     const duration = diffMinutesUtc(atdIso, ataIso);
     const arrIcao = target.inbound.arrIcao;
+    const legReg = inboundAircraftReg || target.inbound.aircraftReg || target.aircraftReg;
+    const swappedAc = fleet.find((a) => a.registration === legReg);
+    const legType = swappedAc?.type || target.inbound.aircraftType || target.aircraftType;
+    const role: CrewRole = inboundCrewRole || target.inbound.crewRole || 'PIC';
+    const countsHours = role !== 'DEADHEAD';
 
     // 1. Archive Inbound Leg to Flight Logbook
     const logEntry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
       flightNo: target.inbound.flightNo,
-      aircraftReg: target.aircraftReg,
-      aircraftType: target.aircraftType,
+      aircraftReg: legReg,
+      aircraftType: legType,
+      crewRole: role,
       depIcao: target.inbound.depIcao,
       arrIcao,
       altnIcao: target.inbound.altnIcao,
@@ -579,14 +632,14 @@ export const App: React.FC = () => {
     };
     updateLogs([logEntry, ...logs]);
 
-    // 2. Return Aircraft to VHHH & Accumulate Hours/Cycles
+    // 2. Return Aircraft to VHHH & Accumulate Hours/Cycles (only PIC counts hours)
     const nextFleet = fleet.map((ac) =>
-      ac.registration === target.aircraftReg
+      ac.registration === legReg
         ? {
             ...ac,
             currentLocation: arrIcao,
-            totalMinutes: ac.totalMinutes + duration,
-            totalCycles: ac.totalCycles + 1,
+            totalMinutes: countsHours ? ac.totalMinutes + duration : ac.totalMinutes,
+            totalCycles: countsHours ? ac.totalCycles + 1 : ac.totalCycles,
           }
         : ac
     );
@@ -608,6 +661,9 @@ export const App: React.FC = () => {
           routeString: routeString.trim(),
           airacCycle: airac.trim() || '2612',
           remarks: remarks.trim(),
+          aircraftReg: legReg,
+          aircraftType: legType,
+          crewRole: role,
           loggedId: logEntry.id,
         },
       };
@@ -615,7 +671,7 @@ export const App: React.FC = () => {
     updateDispatches(nextDispatches);
 
     showToast(
-      `欢迎返抵香港 VHHH！${target.inbound.flightNo} 已归档，${target.aircraftReg} 工时已累加`
+      `欢迎返抵 ${arrIcao}！${target.inbound.flightNo} 已归档（${legReg}）`
     );
   };
 
@@ -662,7 +718,9 @@ export const App: React.FC = () => {
 
     if (target.status === 'TURNAROUND' && target.outbound) {
       const loggedId = target.outbound.loggedId;
-      const minsToSubtract = target.outbound.flightMinutes || 0;
+      const minsToSubtract =
+        target.outbound.crewRole !== 'DEADHEAD' ? target.outbound.flightMinutes || 0 : 0;
+      const cyclesToSubtract = target.outbound.crewRole !== 'DEADHEAD' ? 1 : 0;
       const depIcao = target.outbound.depIcao;
 
       if (loggedId) {
@@ -670,12 +728,12 @@ export const App: React.FC = () => {
       }
       updateFleet(
         fleet.map((ac) =>
-          ac.registration === target.aircraftReg
+          ac.registration === (target.outbound?.aircraftReg || target.aircraftReg)
             ? {
                 ...ac,
                 currentLocation: depIcao,
                 totalMinutes: Math.max(0, ac.totalMinutes - minsToSubtract),
-                totalCycles: Math.max(0, ac.totalCycles - 1),
+                totalCycles: Math.max(0, ac.totalCycles - cyclesToSubtract),
               }
             : ac
         )
@@ -799,6 +857,7 @@ export const App: React.FC = () => {
         fleetCount={fleet.length}
         logsCount={logs.length}
         onSelectClockAirport={handleSelectClockAirport}
+        onUpdateProfile={updateProfile}
         onOpenHubModal={() => setHubModalOpen(true)}
         syncStatus={syncStatus}
         cloudEmail={cloudUser?.email || null}
@@ -813,6 +872,7 @@ export const App: React.FC = () => {
         {activeTab === 'dispatch' && (
           <DispatchView
             profile={profile}
+            fleet={fleet}
             dispatches={dispatches}
             logs={logs}
             routes={routes}
@@ -823,7 +883,9 @@ export const App: React.FC = () => {
               setModalAircraftReg(undefined);
               setDispatchModalOpen(true);
             }}
+            onScheduleReturnLeg={handleScheduleReturnLeg}
             onGoToRoutes={() => handleSelectTab('routes')}
+            onSaveSimbriefUsername={handleSaveSimbriefUsername}
             onMapSelectRouteForLogbook={(icaoA, icaoB) => {
               setLogbookMapFilter({ mode: 'route', depIcao: icaoA, arrIcao: icaoB });
               handleSelectTab('logbook');
@@ -915,15 +977,17 @@ export const App: React.FC = () => {
 
         {activeTab === 'logbook' && (
           <LogbookView
+            profile={profile}
             logs={logs}
             fleet={fleet}
             routes={routes}
             customAirports={customAirports}
             mapFilter={logbookMapFilter}
             onClearMapFilter={() => setLogbookMapFilter(null)}
+            onSaveSimbriefUsername={handleSaveSimbriefUsername}
             onManualAddLog={(entry, syncFleetStats) => {
               updateLogs([entry, ...logs]);
-              if (syncFleetStats) {
+              if (syncFleetStats && entry.crewRole !== 'DEADHEAD') {
                 updateFleet(
                   fleet.map((ac) =>
                     ac.registration === entry.aircraftReg
@@ -1022,6 +1086,7 @@ export const App: React.FC = () => {
       {/* Dispatch Creation Modal */}
       {dispatchModalOpen && (
         <DispatchModal
+          profile={profile}
           routes={routes}
           fleet={fleet}
           logs={logs}
@@ -1029,6 +1094,7 @@ export const App: React.FC = () => {
           initialRoute={modalRoute}
           initialTripType={modalTripType}
           initialAircraftReg={modalAircraftReg}
+          onSaveSimbriefUsername={handleSaveSimbriefUsername}
           onClose={() => setDispatchModalOpen(false)}
           onCreateDispatch={handleCreateDispatch}
         />

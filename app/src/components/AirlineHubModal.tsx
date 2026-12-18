@@ -28,6 +28,9 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const [airlineName, setAirlineName] = useState<string>(profile.airlineName);
   const [airlineIcao, setAirlineIcao] = useState<string>(profile.airlineIcao);
   const [callsignPrefix, setCallsignPrefix] = useState<string>(profile.callsignPrefix);
+  const [simbriefUsername, setSimbriefUsername] = useState<string>(
+    profile.simbriefUsername || ''
+  );
 
   const resolvedBase = resolveAirportMeta(homeBase || 'VHHH', customAirports);
 
@@ -41,6 +44,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
       airlineName: airlineName.trim() || 'Custom Airline',
       airlineIcao: airlineIcao.trim().toUpperCase() || 'MYE',
       callsignPrefix: callsignPrefix.trim().toUpperCase() || 'MY',
+      simbriefUsername: simbriefUsername.trim(),
       activeAirlineId:
         airlineIcao.trim().toUpperCase() === profile.airlineIcao
           ? profile.activeAirlineId
@@ -136,6 +140,19 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
                 />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                SimBrief Pilot ID / Username (用于一键在线拉取最新 OFP 计划)
+              </label>
+              <input
+                type="text"
+                value={simbriefUsername}
+                onChange={(e) => setSimbriefUsername(e.target.value)}
+                placeholder="如: 123456 或 your_simbrief_username"
+                className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
+              />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

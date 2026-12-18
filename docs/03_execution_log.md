@@ -4,6 +4,26 @@
 
 ---
 
+## [P07 游戏内时间锚点引擎、极简首屏状态卡与 SimBrief 在线直连完成] 2026-12-18 14:25 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 查验 `samples/` 新增文件（`IMG_0928~0931.PNG`、`Pasted Graphic.png`、`ScreenRecording_12-18-2026 12-41-31_1.MP4`、`录屏2026-12-18 13.18.02.mov`、`VHHHCYUL_M24_17Dec26.pln`），归档任务指令至 `docs/prompts/P07_sim_clock_minimal_home_and_simbrief_live.md`，追加 `DEC-005` 至 `docs/04_review_and_decisions.md`，并沉淀联机版可选方案备忘 `docs/05_future_simconnect_bridge.md`。
+  2. 实现**游戏内时间锚点引擎（Sim Clock Engine）**：在 `PilotProfile`、`timeUtils.ts` 与 `storageService.ts` 中新增 `clockMode`（`SIM` / `REAL`）、`simAnchorUtc`、`realAnchorMs`、`simRate`（`0.5x/1x/2x/4x`）、`simPaused`，顶栏 `HeaderBar.tsx` 清晰标注 `SIM` / `REAL` 并提供点击校准/暂停/恢复/倍速控制面板，所有 `NOW` 快捷按钮默认填入推算的 `SimNow UTC`（同时兼容旧版 `myefb_v2_state` 无损迁移，不改动 Supabase 表结构）。
+  3. 重构首页**一屏极简 Hero 状态卡**（`DispatchView.tsx`）：顶部 4 KPI 压缩为一行极简摘要条；Hero 卡片采用渐进式披露，执飞中直观展示基于 Sim Clock 的可视化航程进度条（`ATD → ETA`、已飞/剩余时长）与主操作按钮，将完整航路、备注与撤销按钮折叠至二级展开区。
+  4. 修复返程自定义缺陷与支持 `crewRole`：在 `TURNAROUND` / `INBOUND` 面板补齐 `FlightPlanDropzone` 与**单独更换返程执飞注册号**；新增 `crewRole`（`PIC` 主驾计入工时 / `DEADHEAD` 乘机备用仅归档不虚增工时）；`DispatchModal.tsx` 增加长途推荐单程提示，并在已落地单程任务提供「安排次日续飞返程」一键按钮。
+  5. 免费接入 SimBrief 在线 OFP 拉取（`app/src/services/simbriefService.ts`）：调用无 API Key 公开接口 `xml.fetcher.php`，在新建签派、返程准备、日志补录中支持输入 Pilot ID/用户名一键拉取最新计划并保存 `simbriefUsername`，保留 `.fpl`/`.pln` 拖拽兜底。
+- **新增/修改文件列表**：
+  - `docs/prompts/P07_sim_clock_minimal_home_and_simbrief_live.md`, `docs/04_review_and_decisions.md`, `docs/05_future_simconnect_bridge.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/services/simbriefService.ts`, `app/src/types/efb.ts`, `app/src/data/airlinePresets.ts`, `app/src/utils/timeUtils.ts`, `app/src/utils/flightPlanParser.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/HeaderBar.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/components/FlightPlanDropzone.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/components/LogbookView.tsx`, `app/src/App.tsx`
+- **校验与安全检查结果**：
+  - 复测 `VHHHYBCS01.fpl`、`VHHHYBCS_M24_16Dec26.pln` 与 `VHHHCYUL_M24_17Dec26.pln`（54 个航路点）解析器断言全部通过。
+  - SimBrief 公开 API 实测返回 `HTTP/2 200` 与 `access-control-allow-origin: *` 跨域支持。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据进入源码。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新部署，机长可在手机与电脑端验收 Sim Clock、极简首屏状态卡、返程换机与 SimBrief 在线拉取。
+
 ## [P06 移动端顶栏修复与高 ROI 飞友体验优化完成] 2026-12-17 22:45 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

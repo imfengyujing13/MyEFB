@@ -17,8 +17,10 @@ import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
   Aircraft,
   AirportMeta,
+  CrewRole,
   FlightLogEntry,
   LogbookFilterPreset,
+  PilotProfile,
   RoutePair,
   RouteTag,
 } from '../types/efb';
@@ -38,12 +40,14 @@ import { FlightPlanDropzone } from './FlightPlanDropzone';
 import { RouteTokenDisplay } from './RouteTokenDisplay';
 
 interface LogbookViewProps {
+  profile: PilotProfile;
   logs: FlightLogEntry[];
   fleet: Aircraft[];
   routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
   mapFilter: LogbookFilterPreset | null;
   onClearMapFilter: () => void;
+  onSaveSimbriefUsername: (username: string) => void;
   onManualAddLog: (entry: FlightLogEntry, syncFleetStats: boolean) => void;
   onEditLog: (updated: FlightLogEntry) => void;
   onDeleteLog: (logId: string) => void;
@@ -57,12 +61,14 @@ const ROUTE_TAG_STYLES: Record<RouteTag, string> = {
 };
 
 export const LogbookView: React.FC<LogbookViewProps> = ({
+  profile,
   logs,
   fleet,
   routes,
   customAirports,
   mapFilter,
   onClearMapFilter,
+  onSaveSimbriefUsername,
   onManualAddLog,
   onEditLog,
   onDeleteLog,
@@ -113,6 +119,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [altnIcao, setAltnIcao] = useState<string>('');
   const [airacCycle, setAiracCycle] = useState<string>(DEFAULT_AIRAC_CYCLE);
   const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
+  const [crewRole, setCrewRole] = useState<CrewRole>('PIC');
   const [atdInput, setAtdInput] = useState<string>(() =>
     isoToUtcInput(addMinutesUtc(nowRoundedUtcIso(15), -390))
   );
@@ -227,6 +234,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       flightNo: flightNo.trim().toUpperCase(),
       aircraftReg,
       aircraftType: ac?.type || 'A35K',
+      crewRole,
       depIcao: depIcao.trim().toUpperCase(),
       arrIcao: arrIcao.trim().toUpperCase(),
       altnIcao: altnIcao.trim().toUpperCase() || undefined,
@@ -413,6 +421,11 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                         }`}
                       >
                         {log.routeTag}
+                      </span>
+                    )}
+                    {log.crewRole === 'DEADHEAD' && (
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                        乘机/备用 (DEADHEAD)
                       </span>
                     )}
                     {versionsForFlight > 1 && (
@@ -657,7 +670,12 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             </div>
 
             <form onSubmit={handleManualSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
-              <FlightPlanDropzone onParsed={handlePlanParsedForLog} compact />
+              <FlightPlanDropzone
+                onParsed={handlePlanParsedForLog}
+                simbriefUsername={profile.simbriefUsername}
+                onSaveSimbriefUsername={onSaveSimbriefUsername}
+                compact
+              />
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
@@ -805,15 +823,26 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={syncFleet}
-                  onChange={(e) => setSyncFleet(e.target.checked)}
-                  className="rounded border-slate-600 bg-[#0B0F19] text-[#006564]"
-                />
-                <span>同步累加该注册号飞机的执飞工时、起降架次并更新停场位置</span>
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncFleet && crewRole === 'PIC'}
+                    disabled={crewRole === 'DEADHEAD'}
+                    onChange={(e) => setSyncFleet(e.target.checked)}
+                    className="rounded border-slate-600 bg-[#0B0F19] text-[#006564]"
+                  />
+                  <span>同步累加该注册号飞机的执飞工时、起降架次并更新停场位置</span>
+                </label>
+                <select
+                  value={crewRole}
+                  onChange={(e) => setCrewRole(e.target.value as CrewRole)}
+                  className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 py-1 text-xs text-white"
+                >
+                  <option value="PIC">PIC 主驾 (计入工时)</option>
+                  <option value="DEADHEAD">DEADHEAD 乘机/备用 (不计工时)</option>
+                </select>
+              </div>
 
               <div className="pt-2 border-t border-slate-800 flex justify-end gap-2">
                 <button

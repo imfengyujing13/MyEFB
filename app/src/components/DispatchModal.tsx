@@ -12,8 +12,10 @@ import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
   Aircraft,
   AirportMeta,
+  CrewRole,
   DispatchTask,
   FlightLogEntry,
+  PilotProfile,
   RoutePair,
   RouteTag,
   TripType,
@@ -27,13 +29,14 @@ import {
   formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
+  getActiveClockIso,
   isoToUtcInput,
-  nowRoundedUtcIso,
   utcInputToIso,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
 
 interface DispatchModalProps {
+  profile: PilotProfile;
   routes: RoutePair[];
   fleet: Aircraft[];
   logs: FlightLogEntry[];
@@ -41,6 +44,7 @@ interface DispatchModalProps {
   initialRoute?: RoutePair | null;
   initialTripType?: TripType;
   initialAircraftReg?: string;
+  onSaveSimbriefUsername: (username: string) => void;
   onClose: () => void;
   onCreateDispatch: (task: DispatchTask) => void;
 }
@@ -54,6 +58,7 @@ const TURNAROUND_PRESETS = [
 ];
 
 export const DispatchModal: React.FC<DispatchModalProps> = ({
+  profile,
   routes,
   fleet,
   logs,
@@ -61,6 +66,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   initialRoute,
   initialTripType = 'ROUND_TRIP',
   initialAircraftReg,
+  onSaveSimbriefUsername,
   onClose,
   onCreateDispatch,
 }) => {
@@ -68,6 +74,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     initialRoute?.id || routes[0]?.id || ''
   );
   const [tripType, setTripType] = useState<TripType>(initialTripType);
+  const [crewRole, setCrewRole] = useState<CrewRole>('PIC');
 
   const defaultReg = useMemo(() => {
     if (initialAircraftReg) return initialAircraftReg;
@@ -79,7 +86,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [airacCycle, setAiracCycle] = useState<string>(DEFAULT_AIRAC_CYCLE);
   const [etdInputUtc, setEtdInputUtc] = useState<string>(() =>
-    isoToUtcInput(nowRoundedUtcIso(15))
+    isoToUtcInput(getActiveClockIso(profile))
   );
   const [turnaroundMinutes, setTurnaroundMinutes] = useState<number>(() => {
     const r = initialRoute || routes[0];
@@ -212,6 +219,9 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             flightNo: selectedRoute.outboundFlightNo,
             depIcao: selectedRoute.hubIcao,
             arrIcao: selectedRoute.destIcao,
+            aircraftReg: selectedAircraft.registration,
+            aircraftType: selectedAircraft.type,
+            crewRole,
             altnIcao: altnIcao.trim().toUpperCase() || undefined,
             airacCycle: airacCycle.trim() || DEFAULT_AIRAC_CYCLE,
             routeString: outboundRouteStr.trim(),
@@ -234,6 +244,9 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             flightNo: selectedRoute.inboundFlightNo,
             depIcao: selectedRoute.destIcao,
             arrIcao: selectedRoute.hubIcao,
+            aircraftReg: selectedAircraft.registration,
+            aircraftType: selectedAircraft.type,
+            crewRole,
             altnIcao:
               tripType === 'ONE_WAY_IN'
                 ? altnIcao.trim().toUpperCase() || undefined
@@ -293,9 +306,14 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
-          {/* 0. Flight Plan File Dropzone */}
+          {/* 0. Flight Plan File Dropzone & SimBrief Live Fetch */}
           <div className="space-y-2">
-            <FlightPlanDropzone onParsed={handlePlanParsed} compact />
+            <FlightPlanDropzone
+              onParsed={handlePlanParsed}
+              simbriefUsername={profile.simbriefUsername}
+              onSaveSimbriefUsername={onSaveSimbriefUsername}
+              compact
+            />
             {routeMatchHint && (
               <div className="text-[11px] font-mono text-[#38BDF8] px-2">
                 {routeMatchHint}
@@ -383,26 +401,39 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             )}
           </div>
 
-          {/* 2. Trip Type */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
+          {/* 2. Trip Type & Crew Role */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-medium text-slate-300">
                 任务类型 (Dispatch Mode)
               </label>
-              {(tripType === 'ONE_WAY_OUT' || tripType === 'ONE_WAY_IN') && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTripType((prev) =>
-                      prev === 'ONE_WAY_OUT' ? 'ONE_WAY_IN' : 'ONE_WAY_OUT'
-                    )
-                  }
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-[#38BDF8] transition"
+              <div className="flex items-center gap-2">
+                <select
+                  value={crewRole}
+                  onChange={(e) => setCrewRole(e.target.value as CrewRole)}
+                  className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1 text-[11px] text-white"
                 >
-                  <ArrowLeftRight className="w-3 h-3" />
-                  <span>交换去/回程</span>
-                </button>
-              )}
+                  <option value="PIC">执飞角色: PIC 主驾 (计入工时)</option>
+                  <option value="DEADHEAD">执飞角色: DEADHEAD 乘机 (不计工时)</option>
+                </select>
+                {(tripType === 'ONE_WAY_OUT' || tripType === 'ONE_WAY_IN') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTripType((prev) =>
+                        prev === 'ONE_WAY_OUT' ? 'ONE_WAY_IN' : 'ONE_WAY_OUT'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-[#38BDF8] transition"
+                  >
+                    <ArrowLeftRight className="w-3 h-3" />
+                    <span>交换去/回程</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-1.5">
+              提示：短途同机当日短停建议选【往返联程】；长途跨日或可能换机执飞建议选【单程去程】{selectedRoute.estMinutes >= 480 ? '（当前航线 ≥8h，推荐单程）' : ''}。
             </div>
             <div className="grid grid-cols-3 gap-2">
               {[
@@ -511,7 +542,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                 </label>
                 <div className="flex gap-1">
                   {[
-                    { label: '当前', offset: 0 },
+                    { label: '当前(SIM)', offset: 0 },
                     { label: '+30m', offset: 30 },
                     { label: '+1h', offset: 60 },
                   ].map((btn) => (
@@ -520,7 +551,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                       key={btn.label}
                       onClick={() =>
                         setEtdInputUtc(
-                          isoToUtcInput(addMinutesUtc(nowRoundedUtcIso(5), btn.offset))
+                          isoToUtcInput(addMinutesUtc(getActiveClockIso(profile), btn.offset))
                         )
                       }
                       className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-slate-300"
