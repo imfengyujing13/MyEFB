@@ -94,6 +94,12 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   });
   const [outboundRouteStr, setOutboundRouteStr] = useState<string>('');
   const [inboundRouteStr, setInboundRouteStr] = useState<string>('');
+  const [outboundTrackPoints, setOutboundTrackPoints] = useState<[number, number][] | undefined>(
+    undefined
+  );
+  const [inboundTrackPoints, setInboundTrackPoints] = useState<[number, number][] | undefined>(
+    undefined
+  );
   const [altnIcao, setAltnIcao] = useState<string>('');
   const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
   const [remarks, setRemarks] = useState<string>('');
@@ -110,14 +116,17 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
       );
       if (matched.tripType === 'ONE_WAY_IN') {
         setInboundRouteStr(parsed.routeString);
+        setInboundTrackPoints(parsed.trackPoints);
       } else {
         setOutboundRouteStr(parsed.routeString);
+        setOutboundTrackPoints(parsed.trackPoints);
       }
     } else {
       setRouteMatchHint(
         `航线库未收录 ${parsed.depIcao}→${parsed.arrIcao}，已填入航路与备注（可手动微调）`
       );
       setOutboundRouteStr(parsed.routeString);
+      setOutboundTrackPoints(parsed.trackPoints);
     }
 
     if (parsed.airacCycle) setAiracCycle(parsed.airacCycle);
@@ -179,12 +188,15 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     if (!targetLog) return;
     if (latestOutboundLog && tripType !== 'ONE_WAY_IN') {
       setOutboundRouteStr(latestOutboundLog.routeString);
+      if (latestOutboundLog.trackPoints) setOutboundTrackPoints(latestOutboundLog.trackPoints);
     }
     if (latestInboundLog && tripType !== 'ONE_WAY_OUT') {
       setInboundRouteStr(latestInboundLog.routeString);
+      if (latestInboundLog.trackPoints) setInboundTrackPoints(latestInboundLog.trackPoints);
     }
     if (tripType === 'ONE_WAY_IN' && latestInboundLog) {
       setInboundRouteStr(latestInboundLog.routeString);
+      if (latestInboundLog.trackPoints) setInboundTrackPoints(latestInboundLog.trackPoints);
     }
     if (targetLog.airacCycle) setAiracCycle(targetLog.airacCycle);
     if (targetLog.altnIcao) setAltnIcao(targetLog.altnIcao);
@@ -229,6 +241,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             etdUtc: etdIso,
             etaUtc: etaIso,
             remarks: remarks.trim(),
+            trackPoints: outboundTrackPoints,
           }
         : undefined;
 
@@ -257,6 +270,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             etdUtc: inboundEtdIso,
             etaUtc: inboundEtaIso,
             remarks: tripType === 'ONE_WAY_IN' ? remarks.trim() : '',
+            trackPoints: inboundTrackPoints,
           }
         : undefined;
 

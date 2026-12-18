@@ -1,11 +1,10 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P07（Sim Clock 模拟时钟引擎 + 极简首屏状态卡 + 返程换机/导计划 + SimBrief 在线直连）已完成并推送 GitHub，Vercel 自动部署中
+- **当前阶段**：P08（返程换机实时联动 + 柔和脉冲提示 + 移除顶栏 AIRAC + 零 AIRAC 真实轨迹与 V3 动态进度地图）已完成并推送 GitHub，Vercel 自动部署中
 - **已完成（Phase 0 ~ Phase 3 核心能力）**：
-  - **Sim Clock Engine（DEC-005）**：支持 `SIM / REAL` 切换、锚点校准、暂停/恢复与 `0.5x/1x/2x/4x` 倍速，所有 `NOW` 与航程进度条基于游戏内时间推算。
-  - **极简首屏 Hero 状态卡**：顶部 1 行摘要条 + 渐进式披露 Hero 卡片（含 Sim-Clock 航程进度条），iPhone 390px 打开即见核心操作。
-  - **返程自定义 & 执飞角色**：`TURNAROUND`/`INBOUND` 支持单独更换返程飞机注册号与导入 `.fpl`/`.pln`/SimBrief；区分 `PIC`（计入工时）与 `DEADHEAD`（仅归档不虚增工时），支持已落地单程「安排次日续飞返程」。
-  - **SimBrief 免费在线拉取**：`simbriefService.ts` 直连 `xml.fetcher.php`（CORS `*`、零 API Key），保留 `.fpl`/`.pln` 拖拽兜底。
-  - **未来可选备忘**：`docs/05_future_simconnect_bridge.md` 已沉淀联机版 SimConnect 最小可行架构。
+  - **返程换机实时联动（P08）**：`INBOUND` / `TURNAROUND` 切换返程注册号、执飞角色或导入计划后，Hero 顶栏机号徽章即时刷新并触发约 `1.2s` 柔和暖红/玫瑰红过渡高亮提示；最终落地归档严格以落地时刻生效注册号为准。
+  - **精简顶栏（DEC-006）**：移除桌面与移动端顶栏固定的 `AIRAC 2612` 全局徽章，保留单次签派与日志独立 `airacCycle` 字段。
+  - **零 AIRAC 真实轨迹与动态进度地图 V3**：从 SimBrief `navlog.fix` / `.fpl` / `.pln` 提取轻量 `trackPoints`（≤48 点，`<1.5 KB`）；首页地图升级为三层清晰语法——Layer 1 历史已飞方向双车道（三维球面右手法则微偏 + `#38BDF8` 3 档频次）、Layer 2 当前执飞分段（翡翠绿 `#10B981` 已飞实线 + 柔和虚线待飞段）、Layer 3 按屏幕切线自动对齐航向的动态飞机图标（含跨日期变更线防跳变兜底）与外站过站琥珀色呼吸圈。
+  - **Sim Clock Engine & SimBrief 直连（P07）**：`SIM / REAL` 模拟时钟、极简首屏状态卡、`PIC / DEADHEAD` 执飞角色、SimBrief 无 Key 在线拉取与 Supabase 免费档云端同步。
 - **待执行**：
-  - 机长在 `my-efb.vercel.app` 实机验收 P07 全部体验。
+  - 机长在 `my-efb.vercel.app` 实机验收 P08 返程换机同步反馈、精简顶栏与首页 V3 动态进度地图。

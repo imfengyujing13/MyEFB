@@ -105,6 +105,7 @@ export interface DispatchLegPlan {
   ataUtc?: string; // ISO UTC string
   flightMinutes?: number;
   remarks?: string;
+  trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence from SimBrief/.fpl/.pln
   loggedId?: string;
 }
 
@@ -143,6 +144,7 @@ export interface FlightLogEntry {
   ataUtc: string;
   durationMinutes: number;
   remarks: string;
+  trackPoints?: [number, number][]; // Optional real waypoint coordinates [lon, lat]
   createdAtUtc: string;
 }
 

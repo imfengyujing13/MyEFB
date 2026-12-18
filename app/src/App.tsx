@@ -21,6 +21,7 @@ import {
   Aircraft,
   AirportMeta,
   CrewRole,
+  DispatchLegPlan,
   DispatchTask,
   FlightLogEntry,
   LogbookFilterPreset,
@@ -453,6 +454,7 @@ export const App: React.FC = () => {
       ataUtc: ataIso,
       durationMinutes: duration,
       remarks: remarks.trim(),
+      trackPoints: target.outbound.trackPoints,
       createdAtUtc: new Date().toISOString(),
     };
     updateLogs([logEntry, ...logs]);
@@ -509,6 +511,33 @@ export const App: React.FC = () => {
         ? `${legReg} 已落地 ${outstationIcao}！进入【外站过站中】`
         : `${target.outbound.flightNo} 单程任务已完成并归档写入日志`
     );
+  };
+
+  const handleUpdateActiveLeg = (
+    taskId: string,
+    legSide: 'outbound' | 'inbound',
+    patch: Partial<DispatchLegPlan>
+  ) => {
+    const swappedAc = patch.aircraftReg
+      ? fleet.find((a) => a.registration === patch.aircraftReg)
+      : undefined;
+
+    const next = dispatches.map((t) => {
+      if (t.id !== taskId) return t;
+      const existingLeg = legSide === 'inbound' ? t.inbound : t.outbound;
+      if (!existingLeg) return t;
+      const mergedLeg: DispatchLegPlan = {
+        ...existingLeg,
+        ...patch,
+        aircraftType: swappedAc?.type || patch.aircraftType || existingLeg.aircraftType,
+      };
+      return {
+        ...t,
+        updatedAtUtc: new Date().toISOString(),
+        ...(legSide === 'inbound' ? { inbound: mergedLeg } : { outbound: mergedLeg }),
+      };
+    });
+    updateDispatches(next);
   };
 
   const handleUpdateTurnaround = (
@@ -628,6 +657,7 @@ export const App: React.FC = () => {
       ataUtc: ataIso,
       durationMinutes: duration,
       remarks: remarks.trim(),
+      trackPoints: target.inbound.trackPoints,
       createdAtUtc: new Date().toISOString(),
     };
     updateLogs([logEntry, ...logs]);
@@ -908,6 +938,7 @@ export const App: React.FC = () => {
             }}
             onDepartOutbound={handleDepartOutbound}
             onLandOutbound={handleLandOutbound}
+            onUpdateActiveLeg={handleUpdateActiveLeg}
             onUpdateTurnaround={handleUpdateTurnaround}
             onDepartInbound={handleDepartInbound}
             onLandInbound={handleLandInbound}
@@ -946,7 +977,11 @@ export const App: React.FC = () => {
             profile={profile}
             activeRegistrations={dispatches
               .filter((d) => d.status !== 'COMPLETED')
-              .map((d) => d.aircraftReg)}
+              .map((d) =>
+                d.status === 'INBOUND' || d.status === 'TURNAROUND' || d.tripType === 'ONE_WAY_IN'
+                  ? d.inbound?.aircraftReg || d.aircraftReg
+                  : d.outbound?.aircraftReg || d.aircraftReg
+              )}
             customAirports={customAirports}
             onDispatchWithAircraft={(registration) => {
               setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);

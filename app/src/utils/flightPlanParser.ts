@@ -20,6 +20,7 @@ export interface ParsedFlightPlan {
   routeString: string;
   remarksSummary: string;
   waypointCount: number;
+  trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence (< 1.5 KB)
 }
 
 export interface RouteMatchResult {
@@ -141,6 +142,78 @@ function extractXmlTag(block: string, tag: string): string | undefined {
 }
 
 /**
+ * Validates, deduplicates, rounds (to 3 decimals), and decimates a [lon, lat] sequence
+ * to at most `maxPoints` (default 48) so serialized size stays well under 1.5 KB,
+ * always preserving the first (origin) and last (destination) coordinates.
+ */
+export function decimateTrackPoints(
+  rawPoints: [number, number][],
+  maxPoints = 48
+): [number, number][] | undefined {
+  const cleaned: [number, number][] = [];
+  for (const pt of rawPoints) {
+    const lon = Number(pt[0]);
+    const lat = Number(pt[1]);
+    if (
+      !Number.isFinite(lon) ||
+      !Number.isFinite(lat) ||
+      lon < -180 ||
+      lon > 180 ||
+      lat < -90 ||
+      lat > 90
+    ) {
+      continue;
+    }
+    const rLon = Math.round(lon * 1000) / 1000;
+    const rLat = Math.round(lat * 1000) / 1000;
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && Math.abs(prev[0] - rLon) < 0.002 && Math.abs(prev[1] - rLat) < 0.002) {
+      continue;
+    }
+    cleaned.push([rLon, rLat]);
+  }
+
+  if (cleaned.length < 2) return undefined;
+  if (cleaned.length <= maxPoints) return cleaned;
+
+  const result: [number, number][] = [cleaned[0]];
+  const innerTarget = maxPoints - 2;
+  const lastIdx = cleaned.length - 1;
+  for (let i = 1; i <= innerTarget; i += 1) {
+    const idx = Math.round((i * lastIdx) / (maxPoints - 1));
+    const pt = cleaned[Math.min(lastIdx - 1, Math.max(1, idx))];
+    const prev = result[result.length - 1];
+    if (prev[0] !== pt[0] || prev[1] !== pt[1]) {
+      result.push(pt);
+    }
+  }
+  const lastPt = cleaned[lastIdx];
+  const prev = result[result.length - 1];
+  if (prev[0] !== lastPt[0] || prev[1] !== lastPt[1]) {
+    result.push(lastPt);
+  }
+  return result.length >= 2 ? result : undefined;
+}
+
+/**
+ * Parses MSFS `.pln` DMS WorldPosition / DepartureLLA / DestinationLLA strings:
+ * e.g. `N22° 18' 32.00",E113° 54' 53.00",+000028.00` -> `[113.915, 22.309]`
+ */
+function parsePlnWorldPosition(posStr?: string): [number, number] | null {
+  if (!posStr) return null;
+  const dmsRegex =
+    /([NS])\s*(\d+(?:\.\d+)?)°\s*(\d+(?:\.\d+)?)'\s*(\d+(?:\.\d+)?)"?\s*,\s*([EW])\s*(\d+(?:\.\d+)?)°\s*(\d+(?:\.\d+)?)'\s*(\d+(?:\.\d+)?)"?/i;
+  const m = posStr.match(dmsRegex);
+  if (!m) return null;
+  const latDeg = Number(m[2]) + Number(m[3]) / 60 + Number(m[4]) / 3600;
+  const lat = m[1].toUpperCase() === 'S' ? -latDeg : latDeg;
+  const lonDeg = Number(m[6]) + Number(m[7]) / 60 + Number(m[8]) / 3600;
+  const lon = m[5].toUpperCase() === 'W' ? -lonDeg : lonDeg;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return [lon, lat];
+}
+
+/**
  * Parses SimBrief / iniBuilds `.fpl` text format
  */
 export function parseFplContent(content: string, fileName?: string): ParsedFlightPlan {
@@ -151,15 +224,25 @@ export function parseFplContent(content: string, fileName?: string): ParsedFligh
 
   const meta: Record<string, string> = {};
   const points: RawSegmentPoint[] = [];
+  const rawCoords: [number, number][] = [];
 
   for (const line of lines) {
-    // Waypoint lines start with a numeric type code (1, 3, 11, etc.)
-    const wpMatch = line.match(/^\d+\s+([A-Z0-9]{2,8})\s+([A-Z0-9]{2,10})\s+[-0-9.]+/i);
+    // Waypoint lines start with a numeric type code (1, 3, 11, etc.), optionally followed by lat & lon
+    const wpMatch = line.match(
+      /^\d+\s+([A-Z0-9]{2,8})\s+([A-Z0-9]{2,10})\s+[-0-9.]+(?:\s+([-0-9.]+)\s+([-0-9.]+))?/i
+    );
     if (wpMatch) {
       points.push({
         ident: wpMatch[1].toUpperCase(),
         via: wpMatch[2].toUpperCase(),
       });
+      if (wpMatch[3] !== undefined && wpMatch[4] !== undefined) {
+        const lat = Number(wpMatch[3]);
+        const lon = Number(wpMatch[4]);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          rawCoords.push([lon, lat]);
+        }
+      }
       continue;
     }
 
@@ -223,6 +306,7 @@ export function parseFplContent(content: string, fileName?: string): ParsedFligh
     routeString,
     remarksSummary: remarkParts.join(' · '),
     waypointCount: points.length,
+    trackPoints: decimateTrackPoints(rawCoords, 48),
   };
 }
 
@@ -263,16 +347,28 @@ export function parsePlnContent(content: string, fileName?: string): ParsedFligh
   );
   const star = extractXmlTag(arrBlock, 'ArrivalFP')?.toUpperCase();
 
-  // Waypoints
+  // Waypoints & optional embedded coordinates (MSFS 2020 includes WorldPosition; MSFS 2024 may omit)
   const wpBlocks = content.match(/<ATCWaypoint[\s\S]*?<\/ATCWaypoint>/gi) || [];
   const points: RawSegmentPoint[] = [];
+  const rawCoords: [number, number][] = [];
+
+  const depLla = parsePlnWorldPosition(extractXmlTag(content, 'DepartureLLA'));
+  if (depLla) rawCoords.push(depLla);
+
   for (const wp of wpBlocks) {
     const ident = extractXmlTag(wp, 'ICAOIdent')?.toUpperCase();
     const airway = extractXmlTag(wp, 'ATCAirway')?.toUpperCase() || 'DRCT';
     if (ident) {
       points.push({ ident, via: airway });
     }
+    const wpPos = parsePlnWorldPosition(extractXmlTag(wp, 'WorldPosition'));
+    if (wpPos) {
+      rawCoords.push(wpPos);
+    }
   }
+
+  const destLla = parsePlnWorldPosition(extractXmlTag(content, 'DestinationLLA'));
+  if (destLla) rawCoords.push(destLla);
 
   const routeString = buildCompressedRouteString(depIcao, arrIcao, points, sid, star);
 
@@ -297,6 +393,7 @@ export function parsePlnContent(content: string, fileName?: string): ParsedFligh
     routeString,
     remarksSummary: remarkParts.join(' · '),
     waypointCount: points.length,
+    trackPoints: decimateTrackPoints(rawCoords, 48),
   };
 }
 

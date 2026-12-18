@@ -226,9 +226,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     </span>
                     <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
                   </button>
-                  <span className="hidden lg:inline-flex items-center gap-1 font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/70 shrink-0">
-                    AIRAC 2612
-                  </span>
                 </div>
                 <p className="text-xs text-slate-400 hidden sm:block truncate">
                   {profile.airlineName} · {t.app.subtitle}
@@ -271,7 +268,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <span className="font-medium">{t.header.outstationAlert}:</span>
               <span className="font-mono font-bold text-amber-200">
                 {turnaroundTasks
-                  .map((task) => `${task.aircraftReg}@${task.currentParkedIcao}`)
+                  .map((task) => `${task.inbound?.aircraftReg || task.aircraftReg}@${task.currentParkedIcao}`)
                   .join(' · ')}
               </span>
             </button>

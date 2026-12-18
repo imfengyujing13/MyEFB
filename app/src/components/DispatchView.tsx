@@ -79,6 +79,11 @@ interface DispatchViewProps {
     remarks: string,
     crewRole: CrewRole
   ) => void;
+  onUpdateActiveLeg: (
+    taskId: string,
+    legSide: 'outbound' | 'inbound',
+    patch: Partial<DispatchLegPlan>
+  ) => void;
   onUpdateTurnaround: (
     taskId: string,
     turnaroundMinutes: number,
@@ -171,6 +176,7 @@ interface TaskCardProps {
   onScheduleReturnLeg: (completedTask: DispatchTask) => void;
   onDepartOutbound: DispatchViewProps['onDepartOutbound'];
   onLandOutbound: DispatchViewProps['onLandOutbound'];
+  onUpdateActiveLeg: DispatchViewProps['onUpdateActiveLeg'];
   onUpdateTurnaround: DispatchViewProps['onUpdateTurnaround'];
   onDepartInbound: DispatchViewProps['onDepartInbound'];
   onLandInbound: DispatchViewProps['onLandInbound'];
@@ -190,6 +196,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   onScheduleReturnLeg,
   onDepartOutbound,
   onLandOutbound,
+  onUpdateActiveLeg,
   onUpdateTurnaround,
   onDepartInbound,
   onLandInbound,
@@ -207,6 +214,26 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   // Progressive disclosure: keep Hero clean on first screen; expand on click
   const [expandedDetails, setExpandedDetails] = useState<boolean>(false);
   const [copiedFlight, setCopiedFlight] = useState<boolean>(false);
+  const [regPulse, setRegPulse] = useState<boolean>(false);
+  const regPulseTimerRef = React.useRef<number | null>(null);
+
+  const triggerRegPulse = () => {
+    setRegPulse(true);
+    if (regPulseTimerRef.current) {
+      window.clearTimeout(regPulseTimerRef.current);
+    }
+    regPulseTimerRef.current = window.setTimeout(() => {
+      setRegPulse(false);
+    }, 1200);
+  };
+
+  React.useEffect(() => {
+    return () => {
+      if (regPulseTimerRef.current) {
+        window.clearTimeout(regPulseTimerRef.current);
+      }
+    };
+  }, []);
 
   const [timeInputUtc, setTimeInputUtc] = useState<string>(() => {
     if (task.status === 'SCHEDULED') {
@@ -249,7 +276,23 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setRemarks(leg?.remarks || '');
     setLegAircraftReg(leg?.aircraftReg || task.aircraftReg);
     setCrewRole(leg?.crewRole || 'PIC');
+  }, [
+    task.status,
+    task.outbound?.routeString,
+    task.outbound?.airacCycle,
+    task.outbound?.remarks,
+    task.outbound?.aircraftReg,
+    task.outbound?.crewRole,
+    task.inbound?.routeString,
+    task.inbound?.airacCycle,
+    task.inbound?.remarks,
+    task.inbound?.aircraftReg,
+    task.inbound?.crewRole,
+    task.aircraftReg,
+    isReturnPhase,
+  ]);
 
+  React.useEffect(() => {
     if (task.status === 'OUTBOUND' && task.outbound?.atdUtc) {
       setTimeInputUtc(isoToUtcInput(addMinutesUtc(task.outbound.atdUtc, estMinutes)));
     } else if (task.status === 'TURNAROUND' && task.outbound?.ataUtc) {
@@ -262,11 +305,10 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   }, [
     task.status,
     task.turnaroundMinutes,
-    task.outbound,
-    task.inbound,
-    task.aircraftReg,
+    task.outbound?.atdUtc,
+    task.outbound?.ataUtc,
+    task.inbound?.atdUtc,
     estMinutes,
-    isReturnPhase,
   ]);
 
   const activeClockIso = getActiveClockIso(profile, nowTickMs);
@@ -283,15 +325,61 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     return { overdue: true, text: formatDurationMinutes(Math.abs(diffMin)) };
   };
 
+  const activeLegSide: 'outbound' | 'inbound' = isReturnPhase ? 'inbound' : 'outbound';
+
   const handleParsedPlanForLeg = (parsed: ParsedFlightPlan) => {
-    if (parsed.routeString) setRouteStr(parsed.routeString);
-    if (parsed.airacCycle) setAirac(parsed.airacCycle);
-    if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
+    const patch: Partial<DispatchLegPlan> = {};
+    if (parsed.routeString) {
+      setRouteStr(parsed.routeString);
+      patch.routeString = parsed.routeString;
+    }
+    if (parsed.airacCycle) {
+      setAirac(parsed.airacCycle);
+      patch.airacCycle = parsed.airacCycle;
+    }
+    if (parsed.remarksSummary) {
+      setRemarks(parsed.remarksSummary);
+      patch.remarks = parsed.remarksSummary;
+    }
+    if (parsed.altnIcao) {
+      patch.altnIcao = parsed.altnIcao;
+    }
+    if (parsed.trackPoints) {
+      patch.trackPoints = parsed.trackPoints;
+    }
+    if (Object.keys(patch).length > 0) {
+      onUpdateActiveLeg(task.id, activeLegSide, patch);
+      triggerRegPulse();
+    }
+  };
+
+  const handleChangeLegAircraftReg = (nextReg: string) => {
+    setLegAircraftReg(nextReg);
+    onUpdateActiveLeg(task.id, activeLegSide, {
+      aircraftReg: nextReg,
+      routeString: routeStr,
+      airacCycle: airac,
+      remarks,
+    });
+    triggerRegPulse();
+  };
+
+  const handleChangeCrewRole = (nextRole: CrewRole) => {
+    setCrewRole(nextRole);
+    onUpdateActiveLeg(task.id, activeLegSide, {
+      crewRole: nextRole,
+      routeString: routeStr,
+      airacCycle: airac,
+      remarks,
+    });
+    triggerRegPulse();
   };
 
   const statusMeta = STATUS_META[task.status];
-  const displayReg = activeLeg?.aircraftReg || task.aircraftReg;
-  const displayRole: CrewRole = activeLeg?.crewRole || 'PIC';
+  const displayReg = isReturnPhase
+    ? legAircraftReg || task.inbound?.aircraftReg || task.aircraftReg
+    : legAircraftReg || task.outbound?.aircraftReg || task.aircraftReg;
+  const displayRole: CrewRole = crewRole || activeLeg?.crewRole || 'PIC';
 
   // Turnaround derived times
   const lockedOutboundAta = task.outbound?.ataUtc;
@@ -347,7 +435,13 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <span>{isZh ? statusMeta.labelZh : statusMeta.labelEn}</span>
             </span>
 
-            <span className="font-mono text-xs sm:text-sm font-bold px-2.5 py-1 rounded-md bg-[#006564]/30 text-white border border-[#006564]/70">
+            <span
+              className={`font-mono text-xs sm:text-sm font-bold px-2.5 py-1 rounded-md border transition-all duration-700 ${
+                regPulse
+                  ? 'bg-rose-500/30 text-rose-100 border-rose-400/75 shadow-[0_0_16px_rgba(244,63,94,0.32)]'
+                  : 'bg-[#006564]/30 text-white border-[#006564]/70'
+              }`}
+            >
               {displayReg}
             </span>
 
@@ -805,7 +899,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     </label>
                     <select
                       value={legAircraftReg}
-                      onChange={(e) => setLegAircraftReg(e.target.value)}
+                      onChange={(e) => handleChangeLegAircraftReg(e.target.value)}
                       className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs font-mono text-white"
                     >
                       {fleet.map((ac) => (
@@ -823,7 +917,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </label>
                   <select
                     value={crewRole}
-                    onChange={(e) => setCrewRole(e.target.value as CrewRole)}
+                    onChange={(e) => handleChangeCrewRole(e.target.value as CrewRole)}
                     className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-2 text-base sm:text-xs text-white"
                   >
                     <option value="PIC">
@@ -1207,6 +1301,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onMapSelectAirportInRoutes,
   onDepartOutbound,
   onLandOutbound,
+  onUpdateActiveLeg,
   onUpdateTurnaround,
   onDepartInbound,
   onLandInbound,
@@ -1355,6 +1450,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               onScheduleReturnLeg={onScheduleReturnLeg}
               onDepartOutbound={onDepartOutbound}
               onLandOutbound={onLandOutbound}
+              onUpdateActiveLeg={onUpdateActiveLeg}
               onUpdateTurnaround={onUpdateTurnaround}
               onDepartInbound={onDepartInbound}
               onLandInbound={onLandInbound}

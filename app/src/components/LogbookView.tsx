@@ -127,6 +127,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     isoToUtcInput(nowRoundedUtcIso(15))
   );
   const [routeString, setRouteString] = useState<string>('');
+  const [trackPoints, setTrackPoints] = useState<[number, number][] | undefined>(undefined);
   const [remarks, setRemarks] = useState<string>('');
   const [syncFleet, setSyncFleet] = useState<boolean>(true);
 
@@ -216,6 +217,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     if (parsed.airacCycle) setAiracCycle(parsed.airacCycle);
     if (parsed.routeString) setRouteString(parsed.routeString);
     if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
+    setTrackPoints(parsed.trackPoints);
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
@@ -246,6 +248,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       ataUtc: ataIso,
       durationMinutes: duration,
       remarks: remarks.trim(),
+      trackPoints,
       createdAtUtc: new Date().toISOString(),
     };
 

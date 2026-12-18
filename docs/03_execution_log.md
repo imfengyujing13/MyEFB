@@ -4,6 +4,33 @@
 
 ---
 
+## [P08 返程换机实时联动、精简顶栏与动态进度地图 V3 完成] 2026-12-18 15:48 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 查验 `samples/` 新增录屏 `samples/录屏2026-12-18 14.51.10.mov`，归档任务指令至 `docs/prompts/P08_active_reg_sync_and_live_map_v3.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-006`。
+  2. 修复返程换机后 Hero 顶栏机号不更新 Bug 并增加平缓视觉反馈（`DispatchView.tsx`、`App.tsx`、`HeaderBar.tsx`）：
+     - 新增 `handleUpdateActiveLeg` 即时持久化活跃航段修改（不触碰已归档日志与机队工时），确保 `INBOUND` / `TURNAROUND` 切换返程注册号、执飞角色或导入新飞行计划后 Hero 顶栏机号徽章与机队活跃状态即时同步。
+     - 活跃航段注册号或关键参数变更时，Hero 顶栏机号徽章触发约 `1.2s` 的平缓柔和暖红/玫瑰红过渡高亮动画后再平滑恢复常态；最终落地归档 `Logbook` 与更新 `Fleet` 工时/停场位置严格以落地时刻最终生效的注册号为准。
+  3. 移除顶栏全局固定的 `AIRAC 2612` 徽章（`HeaderBar.tsx`），保留单次签派与历史日志中的独立 `airacCycle` 字段。
+  4. 零 AIRAC 库的真实航点轨迹提取（`efb.ts`、`flightPlanParser.ts`、`simbriefService.ts`、`DispatchModal.tsx`、`LogbookView.tsx`）：
+     - 新增可选轻量字段 `trackPoints?: [number, number][]` 与通用 `decimateTrackPoints(..., 48)` 抽稀器（3 位小数压缩，单条 `< 1.5 KB`）。
+     - 支持 SimBrief JSON（`origin` + `navlog.fix` + `destination`）、`.fpl` 航点坐标行、以及 `.pln` `<WorldPosition>` DMS 坐标提取；无坐标或旧版数据自动平滑回退至三维球面大圆线，部分坐标 `.pln`（如仅含跨洋经纬度点的 `VHHHCYUL_M24_17Dec26.pln`）在地图渲染时自动锚定起降机场。
+  5. 首页全球地图升级 V3 三层视觉语法（`GlobalRouteMap.tsx`、`zh-CN.ts`、`en.ts`）：
+     - **Layer 1（历史已飞）**：统一 `#38BDF8` 航电青蓝，按有向起降对（`A → B` vs `B → A`）施加右手法则三维球面横向微偏形成双车道（兼容跨北极与跨国际日期变更线），用 3 档线宽/透明度（1 次 / 2–4 次 / 5 次+）表达执飞频次。
+     - **Layer 2（当前执飞分段）**：优先沿真实 `trackPoints`（无则走定向微偏大圆），按 `Sim Clock` 进度拆分为已飞段（翡翠绿 `#10B981` 实线）与待飞段（琥珀/浅白柔和虚线）。
+     - **Layer 3（动态飞机与外站呼吸圈）**：按局部投影屏幕切线自动对齐航向（含跨地图边缘防跳变兜底）绘制带脉冲光环的飞机 SVG 图标与 `航班号 · XX%` 标签；`TURNAROUND` 停靠机场点位展示柔和琥珀色呼吸圈；同步更新中英文地图底部图例。
+- **新增/修改文件列表**：
+  - `docs/prompts/P08_active_reg_sync_and_live_map_v3.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/types/efb.ts`, `app/src/utils/flightPlanParser.ts`, `app/src/services/simbriefService.ts`
+  - `app/src/components/HeaderBar.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 复测 `VHHHYBCS01.fpl`（提取 42 点 `trackPoints`，序列化仅 `691 B`）、`VHHHYBCS_M24_16Dec26.pln`（无坐标平滑回退）、`VHHHCYUL_M24_17Dec26.pln`（提取 10 个跨洋经纬度点并在地图自动锚定 `VHHH`/`CYUL`）、MSFS 2020 DMS `<WorldPosition>` 与 SimBrief 65 点 `navlog.fix`（抽稀至 48 点，仅 `633 B`）全部断言通过。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 推送至 GitHub 触发 Vercel 更新部署，供机长实机验收返程换机联动、精简顶栏与动态进度地图 V3。
+
 ## [P07 游戏内时间锚点引擎、极简首屏状态卡与 SimBrief 在线直连完成] 2026-12-18 14:25 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

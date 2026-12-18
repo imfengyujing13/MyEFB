@@ -1,62 +1,19 @@
 import type { LocaleCode } from '../i18n/types';
-import type { ParsedFlightPlan } from '../utils/flightPlanParser';
+import { decimateTrackPoints, type ParsedFlightPlan } from '../utils/flightPlanParser';
 
 function strVal(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
 /**
- * Fetches the latest SimBrief OFP via SimBrief's free, keyless public JSON endpoint:
- * https://www.simbrief.com/api/xml.fetcher.php
+ * Pure parser for SimBrief JSON OFP payloads (extracts route, fuel, timing & navlog trackPoints).
  */
-export async function fetchSimbriefLatestOfp(
-  usernameOrId: string,
+export function parseSimbriefOfpJson(
+  data: Record<string, any>,
+  cleanIdentifier: string,
   locale: LocaleCode
-): Promise<ParsedFlightPlan> {
-  const clean = usernameOrId.trim();
+): ParsedFlightPlan {
   const isZh = locale === 'zh-CN';
-
-  if (!clean) {
-    throw new Error(
-      isZh
-        ? '请先输入您的 SimBrief Pilot ID 或用户名。'
-        : 'Please enter your SimBrief Pilot ID or username first.'
-    );
-  }
-
-  const param = /^\d+$/.test(clean)
-    ? `userid=${encodeURIComponent(clean)}`
-    : `username=${encodeURIComponent(clean)}`;
-  const url = `https://www.simbrief.com/api/xml.fetcher.php?${param}&json=1`;
-
-  const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
-
-  let data: Record<string, any>;
-  try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    data = (await res.json()) as Record<string, any>;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes('abort')) {
-      throw new Error(
-        isZh
-          ? '连接 SimBrief 超时，请检查网络或改用本地拖入 .fpl/.pln 文件。'
-          : 'SimBrief request timed out. Please check your network or drop a .fpl/.pln file.'
-      );
-    }
-    throw new Error(
-      isZh
-        ? `无法在线拉取 SimBrief（可能受网络或跨域限制），建议改用本地拖入 .fpl/.pln 文件。(${msg})`
-        : `Unable to fetch SimBrief online (network or CORS issue). You can still drop a local .fpl/.pln file. (${msg})`
-    );
-  } finally {
-    window.clearTimeout(timeoutId);
-  }
-
   const fetchStatus = strVal(data?.fetch?.status);
   if (fetchStatus && fetchStatus.toLowerCase() !== 'success') {
     throw new Error(
@@ -136,10 +93,31 @@ export async function fetchSimbriefLatestOfp(
   if (wDir && wSpd) remarkParts.push(`WIND ${wDir}/${wSpd}`);
 
   const navlogFixes = Array.isArray(data?.navlog?.fix) ? data.navlog.fix : [];
+  const rawTrack: [number, number][] = [];
+
+  const origLon = Number(data?.origin?.pos_long);
+  const origLat = Number(data?.origin?.pos_lat);
+  if (Number.isFinite(origLon) && Number.isFinite(origLat)) {
+    rawTrack.push([origLon, origLat]);
+  }
+
+  for (const fix of navlogFixes) {
+    const lon = Number(fix?.pos_long);
+    const lat = Number(fix?.pos_lat);
+    if (Number.isFinite(lon) && Number.isFinite(lat)) {
+      rawTrack.push([lon, lat]);
+    }
+  }
+
+  const destLon = Number(data?.destination?.pos_long);
+  const destLat = Number(data?.destination?.pos_lat);
+  if (Number.isFinite(destLon) && Number.isFinite(destLat)) {
+    rawTrack.push([destLon, destLat]);
+  }
 
   return {
     format: 'simbrief',
-    fileName: `SimBrief (${clean})`,
+    fileName: `SimBrief (${cleanIdentifier})`,
     rawFlightId,
     flightNo,
     depIcao,
@@ -153,5 +131,61 @@ export async function fetchSimbriefLatestOfp(
     routeString,
     remarksSummary: remarkParts.join(' · '),
     waypointCount: navlogFixes.length,
+    trackPoints: decimateTrackPoints(rawTrack, 48),
   };
+}
+
+/**
+ * Fetches the latest SimBrief OFP via SimBrief's free, keyless public JSON endpoint:
+ * https://www.simbrief.com/api/xml.fetcher.php
+ */
+export async function fetchSimbriefLatestOfp(
+  usernameOrId: string,
+  locale: LocaleCode
+): Promise<ParsedFlightPlan> {
+  const clean = usernameOrId.trim();
+  const isZh = locale === 'zh-CN';
+
+  if (!clean) {
+    throw new Error(
+      isZh
+        ? '请先输入您的 SimBrief Pilot ID 或用户名。'
+        : 'Please enter your SimBrief Pilot ID or username first.'
+    );
+  }
+
+  const param = /^\d+$/.test(clean)
+    ? `userid=${encodeURIComponent(clean)}`
+    : `username=${encodeURIComponent(clean)}`;
+  const url = `https://www.simbrief.com/api/xml.fetcher.php?${param}&json=1`;
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+
+  let data: Record<string, any>;
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    data = (await res.json()) as Record<string, any>;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('abort')) {
+      throw new Error(
+        isZh
+          ? '连接 SimBrief 超时，请检查网络或改用本地拖入 .fpl/.pln 文件。'
+          : 'SimBrief request timed out. Please check your network or drop a .fpl/.pln file.'
+      );
+    }
+    throw new Error(
+      isZh
+        ? `无法在线拉取 SimBrief（可能受网络或跨域限制），建议改用本地拖入 .fpl/.pln 文件。(${msg})`
+        : `Unable to fetch SimBrief online (network or CORS issue). You can still drop a local .fpl/.pln file. (${msg})`
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  return parseSimbriefOfpJson(data, clean, locale);
 }
