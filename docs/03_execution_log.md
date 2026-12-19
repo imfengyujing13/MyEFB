@@ -4,6 +4,42 @@
 
 ---
 
+## [P11 全站四页核心修复、SSOT 机队统计单源真相与全局 24 小时可控时间选择器完成] 2026-12-19 19:45 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **查验新增样本与升级永久 UX 记忆**：
+     - 查验 `samples/` 新增录屏与截图清单：`IMG_0935.PNG`~`IMG_0940.PNG`、`ScreenRecording_12-18-2026 16-45-02_1.MP4`、`录屏2026-12-18 16.13.52.mov`、`ScreenRecording_12-19-2026 20.MP4`、`录屏2026-12-19 18.10.37.mov`。
+     - 归档任务指令至 `docs/prompts/P11_four_views_ssot_and_24h_polish.md`，并在 `docs/06_ux_design_principles.md` 追加 **原则 11（SSOT 统计单源真相）、原则 12（可逆防误触预设）、原则 13（全局严格 24 小时航空制）、原则 14（通用化与信息密度分级）**。
+  2. **界面 1：修复地图左右边缘拖拽 Bug + 全局严格 24 小时可控时间选择器**：
+     - 修正 `GlobalRouteMap.tsx` 的 `clampTransform` 与等比例 `uniformScale` 平移/缩放计算，解决缩放后右侧亚洲/太平洋及左侧美洲边缘被错误截断无法拖入视野的问题，确保任意缩放倍数下边缘平滑可达且 `Reset` 精准复位。
+     - 新增通用严格 24 小时组件 `app/src/components/UtcDatetimePicker.tsx`（日历日期胶囊 + 独立 `00–23` 时 / `00–59` 分 / 可选 `00–59` 秒步进框，支持键盘直输、`±1` 按钮单步跨日进位与 `130ms` 节流非被动滚轮防跳格且 `preventDefault()`），全面替换 `HeaderBar.tsx`（Sim Clock 校准含秒）、`DispatchView.tsx`（ETA/ATD/ATA）、`DispatchModal.tsx`（ETD）与 `LogbookView.tsx`（手动补录 ATD/ATA）中的全部原生 `datetime-local`，全站零 `AM/PM`。
+  3. **界面 2：航线蓝图库「新增航线」接入 SimBrief 与本地文件解析**（`RoutesView.tsx`）：
+     - 在新增航线弹窗顶部复用 `FlightPlanDropzone`，解析后自动填充起降 ICAO、自动匹配城市与所属大区、去程航班号并智能建议对称回程航班号（如 `CX147 → CX146`）、大圆距离（NM）、基于 SimBrief ETE 换算的航时区间与备注。
+  4. **界面 3：SSOT 机队统计自动恢复 + 安全可逆航司预设 + 极简选机卡片**：
+     - 新增 `app/src/utils/fleetReconcile.ts`，实现 `reconcileFleetFromLogs`（以 `Logbook` 中 `crewRole !== 'DEADHEAD'` 为唯一真相动态推导总工时、架次、`lastFlightNumber` 与 `lastFlownAt`，并在 `storageService.ts` 加载/导入、日志增删改及预设操作后自动同步，自动找回历史工时）与互斥 4 态分类函数 `getAircraftOperationalStatus`（严格保证 `执飞中 + 外站过站 + 计划待飞 + 驻港无计划 === 机队总数`）。
+     - 彻底简化 `AirlineHubModal.tsx`：移除混淆的全局导入模式切换；上半区专注基础配置与 SimBrief ID（`保存基础配置`）；下半区按单家航司智能显示 `+ 导入此航司` 或 `已加载` + `移除此航司预设`（仅移除空闲飞机与航线，绝不删日志或清零统计）；高危重置沉底收折。
+     - 重构 `FleetView.tsx`：移除硬编码 A35K/A359 双卡片及所有个人化文案（`★主力`/`机长常用`/`B-LXS` 特殊置顶），顶部新增「从飞行日志同步统计」与动态 Top 执飞机型工时分布；新增按航司筛选、动态机型筛选、4 互斥状态筛选及最近执飞最新/最早排序；卡片极简仅展示 5 项核心信息 + `查看执飞日志` / `指派执飞`。
+  5. **界面 4：历史飞行日志视觉分级 + 折叠详情 + 多维筛选排序**（`LogbookView.tsx`）：
+     - 重构日志卡片：顶行紧凑元数据（含航司徽章）→ 中间大号高亮 24h `ATD`/`ATA`（UTC + 当地 24h）与最醒目大号飞行时长 → 底部默认折叠「查看航路与备注」（含 `ALTN`、完整航路、复制与备注）及紧凑编辑/删除。
+     - `FlightLogEntry` 新增可选 `archivedAt` 与 `airlineIcao`；筛选栏新增按航司与按起降机场筛选；排序新增模拟起降时间（最新/最早）与归档记录时间（最新/最早）；从机队跳转至单机日志时，顶部展示专属统计横幅。
+- **14 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步、ETA/ATA 物理分区清晰：均维持通过。
+  - ✅ #5–#7 手机字号克制、航路只读按需编辑、防误触隔离：全面移除粗暴全局 `16px`，`UtcDatetimePicker` 兼顾移动端紧凑不放大与桌面端单步精准控制，高危重置与回退均沉底配二次确认。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`HeaderBar`/`DispatchView`/`GlobalRouteMap`/`RoutesView`/`LogbookView` 全域一致，城市/时区 `whitespace-nowrap`。
+  - ✅ #11–#14 SSOT 单源真相、可逆航司预设、严格 24h 航空制、通用化与信息密度分级：`reconcileFleetFromLogs` 自动恢复工时、单航司安全导入/移除、全站 0 个 `datetime-local` 与 0 处 AM/PM、全站 0 处个人化硬编码文案、机队与日志卡片重型文本默认折叠。
+- **新增/修改文件列表**：
+  - `docs/06_ux_design_principles.md`, `docs/prompts/P11_four_views_ssot_and_24h_polish.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/components/UtcDatetimePicker.tsx`, `app/src/utils/fleetReconcile.ts`
+  - `app/src/types/efb.ts`, `app/src/utils/timeUtils.ts`, `app/src/data/seedData.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/GlobalRouteMap.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/components/FleetView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 单测验证 `reconcileFleetFromLogs` 成功从日志恢复缺失的 `B-LXS`/`B-LXL` 共 `2192m`（`36h 32m`）工时并正确排除 `DEADHEAD`；4 态互斥计数求和严格等于 `49`；`VHHHYBCS01.fpl` / `VHHHYBCS_M24_16Dec26.pln` / `VHHHCYUL_M24_17Dec26.pln` 解析无回退。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪；代码检索确认零 `datetime-local` 与零个人化硬编码。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 `my-efb.vercel.app` 验收全站四页升级及自动恢复的 `B-LXS`/`B-LXL` 累计工时。
+
 ## [P10 永久 UX 记忆建立、手机展开页行动优先重构与字号排版精修完成] 2026-12-18 17:06 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

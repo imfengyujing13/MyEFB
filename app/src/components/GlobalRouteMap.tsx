@@ -605,15 +605,19 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
     return buildDirectedSphericalCoords(a, b, 44);
   };
 
-  // Zoom & Pan Handlers
+  // Zoom & Pan Handlers (exact SVG translate(x, y) scale(k) bounds so both left & right world edges are always reachable)
   const clampTransform = (k: number, x: number, y: number) => {
     const clampedK = Math.min(8, Math.max(1, k));
-    const maxOffsetX = (SVG_WIDTH * (clampedK - 1)) / 2 + 120;
-    const maxOffsetY = (SVG_HEIGHT * (clampedK - 1)) / 2 + 80;
+    const padX = clampedK <= 1.01 ? 60 : SVG_WIDTH * 0.28;
+    const padY = clampedK <= 1.01 ? 40 : SVG_HEIGHT * 0.24;
+    const minX = SVG_WIDTH * (1 - clampedK) - padX;
+    const maxX = padX;
+    const minY = SVG_HEIGHT * (1 - clampedK) - padY;
+    const maxY = padY;
     return {
       k: clampedK,
-      x: Math.min(maxOffsetX, Math.max(-maxOffsetX, x)),
-      y: Math.min(maxOffsetY, Math.max(-maxOffsetY, y)),
+      x: Math.min(maxX, Math.max(minX, x)),
+      y: Math.min(maxY, Math.max(minY, y)),
     };
   };
 
@@ -630,8 +634,11 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       e.stopPropagation();
 
       const rect = el.getBoundingClientRect();
-      const mx = ((e.clientX - rect.left) / rect.width) * SVG_WIDTH;
-      const my = ((e.clientY - rect.top) / rect.height) * SVG_HEIGHT;
+      const uniformScale = Math.min(rect.width / SVG_WIDTH, rect.height / SVG_HEIGHT) || 1;
+      const offsetLeft = (rect.width - SVG_WIDTH * uniformScale) / 2;
+      const offsetTop = (rect.height - SVG_HEIGHT * uniformScale) / 2;
+      const mx = (e.clientX - rect.left - offsetLeft) / uniformScale;
+      const my = (e.clientY - rect.top - offsetTop) / uniformScale;
       const factor = e.deltaY < 0 ? 1.18 : 0.85;
 
       setTransform((prev) => {
@@ -674,8 +681,9 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragRef.current.active || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
-    const dx = ((e.clientX - dragRef.current.startX) / rect.width) * SVG_WIDTH;
-    const dy = ((e.clientY - dragRef.current.startY) / rect.height) * SVG_HEIGHT;
+    const uniformScale = Math.min(rect.width / SVG_WIDTH, rect.height / SVG_HEIGHT) || 1;
+    const dx = (e.clientX - dragRef.current.startX) / uniformScale;
+    const dy = (e.clientY - dragRef.current.startY) / uniformScale;
     dragRef.current.moved = Math.hypot(
       e.clientX - dragRef.current.startX,
       e.clientY - dragRef.current.startY

@@ -3,7 +3,6 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowRight,
-  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -52,6 +51,7 @@ import {
 import { FlightPlanDropzone } from './FlightPlanDropzone';
 import { GlobalRouteMap } from './GlobalRouteMap';
 import { RouteTokenDisplay } from './RouteTokenDisplay';
+import { UtcDatetimePicker } from './UtcDatetimePicker';
 
 interface DispatchViewProps {
   profile: PilotProfile;
@@ -180,23 +180,6 @@ function isValidDatetimeLocal(val: string): boolean {
 }
 
 /**
- * Formats YYYY-MM-DDTHH:mm (UTC) as crisp compact aviation capsule text: e.g. "18 DEC 2026 · 13:09Z"
- */
-function formatDatetimeLocalCapsule(val: string): string {
-  if (!isValidDatetimeLocal(val)) return '-- --- ---- · --:--Z';
-  const iso = utcInputToIso(val);
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-- --- ---- · --:--Z';
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  const mon = months[d.getUTCMonth()];
-  const yr = d.getUTCFullYear();
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${day} ${mon} ${yr} · ${hh}:${mm}Z`;
-}
-
-/**
  * Renders airport local time with non-breaking `(UTC±X)` offset so it never splits mid-offset.
  */
 const AirportLocalInline: React.FC<{
@@ -216,65 +199,6 @@ const AirportLocalInline: React.FC<{
       </span>{' '}
       <span className="whitespace-nowrap">({offsetLabel})</span>
     </span>
-  );
-};
-
-/**
- * Sleek native-feeling aviation datetime capsule:
- * - Visual layer: refined 13px–14px monospace capsule (~38px tall) with calendar icon
- * - Interactive overlay: transparent 16px native `<input type="datetime-local">` so iOS
- *   opens the native wheel picker smoothly WITHOUT triggering page auto-zoom, and desktop
- *   opens the native calendar picker via showPicker().
- */
-const AviationDatetimePill: React.FC<{
-  value: string;
-  onChange: (nextVal: string) => void;
-  ariaLabel: string;
-  accent?: 'emerald' | 'amber' | 'sky';
-  className?: string;
-}> = ({ value, onChange, ariaLabel, accent = 'emerald', className = '' }) => {
-  const accentBorder =
-    accent === 'emerald'
-      ? 'border-slate-700 hover:border-emerald-400/70 focus-within:border-emerald-400'
-      : accent === 'amber'
-      ? 'border-slate-700 hover:border-amber-400/70 focus-within:border-amber-400'
-      : 'border-slate-700 hover:border-[#38BDF8]/70 focus-within:border-[#38BDF8]';
-
-  const iconColor =
-    accent === 'emerald'
-      ? 'text-emerald-400/80'
-      : accent === 'amber'
-      ? 'text-amber-400/80'
-      : 'text-[#38BDF8]/80';
-
-  return (
-    <div
-      className={`relative h-[38px] rounded-lg bg-[#0B0F19] border px-3 flex items-center justify-between gap-2 transition select-none ${accentBorder} ${className}`}
-    >
-      <div className="pointer-events-none flex items-center gap-2 min-w-0">
-        <Calendar className={`w-3.5 h-3.5 shrink-0 ${iconColor}`} />
-        <span className="font-mono tabular-nums text-[13px] sm:text-xs font-semibold text-white whitespace-nowrap truncate">
-          {formatDatetimeLocalCapsule(value)}
-        </span>
-      </div>
-      <span className="pointer-events-none text-[10px] font-mono text-slate-500 uppercase shrink-0">
-        UTC
-      </span>
-      <input
-        type="datetime-local"
-        value={value}
-        aria-label={ariaLabel}
-        onChange={(e) => onChange(e.target.value)}
-        onClick={(e) => {
-          try {
-            (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
-          } catch {
-            // Safari / iOS opens native picker automatically on tap
-          }
-        }}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer text-[16px]"
-      />
-    </div>
   );
 };
 
@@ -1208,12 +1132,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                      <AviationDatetimePill
+                      <UtcDatetimePicker
                         value={etaInputUtc}
                         onChange={handleEtaInputChange}
                         ariaLabel={t.dispatch.liveEtaLabel}
                         accent="emerald"
-                        className="w-full sm:w-56"
+                        className="w-full sm:w-auto justify-between"
                       />
 
                       <div className="grid grid-cols-4 sm:flex items-center gap-1.5">
@@ -1222,7 +1146,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                             key={delta}
                             type="button"
                             onClick={() => handleNudgeEta(delta)}
-                            className="h-[38px] sm:h-[38px] px-2.5 rounded-lg bg-[#0B0F19] hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/50 text-xs font-mono font-semibold text-slate-200 hover:text-emerald-200 transition whitespace-nowrap"
+                            className="h-[46px] sm:h-[46px] px-2.5 rounded-xl bg-[#0B0F19] hover:bg-emerald-500/20 border border-slate-700 hover:border-emerald-500/50 text-xs font-mono font-semibold text-slate-200 hover:text-emerald-200 transition whitespace-nowrap"
                           >
                             {delta > 0 ? `+${delta}m` : `${delta}m`}
                           </button>
@@ -1264,17 +1188,17 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 
                       {showAtdEditor && (
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
-                          <AviationDatetimePill
+                          <UtcDatetimePicker
                             value={atdInputUtc}
                             onChange={handleAtdInputChange}
                             ariaLabel={t.dispatch.atdAdjustLabel}
                             accent="sky"
-                            className="w-full sm:w-56"
+                            className="w-full sm:w-auto justify-between"
                           />
                           <button
                             type="button"
                             onClick={() => commitLiveAtdIso(getActiveClockIso(profile))}
-                            className="h-[38px] px-3 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-xs font-mono font-semibold text-[#38BDF8] whitespace-nowrap self-start sm:self-auto"
+                            className="h-[42px] px-3 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/40 text-xs font-mono font-semibold text-[#38BDF8] whitespace-nowrap self-start sm:self-auto"
                           >
                             {profile.clockMode === 'SIM' ? 'NOW (SIM UTC)' : 'NOW (UTC)'}
                           </button>
@@ -1492,7 +1416,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         ? '实际落地 ATA (UTC):'
                         : 'Actual ATA (UTC):'}
                     </label>
-                    <AviationDatetimePill
+                    <UtcDatetimePicker
                       value={timeInputUtc}
                       onChange={(val) => {
                         setTimeInputUtc(val);
@@ -1500,7 +1424,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       }}
                       ariaLabel="Actual Timestamp UTC"
                       accent={isAirborne ? 'amber' : 'sky'}
-                      className="w-full sm:w-56"
+                      className="w-full sm:w-auto justify-between"
                     />
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button

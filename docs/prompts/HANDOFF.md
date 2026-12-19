@@ -1,11 +1,11 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P10（建立永久 UX 记忆与门禁 + 手机展开页行动优先层级重构 + 航空胶囊日期与按需编辑航路排版精修 + 跨页 Sim Clock 一致性修复）已完成并推送 GitHub，Vercel 自动部署中
+- **当前阶段**：P11（全站四页核心修复 + SSOT 机队统计自动恢复 + 全局严格 24 小时可控时间选择器 + 14 条永久 UX 铁律）已完成并推送 GitHub，Vercel 自动部署中
 - **已完成（Phase 0 ~ Phase 3 核心能力）**：
-  - **永久 UX 记忆与门禁（P10）**：新建 `docs/06_ux_design_principles.md` 沉淀 10 条实战设计铁律，已写入 `AGENT.md` 开工必读顺序与提交前强制自检流程。
-  - **手机端行动优先展开层级（P10）**：展开活跃任务零滚动直达「当前航段调整 → 落地/推出确认 → 底部折叠的前序已完成航段条」；移除重复活跃概览卡，将「回退上一步」沉底至 `AIRAC` 静默次级行防误触。
-  - **精致化移动端排版（P10）**：移除全局 `16px !important` 粗暴覆写；日期时间升级为 `13px` 航空胶囊 + 透明 `16px` 原生 `datetime-local` 交互覆盖层（iOS 滚轮不放大、桌面自动 `showPicker`）；下拉框改紧凑 `font-sans 14px h-9`；航路采用「`12px` 紧凑只读 + 按需编辑」；城市括注与 `(UTC±X)` 全加 `whitespace-nowrap`，地图标题纯单语。
-  - **跨页一致性修补（P10）**：`RoutesView` 目的站时钟与自定义航线前缀、`LogbookView` 手动补录默认时间戳与双语词典均已统一对齐 `Sim Clock` 与当前语言。
-  - **既有核心能力**：实时 ETA/ATD 调整与暖红脉冲联动、Sim Clock 模拟时钟、零 AIRAC 真实轨迹与 V3 动态进度地图、SimBrief 无 Key 直连、14 家航司预设、Supabase 双模云同步与 iOS PWA。
+  - **永久 UX 记忆升级（P11）**：`docs/06_ux_design_principles.md` 扩充至 14 条实战铁律（新增 SSOT 统计单源真相、可逆航司预设、严格 24h 航空制、通用化与信息密度分级）。
+  - **界面 1 地图修复 & 全局 24h 时间选择器（P11）**：修正 `GlobalRouteMap.tsx` 缩放后左右边缘平移受限与等比例拖拽 Bug；新建 `UtcDatetimePicker.tsx`（日期胶囊 + 独立 `00–23` 时 / `00–59` 分 / 可选秒步进框，支持键盘直输、`±1` 按钮与节流单步滚轮），全面取代全站原生 `datetime-local`。
+  - **界面 2 航线库自动解析（P11）**：`RoutesView.tsx` 新增航线弹窗接入 `FlightPlanDropzone`（SimBrief + `.fpl`/`.pln`），自动填充起降 ICAO、区域/城市、对称回程航班号、大圆距离与 ETE 航时区间。
+  - **界面 3 SSOT 机队统计 & 安全预设 & 极简卡片（P11）**：`reconcileFleetFromLogs` 以 `Logbook` 为单源真相自动推导/恢复每机累计工时、架次与上次执飞航班号；`AirlineHubModal.tsx` 简化为单家航司安全导入/移除；`FleetView.tsx` 实现动态机型工时分布、4 互斥状态精确分区计数、多维筛选排序与 5 项极简选机卡片。
+  - **界面 4 历史日志分级 & 折叠详情 & 多维排序（P11）**：`LogbookView.tsx` 突出大号 24h 起降时间与飞行时长，默认折叠航路/ALTN/备注，新增航司/机场筛选、模拟时间与归档时间双维排序，以及单机跳转后的专属统计横幅。
 - **待执行**：
-  - 机长在 iPhone（390px PWA）与桌面端验收 `my-efb.vercel.app` 的 P10 行动优先层级与精致排版体验；如需继续打磨次级页面，可参考 `docs/feedback/pilot_walkthrough_p09.md` 剩余条目（FleetView 机型统计与窄屏筛选）。
+  - 机长在桌面端（1440px）与 iPhone 竖屏 PWA（390px）实机验收 `my-efb.vercel.app` 的全站四页 P11 升级与 `B-LXS`/`B-LXL` 工时自动恢复效果。

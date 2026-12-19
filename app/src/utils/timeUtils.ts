@@ -183,7 +183,12 @@ export function isoToUtcInput(isoUtc?: string): string {
  */
 export function utcInputToIso(inputVal: string): string {
   if (!inputVal) return new Date().toISOString();
-  const normalized = inputVal.endsWith('Z') ? inputVal : `${inputVal}:00.000Z`;
+  const trimmed = inputVal.trim();
+  const normalized = trimmed.endsWith('Z')
+    ? trimmed
+    : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)
+    ? `${trimmed}.000Z`
+    : `${trimmed}:00.000Z`;
   const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return new Date().toISOString();
   return d.toISOString();

@@ -12,12 +12,14 @@ import {
 import { REGIONS } from '../data/seedData';
 import { useI18n } from '../i18n/I18nContext';
 import { AirportMeta, PilotProfile, Region, RoutePair, TripType } from '../types/efb';
+import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   calculateGreatCircleNm,
   formatAirportLocal,
   getActiveClockIso,
   resolveAirportMeta,
 } from '../utils/timeUtils';
+import { FlightPlanDropzone } from './FlightPlanDropzone';
 
 interface RoutesViewProps {
   routes: RoutePair[];
@@ -25,8 +27,64 @@ interface RoutesViewProps {
   customAirports: Record<string, AirportMeta>;
   externalFilterIcao?: string | null;
   onClearExternalFilter?: () => void;
+  onSaveSimbriefUsername?: (username: string) => void;
   onDispatchRoute: (route: RoutePair, tripType: TripType) => void;
   onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
+}
+
+function inferRegionFromAirport(meta: AirportMeta): Region {
+  const tz = (meta.timezone || '').toLowerCase();
+  const icao = (meta.icao || '').toUpperCase();
+  const country = (meta.country || '').toUpperCase();
+
+  if (['CN', 'HK', 'MO', 'TW'].includes(country) || /^(Z|VH|VM|RC)/.test(icao)) return '大中华';
+  if (['JP', 'KR'].includes(country) || /^(RJ|RO|RK)/.test(icao)) return '日韩';
+  if (
+    ['SG', 'MY', 'TH', 'VN', 'PH', 'ID', 'KH', 'LA', 'MM', 'BN'].includes(country) ||
+    /^(WS|WM|VT|VV|RP|WI|WA|VD|VL|VY)/.test(icao)
+  ) {
+    return '东南亚';
+  }
+  if (
+    ['AE', 'QA', 'SA', 'OM', 'BH', 'KW', 'IL', 'JO', 'TR'].includes(country) ||
+    /^(OM|OT|OE|OO|OB|OK|LL|OJ)/.test(icao)
+  ) {
+    return '中东';
+  }
+  if (tz.startsWith('australia/') || tz.startsWith('pacific/auckland') || /^(Y|NZ)/.test(icao)) {
+    return '大洋洲';
+  }
+  if (tz.startsWith('europe/') || /^[ELU]/.test(icao)) return '欧洲';
+  if (tz.startsWith('africa/') || /^[FHDG]/.test(icao)) return '非洲';
+  if (
+    ['BR', 'AR', 'CL', 'CO', 'PE', 'EC', 'UY', 'PY', 'BO', 'VE'].includes(country) ||
+    /^S[A-Z]/.test(icao)
+  ) {
+    return '南美';
+  }
+  if (tz.startsWith('america/') || /^[KCMP]/.test(icao)) return '北美';
+  return '自定义';
+}
+
+function suggestReturnFlightNo(outboundNo: string): string {
+  const clean = outboundNo.trim().toUpperCase();
+  const m = clean.match(/^([A-Z0-9]{2,3}?)(\d+)$/);
+  if (!m) return clean;
+  const prefix = m[1];
+  const rawDigits = m[2];
+  const num = Number(rawDigits);
+  if (!Number.isFinite(num) || num <= 0) return clean;
+  const returnNum = num % 2 === 1 ? Math.max(1, num - 1) : num + 1;
+  const padded = String(returnNum).padStart(rawDigits.length, '0');
+  return `${prefix}${padded}`;
+}
+
+function formatEteRangeDisplay(eteMinutes: number): string {
+  const low = Math.max(30, Math.floor((eteMinutes - 15) / 15) * 15);
+  const high = Math.max(low + 30, Math.ceil((eteMinutes + 15) / 15) * 15);
+  const fmt = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}h${String(m % 60).padStart(2, '0')}`;
+  return `${fmt(low)}–${fmt(high)}`;
 }
 
 const COMMON_TIMEZONES = [
@@ -54,10 +112,12 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   customAirports,
   externalFilterIcao,
   onClearExternalFilter,
+  onSaveSimbriefUsername,
   onDispatchRoute,
   onAddRoute,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh-CN';
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -72,6 +132,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const hubMeta = resolveAirportMeta(profile.homeBase, customAirports);
 
   // Add Route Form State
+  const [originIcao, setOriginIcao] = useState<string>(profile.homeBase || 'VHHH');
   const [region, setRegion] = useState<Region>('欧洲');
   const [city, setCity] = useState<string>('');
   const [destIcao, setDestIcao] = useState<string>('');
@@ -83,25 +144,56 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [estTimeStr, setEstTimeStr] = useState<string>('12h30–13h30');
   const [estHours, setEstHours] = useState<number>(13);
   const [notes, setNotes] = useState<string>('');
+  const [parseHint, setParseHint] = useState<string | null>(null);
 
-  const handleDestIcaoChange = (val: string) => {
+  const handleDestIcaoChange = (val: string, overrideOriginIcao?: string) => {
     const clean = val.toUpperCase();
     setDestIcao(clean);
     if (clean.length === 4) {
+      const baseIcao = (overrideOriginIcao || originIcao || profile.homeBase || 'VHHH').toUpperCase();
       const meta = resolveAirportMeta(clean, customAirports);
       if (meta.iata) setDestIata(meta.iata);
       if (meta.city && meta.city !== clean) setCity(meta.city);
       if (meta.timezone) setDestTimezone(meta.timezone);
-      const gcNm = calculateGreatCircleNm(profile.homeBase, clean, customAirports);
+      setRegion(inferRegionFromAirport(meta));
+      const gcNm = calculateGreatCircleNm(baseIcao, clean, customAirports);
       if (gcNm !== null) {
         setDistanceNm(gcNm);
-        const estH = Number((gcNm / 460 + 0.5).toFixed(1));
-        setEstHours(estH);
-        const h = Math.floor(estH);
-        const m = Math.round((estH - h) * 60);
-        setEstTimeStr(`${String(h).padStart(2, '0')}h${String(m).padStart(2, '0')}`);
+        const estMin = Math.round((gcNm / 460 + 0.5) * 60);
+        setEstHours(Number((estMin / 60).toFixed(2)));
+        setEstTimeStr(formatEteRangeDisplay(estMin));
       }
     }
+  };
+
+  const handleParsedFlightPlanForNewRoute = (parsed: ParsedFlightPlan) => {
+    const dep = parsed.depIcao.toUpperCase();
+    const arr = parsed.arrIcao.toUpperCase();
+    setOriginIcao(dep);
+    handleDestIcaoChange(arr, dep);
+
+    if (parsed.flightNo) {
+      setOutboundNo(parsed.flightNo);
+      setInboundNo(suggestReturnFlightNo(parsed.flightNo));
+    }
+
+    if (parsed.eteMinutes && parsed.eteMinutes > 0) {
+      setEstHours(Number((parsed.eteMinutes / 60).toFixed(2)));
+      setEstTimeStr(formatEteRangeDisplay(parsed.eteMinutes));
+    }
+
+    const notePieces: string[] = [];
+    if (parsed.altnIcao) notePieces.push(`ALTN ${parsed.altnIcao}`);
+    if (parsed.remarksSummary) notePieces.push(parsed.remarksSummary);
+    if (notePieces.length > 0) {
+      setNotes(notePieces.join(' · '));
+    }
+
+    setParseHint(
+      isZh
+        ? `已自动填充 ${dep} ↔ ${arr}${parsed.flightNo ? ` (${parsed.flightNo} / ${suggestReturnFlightNo(parsed.flightNo)})` : ''}，可微调后保存`
+        : `Auto-filled ${dep} ↔ ${arr}${parsed.flightNo ? ` (${parsed.flightNo} / ${suggestReturnFlightNo(parsed.flightNo)})` : ''}. Review and save.`
+    );
   };
 
   const activeRegions = useMemo(() => {
@@ -137,6 +229,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
 
   const handleCreateRoute = (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanOrigin = (originIcao || hubMeta.icao).trim().toUpperCase();
+    const originMeta = resolveAirportMeta(cleanOrigin, customAirports);
     const cleanIcao = destIcao.trim().toUpperCase();
     const cleanIata = destIata.trim().toUpperCase() || cleanIcao.slice(1);
     const cleanCity = city.trim();
@@ -147,8 +241,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       airlineIcao: profile.airlineIcao,
       region,
       city: cleanCity,
-      hubIcao: hubMeta.icao,
-      hubIata: hubMeta.iata,
+      hubIcao: originMeta.icao,
+      hubIata: originMeta.iata,
       destIcao: cleanIcao,
       destIata: cleanIata,
       destTimezone,
@@ -170,12 +264,14 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     });
 
     setShowAddModal(false);
+    setOriginIcao(profile.homeBase || 'VHHH');
     setCity('');
     setDestIcao('');
     setDestIata('');
     setOutboundNo(profile.callsignPrefix || 'CX');
     setInboundNo(profile.callsignPrefix || 'CX');
     setNotes('');
+    setParseHint(null);
   };
 
   return (
@@ -194,7 +290,13 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         </div>
 
         <button
-          onClick={() => setShowAddModal(true)}
+          onClick={() => {
+            setOriginIcao(profile.homeBase || 'VHHH');
+            setOutboundNo(profile.callsignPrefix || 'CX');
+            setInboundNo(profile.callsignPrefix || 'CX');
+            setParseHint(null);
+            setShowAddModal(true);
+          }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 text-[#38BDF8]" />
@@ -405,10 +507,48 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateRoute} className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+            <form onSubmit={handleCreateRoute} className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
+              {/* SimBrief & .fpl/.pln Auto-Fill Dropzone */}
+              <div className="space-y-1.5">
+                <FlightPlanDropzone
+                  compact
+                  simbriefUsername={profile.simbriefUsername}
+                  onSaveSimbriefUsername={onSaveSimbriefUsername}
+                  onParsed={handleParsedFlightPlanForNewRoute}
+                />
+                {parseHint && (
+                  <div className="text-[11px] font-mono text-emerald-300 px-1">
+                    {parseHint}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">所属区域</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '始发基地 (ICAO)' : 'Origin ICAO'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={4}
+                    value={originIcao}
+                    onChange={(e) => {
+                      const nextOrigin = e.target.value.toUpperCase();
+                      setOriginIcao(nextOrigin);
+                      if (nextOrigin.length === 4 && destIcao.length === 4) {
+                        const gcNm = calculateGreatCircleNm(nextOrigin, destIcao, customAirports);
+                        if (gcNm !== null) setDistanceNm(gcNm);
+                      }
+                    }}
+                    placeholder="VHHH"
+                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '所属区域' : 'Region'}
+                  </label>
                   <select
                     value={region}
                     onChange={(e) => setRegion(e.target.value as Region)}
@@ -422,7 +562,9 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">目的地城市名称</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '目的地城市' : 'Dest City'}
+                  </label>
                   <input
                     type="text"
                     required
@@ -468,6 +610,9 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                   onChange={(e) => setDestTimezone(e.target.value)}
                   className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
                 >
+                  {!COMMON_TIMEZONES.some((tz) => tz.value === destTimezone) && destTimezone && (
+                    <option value={destTimezone}>{destTimezone} (Auto)</option>
+                  )}
                   {COMMON_TIMEZONES.map((tz) => (
                     <option key={tz.value} value={tz.value}>
                       {tz.label}

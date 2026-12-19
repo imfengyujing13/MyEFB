@@ -3,17 +3,19 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   FileText,
-  Layers,
   Pencil,
+  Plane,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import { useI18n } from '../i18n/I18nContext';
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
+import { useI18n } from '../i18n/I18nContext';
 import {
   Aircraft,
   AirportMeta,
@@ -26,18 +28,24 @@ import {
 } from '../types/efb';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
+  getLogArchivedTimeMs,
+  getLogSimFlightTimeMs,
+  inferAirlineIcao,
+} from '../utils/fleetReconcile';
+import {
   addMinutesUtc,
   diffMinutesUtc,
-  formatAirportLocal,
   formatDurationMinutes,
   formatUtcZulu,
   getActiveClockIso,
+  getAirportLocalParts,
   isoToUtcInput,
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
 import { RouteTokenDisplay } from './RouteTokenDisplay';
+import { UtcDatetimePicker } from './UtcDatetimePicker';
 
 interface LogbookViewProps {
   profile: PilotProfile;
@@ -53,11 +61,31 @@ interface LogbookViewProps {
   onDeleteLog: (logId: string) => void;
 }
 
+type LogSortMode = 'SIM_DESC' | 'SIM_ASC' | 'ARCHIVED_DESC' | 'ARCHIVED_ASC';
+
 const ROUTE_TAG_STYLES: Record<RouteTag, string> = {
   标准航路: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   延长绕飞: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
   '备降/改航': 'bg-red-500/15 text-red-300 border-red-500/30',
   测试: 'bg-purple-500/15 text-purple-300 border-purple-500/30',
+};
+
+const LocalTime24Compact: React.FC<{
+  isoUtc: string;
+  icao: string;
+  customAirports: Record<string, AirportMeta>;
+}> = ({ isoUtc, icao, customAirports }) => {
+  const d = new Date(isoUtc);
+  if (Number.isNaN(d.getTime())) return <span>--:-- LT</span>;
+  const { dateStr, timeShort, offsetLabel } = getAirportLocalParts(d, icao, customAirports);
+  return (
+    <span>
+      <span className="whitespace-nowrap">
+        {dateStr} {timeShort} LT
+      </span>{' '}
+      <span className="whitespace-nowrap text-slate-400">({offsetLabel})</span>
+    </span>
+  );
 };
 
 export const LogbookView: React.FC<LogbookViewProps> = ({
@@ -73,12 +101,22 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   onEditLog,
   onDeleteLog,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh-CN';
+
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [airlineFilter, setAirlineFilter] = useState<string>('ALL');
+  const [airportFilter, setAirportFilter] = useState<string>('ALL');
   const [airacFilter, setAiracFilter] = useState<string>('ALL');
+  const [sortMode, setSortMode] = useState<LogSortMode>('SIM_DESC');
   const [flightNoFilter, setFlightNoFilter] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+
+  const toggleExpandLog = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   // Edit Log Modal State
   const [editingLog, setEditingLog] = useState<FlightLogEntry | null>(null);
@@ -112,9 +150,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   };
 
   // Manual Log Form State
-  const [flightNo, setFlightNo] = useState<string>('CX147');
-  const [aircraftReg, setAircraftReg] = useState<string>('B-LXS');
-  const [depIcao, setDepIcao] = useState<string>('VHHH');
+  const [flightNo, setFlightNo] = useState<string>(`${profile.callsignPrefix || 'CX'}147`);
+  const [aircraftReg, setAircraftReg] = useState<string>(fleet[0]?.registration || 'B-LXS');
+  const [depIcao, setDepIcao] = useState<string>(profile.homeBase || 'VHHH');
   const [arrIcao, setArrIcao] = useState<string>('YBCS');
   const [altnIcao, setAltnIcao] = useState<string>('');
   const [airacCycle, setAiracCycle] = useState<string>(DEFAULT_AIRAC_CYCLE);
@@ -131,10 +169,45 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [remarks, setRemarks] = useState<string>('');
   const [syncFleet, setSyncFleet] = useState<boolean>(true);
 
-  const airacList = useMemo(() => {
-    const set = new Set<string>(logs.map((l) => l.airacCycle));
-    return ['ALL', ...Array.from(set).sort().reverse()];
-  }, [logs]);
+  // Dynamic Filter Options derived from existing logs
+  const { airacList, airlineList, airportList } = useMemo(() => {
+    const airacs = new Set<string>();
+    const airlines = new Set<string>();
+    const airports = new Set<string>();
+    for (const l of logs) {
+      if (l.airacCycle) airacs.add(l.airacCycle);
+      airlines.add(inferAirlineIcao(l.flightNo, fleet, l.aircraftReg, l.airlineIcao));
+      if (l.depIcao) airports.add(l.depIcao.toUpperCase());
+      if (l.arrIcao) airports.add(l.arrIcao.toUpperCase());
+    }
+    return {
+      airacList: Array.from(airacs).sort().reverse(),
+      airlineList: Array.from(airlines).sort(),
+      airportList: Array.from(airports).sort(),
+    };
+  }, [logs, fleet]);
+
+  // Dedicated Aircraft Stats Banner when navigated from FleetView ("查看执飞日志")
+  const focusedAircraftBanner = useMemo(() => {
+    if (mapFilter?.mode !== 'aircraft' || !mapFilter.aircraftReg) return null;
+    const reg = mapFilter.aircraftReg.toUpperCase();
+    const ac = fleet.find((a) => a.registration.toUpperCase() === reg);
+    const matchingPicLogs = logs.filter(
+      (l) => l.aircraftReg.toUpperCase() === reg && l.crewRole !== 'DEADHEAD'
+    );
+    const totalMinutes = matchingPicLogs.reduce((acc, l) => acc + (l.durationMinutes || 0), 0);
+    const totalCycles = matchingPicLogs.length;
+    const sampleLog = logs.find((l) => l.aircraftReg.toUpperCase() === reg);
+    return {
+      registration: reg,
+      type: ac?.type || sampleLog?.aircraftType || '—',
+      airlineIcao:
+        ac?.airlineIcao ||
+        inferAirlineIcao(sampleLog?.flightNo, fleet, reg, sampleLog?.airlineIcao),
+      totalMinutes,
+      totalCycles,
+    };
+  }, [mapFilter, fleet, logs]);
 
   // Count how many route versions exist per flight number
   const flightVersionCounts = useMemo(() => {
@@ -147,9 +220,17 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 
   const filteredLogs = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
-    return [...logs]
-      .sort((a, b) => new Date(b.ataUtc).getTime() - new Date(a.ataUtc).getTime())
+    return logs
       .filter((l) => {
+        const logAirline = inferAirlineIcao(l.flightNo, fleet, l.aircraftReg, l.airlineIcao);
+        if (airlineFilter !== 'ALL' && logAirline !== airlineFilter) return false;
+        if (
+          airportFilter !== 'ALL' &&
+          l.depIcao.toUpperCase() !== airportFilter &&
+          l.arrIcao.toUpperCase() !== airportFilter
+        ) {
+          return false;
+        }
         if (airacFilter !== 'ALL' && l.airacCycle !== airacFilter) return false;
         if (flightNoFilter && l.flightNo !== flightNoFilter) return false;
         if (mapFilter) {
@@ -163,12 +244,13 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           } else if (mapFilter.mode === 'arrival' && mapFilter.arrIcao) {
             if (l.arrIcao !== mapFilter.arrIcao) return false;
           } else if (mapFilter.mode === 'aircraft' && mapFilter.aircraftReg) {
-            if (l.aircraftReg !== mapFilter.aircraftReg) return false;
+            if (l.aircraftReg.toUpperCase() !== mapFilter.aircraftReg.toUpperCase()) return false;
           }
         }
         if (!q) return true;
         return (
           l.flightNo.toUpperCase().includes(q) ||
+          logAirline.includes(q) ||
           l.depIcao.toUpperCase().includes(q) ||
           l.arrIcao.toUpperCase().includes(q) ||
           (l.altnIcao || '').toUpperCase().includes(q) ||
@@ -178,8 +260,24 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           l.city.toUpperCase().includes(q) ||
           l.remarks.toUpperCase().includes(q)
         );
+      })
+      .sort((a, b) => {
+        if (sortMode === 'SIM_DESC') return getLogSimFlightTimeMs(b) - getLogSimFlightTimeMs(a);
+        if (sortMode === 'SIM_ASC') return getLogSimFlightTimeMs(a) - getLogSimFlightTimeMs(b);
+        if (sortMode === 'ARCHIVED_DESC') return getLogArchivedTimeMs(b) - getLogArchivedTimeMs(a);
+        return getLogArchivedTimeMs(a) - getLogArchivedTimeMs(b);
       });
-  }, [logs, searchQuery, airacFilter, flightNoFilter, mapFilter]);
+  }, [
+    logs,
+    fleet,
+    searchQuery,
+    airlineFilter,
+    airportFilter,
+    airacFilter,
+    flightNoFilter,
+    mapFilter,
+    sortMode,
+  ]);
 
   const handleCopyRoute = async (id: string, text: string) => {
     try {
@@ -208,9 +306,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   };
 
   const handlePlanParsedForLog = (parsed: ParsedFlightPlan) => {
-    if (parsed.flightNo) {
-      setFlightNo(parsed.flightNo);
-    }
+    if (parsed.flightNo) setFlightNo(parsed.flightNo);
     setDepIcao(parsed.depIcao);
     setArrIcao(parsed.arrIcao);
     if (parsed.altnIcao) setAltnIcao(parsed.altnIcao);
@@ -229,11 +325,13 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     const arrMeta = resolveAirportMeta(arrIcao, customAirports);
     const depMeta = resolveAirportMeta(depIcao, customAirports);
     const cityLabel =
-      arrIcao.toUpperCase() === 'VHHH' ? depMeta.city : arrMeta.city;
+      arrIcao.toUpperCase() === (profile.homeBase || 'VHHH') ? depMeta.city : arrMeta.city;
+    const nowIso = new Date().toISOString();
 
     const entry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       flightNo: flightNo.trim().toUpperCase(),
+      airlineIcao: inferAirlineIcao(flightNo, fleet, aircraftReg),
       aircraftReg,
       aircraftType: ac?.type || 'A35K',
       crewRole,
@@ -249,7 +347,8 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       durationMinutes: duration,
       remarks: remarks.trim(),
       trackPoints,
-      createdAtUtc: new Date().toISOString(),
+      archivedAt: nowIso,
+      createdAtUtc: nowIso,
     };
 
     onManualAddLog(entry, syncFleet);
@@ -257,19 +356,18 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     setRouteString('');
     setAltnIcao('');
     setRemarks('');
+    setTrackPoints(undefined);
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             {t.logbook.title}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            {t.logbook.subtitle}
-          </p>
+          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.logbook.subtitle}</p>
         </div>
 
         <button
@@ -279,84 +377,177 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             setAtdInput(isoToUtcInput(addMinutesUtc(simNowIso, -390)));
             setShowAddModal(true);
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/20 transition self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/20 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
           <span>{t.logbook.manualAddBtn}</span>
         </button>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-[#111827] p-3.5 rounded-2xl border border-slate-800">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-slate-400 mr-1 flex items-center gap-1">
-            <Layers className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>{t.logbook.airacFilterLabel}:</span>
-          </span>
-          {airacList.map((cycle) => (
-            <button
-              key={cycle}
-              onClick={() => setAiracFilter(cycle)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-mono transition ${
-                airacFilter === cycle
-                  ? 'bg-[#006564] text-white border border-[#38BDF8]/40'
-                  : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-            >
-              {cycle === 'ALL' ? `${t.logbook.allLogs} (${logs.length})` : `AIRAC ${cycle}`}
-            </button>
-          ))}
-          {flightNoFilter && (
-            <button
-              onClick={() => setFlightNoFilter(null)}
-              className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40 hover:bg-[#38BDF8]/30 transition"
-              title="点击清除航班号对比筛选"
-            >
-              <span>{t.logbook.clearFlightFilter}: {flightNoFilter}</span>
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-          {mapFilter && (
-            <button
-              onClick={onClearMapFilter}
-              className="ml-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition"
-              title={t.logbook.clearMapFilter}
-            >
-              <span>
-                {mapFilter.mode === 'route'
-                  ? `${t.logbook.filterRouteLabel}: ${mapFilter.depIcao}↔${mapFilter.arrIcao}`
-                  : mapFilter.mode === 'departure'
-                  ? `${t.logbook.filterDepLabel}: ${mapFilter.depIcao}`
-                  : mapFilter.mode === 'arrival'
-                  ? `${t.logbook.filterArrLabel}: ${mapFilter.arrIcao}`
-                  : `${t.logbook.filterAircraftLabel}: ${mapFilter.aircraftReg}`}
-              </span>
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      {/* Dedicated Aircraft Statistics Banner (when navigated from FleetView) */}
+      {focusedAircraftBanner && (
+        <div className="rounded-2xl bg-gradient-to-r from-[#006564]/35 via-[#111827] to-[#111827] border border-[#38BDF8]/40 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
+            <span className="inline-flex items-center gap-1.5 text-base font-bold text-white">
+              <Plane className="w-4 h-4 text-[#38BDF8]" />
+              <span>{focusedAircraftBanner.registration}</span>
+            </span>
+            <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+              {focusedAircraftBanner.type}
+            </span>
+            <span className="text-xs px-2 py-0.5 rounded bg-[#006564]/40 text-[#38BDF8] border border-[#006564]">
+              {focusedAircraftBanner.airlineIcao}
+            </span>
+            <span className="text-slate-600 hidden sm:inline">|</span>
+            <span className="text-xs sm:text-sm text-slate-300 font-sans">
+              {isZh ? '累计执飞' : 'Total'}{' '}
+              <strong className="font-mono text-emerald-400">
+                {formatDurationMinutes(focusedAircraftBanner.totalMinutes)}
+              </strong>{' '}
+              · {isZh ? '完成' : ''}{' '}
+              <strong className="font-mono text-[#38BDF8]">
+                {focusedAircraftBanner.totalCycles}
+              </strong>{' '}
+              {t.fleet.cyclesUnit}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClearMapFilter}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 transition"
+          >
+            <span>{t.logbook.clearMapFilter}</span>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Compact Multi-Dimensional Filter & Dual-Time Sort Bar */}
+      <div className="rounded-2xl bg-[#111827] p-3.5 border border-slate-800 space-y-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          {/* Airline Filter */}
+          <select
+            value={airlineFilter}
+            onChange={(e) => setAirlineFilter(e.target.value)}
+            aria-label={t.logbook.allAirlines}
+            className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-sans text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
+          >
+            <option value="ALL">
+              {t.logbook.allAirlines} ({airlineList.length})
+            </option>
+            {airlineList.map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+
+          {/* Airport Filter */}
+          <select
+            value={airportFilter}
+            onChange={(e) => setAirportFilter(e.target.value)}
+            aria-label={t.logbook.allAirports}
+            className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-mono text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
+          >
+            <option value="ALL">
+              {t.logbook.allAirports} ({airportList.length})
+            </option>
+            {airportList.map((icao) => (
+              <option key={icao} value={icao}>
+                {icao} · {resolveAirportMeta(icao, customAirports).city}
+              </option>
+            ))}
+          </select>
+
+          {/* AIRAC Filter */}
+          <select
+            value={airacFilter}
+            onChange={(e) => setAiracFilter(e.target.value)}
+            aria-label={t.logbook.airacFilterLabel}
+            className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-mono text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
+          >
+            <option value="ALL">
+              {t.logbook.airacFilterLabel}: {t.logbook.allLogs} ({logs.length})
+            </option>
+            {airacList.map((cycle) => (
+              <option key={cycle} value={cycle}>
+                AIRAC {cycle}
+              </option>
+            ))}
+          </select>
+
+          {/* 4-Way Dual-Time Sort */}
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as LogSortMode)}
+            aria-label="Sort Logs"
+            className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-sans text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
+          >
+            <option value="SIM_DESC">{t.logbook.sortSimDesc}</option>
+            <option value="SIM_ASC">{t.logbook.sortSimAsc}</option>
+            <option value="ARCHIVED_DESC">{t.logbook.sortArchivedDesc}</option>
+            <option value="ARCHIVED_ASC">{t.logbook.sortArchivedAsc}</option>
+          </select>
+
+          {/* Search Box */}
+          <div className="relative col-span-2 sm:col-span-2 lg:col-span-1">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t.logbook.searchPlaceholder}
+              className="w-full h-9 pl-8 pr-7 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="relative min-w-[270px]">
-          <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.logbook.searchPlaceholder}
-            className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#0B0F19] border border-slate-700/80 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-500 focus:outline-none focus:border-[#38BDF8]"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
+        {/* Active Contextual Filter Chips */}
+        {(flightNoFilter || (mapFilter && mapFilter.mode !== 'aircraft')) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-800/70">
+            {flightNoFilter && (
+              <button
+                type="button"
+                onClick={() => setFlightNoFilter(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-mono bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40 hover:bg-[#38BDF8]/30 transition"
+              >
+                <span>
+                  {t.logbook.clearFlightFilter}: {flightNoFilter}
+                </span>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {mapFilter && mapFilter.mode !== 'aircraft' && (
+              <button
+                type="button"
+                onClick={onClearMapFilter}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition"
+              >
+                <span>
+                  {mapFilter.mode === 'route'
+                    ? `${t.logbook.filterRouteLabel}: ${mapFilter.depIcao}↔${mapFilter.arrIcao}`
+                    : mapFilter.mode === 'departure'
+                    ? `${t.logbook.filterDepLabel}: ${mapFilter.depIcao}`
+                    : `${t.logbook.filterArrLabel}: ${mapFilter.arrIcao}`}
+                </span>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Log Entries List */}
+      {/* Log Entries List (Clear Hierarchy: Prominent 24h Times & Duration, Collapsed Route/Remarks) */}
       {filteredLogs.length === 0 ? (
         <div className="rounded-2xl bg-[#111827]/90 border border-dashed border-slate-700/80 p-10 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mx-auto text-[#38BDF8]">
@@ -368,29 +559,38 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3.5">
           {filteredLogs.map((log) => {
             const depMeta = resolveAirportMeta(log.depIcao, customAirports);
             const arrMeta = resolveAirportMeta(log.arrIcao, customAirports);
+            const logAirline = inferAirlineIcao(
+              log.flightNo,
+              fleet,
+              log.aircraftReg,
+              log.airlineIcao
+            );
             const versionsForFlight = flightVersionCounts[log.flightNo] || 1;
+            const isExpanded = Boolean(expandedIds[log.id]);
+            const hasDetails = Boolean(log.routeString || log.remarks || log.altnIcao);
 
             return (
               <div
                 key={log.id}
-                className="rounded-2xl bg-[#111827] border border-slate-800 hover:border-slate-700 transition p-5 shadow-lg space-y-3.5"
+                className="rounded-2xl bg-[#111827] border border-slate-800 hover:border-slate-700 transition p-4 sm:p-5 shadow-lg space-y-3"
               >
-                {/* Top Metadata Strip */}
+                {/* Row 1: Compact Metadata Tags */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                      {logAirline}
+                    </span>
                     <button
                       type="button"
                       onClick={() =>
-                        setFlightNoFilter((prev) =>
-                          prev === log.flightNo ? null : log.flightNo
-                        )
+                        setFlightNoFilter((prev) => (prev === log.flightNo ? null : log.flightNo))
                       }
-                      title="点击按此航班号筛选对比历史多版本航路"
-                      className={`font-mono text-sm font-bold px-2.5 py-1 rounded-md border transition ${
+                      title={isZh ? '点击对比该航班历史记录' : 'Filter by flight number'}
+                      className={`font-mono text-xs sm:text-sm font-bold px-2.5 py-0.5 rounded-md border transition ${
                         flightNoFilter === log.flightNo
                           ? 'bg-[#38BDF8] text-slate-950 border-[#38BDF8]'
                           : 'bg-[#006564]/40 text-[#38BDF8] border-[#006564] hover:border-[#38BDF8]'
@@ -401,7 +601,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCopyRoute(`fno-${log.id}`, log.flightNo)}
-                      title="复制航班号"
+                      title={isZh ? '复制航班号' : 'Copy Flight No'}
                       className="p-1 rounded bg-slate-800/70 hover:bg-slate-700 text-slate-400 hover:text-white transition"
                     >
                       {copiedId === `fno-${log.id}` ? (
@@ -410,20 +610,15 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                         <Copy className="w-3 h-3" />
                       )}
                     </button>
-                    <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-800 text-white border border-slate-700">
+                    <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-800 text-white border border-slate-700 whitespace-nowrap">
                       {log.aircraftReg} · {log.aircraftType}
                     </span>
-                    <span className="font-mono text-xs px-2.5 py-1 rounded-md bg-[#38BDF8]/15 text-[#38BDF8] border border-[#38BDF8]/30">
+                    <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25 whitespace-nowrap">
                       AIRAC {log.airacCycle}
                     </span>
-                    {log.altnIcao && (
-                      <span className="font-mono text-xs px-2 py-1 rounded-md bg-slate-800/80 text-amber-300 border border-slate-700">
-                        ALTN {log.altnIcao}
-                      </span>
-                    )}
                     {log.routeTag && (
                       <span
-                        className={`text-[11px] px-2 py-0.5 rounded border ${
+                        className={`text-[11px] px-2 py-0.5 rounded border whitespace-nowrap ${
                           ROUTE_TAG_STYLES[log.routeTag] ||
                           'bg-slate-800 text-slate-300 border-slate-700'
                         }`}
@@ -432,121 +627,193 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                       </span>
                     )}
                     {log.crewRole === 'DEADHEAD' && (
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
-                        乘机/备用 (DEADHEAD)
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 whitespace-nowrap">
+                        DEADHEAD
                       </span>
                     )}
                     {versionsForFlight > 1 && (
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                        多版本航路 (共 {versionsForFlight} 次)
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap">
+                        {isZh ? `${versionsForFlight} 次记录` : `${versionsForFlight} logs`}
                       </span>
                     )}
                   </div>
+                </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-emerald-400">
-                      {t.logbook.airborneTime} {formatDurationMinutes(log.durationMinutes)}
+                {/* Row 2: Hero Core Flight Time & 24h Timestamps Highlight Block */}
+                <div className="grid grid-cols-1 md:grid-cols-7 gap-3 bg-[#0B0F19] rounded-xl p-3.5 sm:p-4 border border-slate-800/90 items-center">
+                  {/* Origin & Prominent 24h ATD */}
+                  <div className="md:col-span-3">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-xl font-extrabold text-white tracking-tight">
+                        {log.depIcao}
+                      </span>
+                      <span className="text-xs text-slate-300 whitespace-nowrap">
+                        {depMeta.city} ({depMeta.iata})
+                      </span>
+                    </div>
+                    <div className="font-mono text-sm font-bold text-[#38BDF8] mt-1 whitespace-nowrap">
+                      ATD {formatUtcZulu(log.atdUtc)}
+                    </div>
+                    <div className="font-mono text-xs text-slate-300 mt-0.5">
+                      <LocalTime24Compact
+                        isoUtc={log.atdUtc}
+                        icao={log.depIcao}
+                        customAirports={customAirports}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Center: Bold Hero Flight Duration */}
+                  <div className="md:col-span-1 flex md:flex-col items-center justify-between md:justify-center gap-1 py-1.5 md:py-0 border-y md:border-y-0 border-slate-800/70">
+                    <span className="font-mono text-lg sm:text-xl font-extrabold text-emerald-400 tracking-tight whitespace-nowrap">
+                      {formatDurationMinutes(log.durationMinutes)}
                     </span>
+                    <div className="flex items-center gap-1 text-slate-500">
+                      <div className="h-px w-6 bg-slate-700" />
+                      <ArrowRight className="w-3.5 h-3.5 text-[#38BDF8]" />
+                      <div className="h-px w-6 bg-slate-700" />
+                    </div>
+                  </div>
+
+                  {/* Destination & Prominent 24h ATA */}
+                  <div className="md:col-span-3 md:text-right">
+                    <div className="flex flex-wrap items-baseline md:justify-end gap-2">
+                      <span className="text-xs text-slate-300 whitespace-nowrap order-2 md:order-1">
+                        {arrMeta.city} ({arrMeta.iata})
+                      </span>
+                      <span className="font-mono text-xl font-extrabold text-white tracking-tight order-1 md:order-2">
+                        {log.arrIcao}
+                      </span>
+                    </div>
+                    <div className="font-mono text-sm font-bold text-emerald-300 mt-1 whitespace-nowrap">
+                      ATA {formatUtcZulu(log.ataUtc)}
+                    </div>
+                    <div className="font-mono text-xs text-slate-300 mt-0.5">
+                      <LocalTime24Compact
+                        isoUtc={log.ataUtc}
+                        icao={log.arrIcao}
+                        customAirports={customAirports}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 3: Compact Bottom Actions (Foldable Route & Remarks + Edit/Delete) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpandLog(log.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                      isExpanded
+                        ? 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40'
+                        : 'bg-[#0B0F19] hover:bg-slate-800 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    <span>
+                      {isExpanded ? t.logbook.hideRouteDetails : t.logbook.toggleRouteDetails}
+                    </span>
+                    {!isExpanded && log.altnIcao && (
+                      <span className="font-mono text-[10px] text-amber-300/90">
+                        · ALTN {log.altnIcao}
+                      </span>
+                    )}
+                    {isExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => openEditModal(log)}
                       title={t.logbook.editLogBtn}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[11px] text-slate-200 border border-slate-700 transition"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition"
                     >
                       <Pencil className="w-3 h-3 text-[#38BDF8]" />
                       <span>{t.logbook.editLogBtn}</span>
                     </button>
                     <button
-                      onClick={() => onDeleteLog(log.id)}
-                      title="删除此条日志"
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition"
+                      type="button"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            isZh
+                              ? `确定删除 ${log.flightNo} (${log.depIcao}→${log.arrIcao}) 的历史日志吗？删除后将自动重新计算该机累计工时。`
+                              : `Delete flight log ${log.flightNo} (${log.depIcao}→${log.arrIcao})? Fleet hours will auto-reconcile.`
+                          )
+                        ) {
+                          onDeleteLog(log.id);
+                        }
+                      }}
+                      title={isZh ? '删除此条日志' : 'Delete log'}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/30 transition"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                {/* Airports & Actual Timestamps */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-[#0B0F19] rounded-xl p-3.5 border border-slate-800/90 items-center">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-lg font-bold text-white">
-                        {log.depIcao}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        {depMeta.city} ({depMeta.iata})
-                      </span>
-                    </div>
-                    <div className="font-mono text-xs text-[#38BDF8] mt-0.5">
-                      ATD {formatUtcZulu(log.atdUtc)}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {formatAirportLocal(log.atdUtc, log.depIcao, customAirports)}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-center gap-2 text-slate-500">
-                    <div className="h-px w-10 bg-slate-700" />
-                    <ArrowRight className="w-4 h-4 text-[#38BDF8]" />
-                    <div className="h-px w-10 bg-slate-700" />
-                  </div>
-
-                  <div className="md:text-right">
-                    <div className="flex items-center md:justify-end gap-2">
-                      <span className="text-xs text-slate-400">
-                        {arrMeta.city} ({arrMeta.iata})
-                      </span>
-                      <span className="font-mono text-lg font-bold text-white">
-                        {log.arrIcao}
-                      </span>
-                    </div>
-                    <div className="font-mono text-xs text-emerald-400 mt-0.5">
-                      ATA {formatUtcZulu(log.ataUtc)}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-400">
-                      {formatAirportLocal(log.ataUtc, log.arrIcao, customAirports)}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Archived Route String */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span className="font-mono uppercase tracking-wider flex items-center gap-1.5">
-                      <FileText className="w-3.5 h-3.5 text-[#38BDF8]" />
-                      <span>ARCHIVED ROUTE STRING (AIRAC {log.airacCycle})</span>
-                    </span>
-                    {log.routeString && (
-                      <button
-                        onClick={() => handleCopyRoute(log.id, log.routeString)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 transition"
-                      >
-                        {copiedId === log.id ? (
-                          <>
-                            <Check className="w-3 h-3 text-emerald-400" />
-                            <span className="text-emerald-300">已复制</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>复制航路到 SimBrief</span>
-                          </>
+                {/* Collapsible Route String, ALTN & Remarks */}
+                {isExpanded && (
+                  <div className="pt-2.5 border-t border-slate-800/80 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2 font-mono">
+                        <span className="uppercase tracking-wider">
+                          ARCHIVED ROUTE STRING (AIRAC {log.airacCycle})
+                        </span>
+                        {log.altnIcao && (
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700">
+                            ALTN {log.altnIcao}
+                          </span>
                         )}
-                      </button>
-                    )}
-                  </div>
-                  <div className="rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 text-xs text-slate-200">
-                    <RouteTokenDisplay
-                      routeString={log.routeString}
-                      emptyText="（当次未记录详细航路字符串）"
-                    />
-                  </div>
-                </div>
+                      </div>
+                      {log.routeString && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyRoute(log.id, log.routeString)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 transition"
+                        >
+                          {copiedId === log.id ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-400" />
+                              <span className="text-emerald-300">{t.logbook.copied}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>{t.logbook.copyRoute}</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
 
-                {log.remarks && (
-                  <div className="text-xs text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-lg px-3 py-2">
-                    <span className="text-slate-500 mr-1.5">运行备注:</span>
-                    {log.remarks}
+                    <div className="rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 text-xs text-slate-200">
+                      <RouteTokenDisplay
+                        routeString={log.routeString}
+                        emptyText={
+                          isZh
+                            ? '（当次未记录详细航路字符串）'
+                            : '(No route string archived)'
+                        }
+                      />
+                    </div>
+
+                    {log.remarks && (
+                      <div className="text-xs text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-lg px-3 py-2">
+                        <span className="text-slate-500 mr-1.5">{t.logbook.remarksLabel}:</span>
+                        {log.remarks}
+                      </div>
+                    )}
+
+                    {!hasDetails && (
+                      <div className="text-xs text-slate-500">
+                        {isZh ? '暂无额外航路或备注信息。' : 'No route string or remarks recorded.'}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -580,32 +847,34 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">AIRAC 周期</label>
+                  <label className="block text-xs text-slate-300 mb-1">AIRAC</label>
                   <input
                     type="text"
                     required
                     value={editAirac}
                     onChange={(e) => setEditAirac(e.target.value.toUpperCase())}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] font-bold"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] font-bold"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">备降场 (ALTN)</label>
+                  <label className="block text-xs text-slate-300 mb-1">ALTN</label>
                   <input
                     type="text"
                     maxLength={4}
                     value={editAltnIcao}
                     onChange={(e) => setEditAltnIcao(e.target.value.toUpperCase())}
-                    placeholder="如 YBTL"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-amber-300 uppercase"
+                    placeholder="YBTL"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-amber-300 uppercase"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">航路标签</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '航路标签' : 'Tag'}
+                  </label>
                   <select
                     value={editRouteTag}
                     onChange={(e) => setEditRouteTag(e.target.value as RouteTag)}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-white"
                   >
                     <option value="标准航路">标准航路</option>
                     <option value="延长绕飞">延长绕飞</option>
@@ -617,7 +886,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
-                  航路字符串 (Route String)
+                  {isZh ? '航路字符串 (Route String)' : 'Route String'}
                 </label>
                 <textarea
                   rows={3}
@@ -628,7 +897,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">运行备注</label>
+                <label className="block text-xs text-slate-300 mb-1">
+                  {t.logbook.remarksLabel}
+                </label>
                 <textarea
                   rows={2}
                   value={editRemarks}
@@ -647,7 +918,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                   onClick={() => setEditingLog(null)}
                   className="px-4 py-2 rounded-lg bg-slate-800 text-xs text-slate-300"
                 >
-                  取消
+                  {isZh ? '取消' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
@@ -661,14 +932,12 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
         </div>
       )}
 
-      {/* Manual Add Flight Log Modal */}
+      {/* Manual Add Flight Log Modal (Uses Strict 24h UtcDatetimePicker) */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
           <div className="w-full max-w-xl rounded-2xl bg-[#111827] border border-slate-700 shadow-2xl overflow-hidden my-8">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-              <h2 className="text-base font-bold text-white">
-                手动补录历史飞行日志 (支持多版本 AIRAC 对比)
-              </h2>
+              <h2 className="text-base font-bold text-white">{t.logbook.manualAddBtn}</h2>
               <button
                 onClick={() => setShowAddModal(false)}
                 className="p-1 text-slate-400 hover:text-white"
@@ -677,7 +946,10 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleManualSubmit} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
+            <form
+              onSubmit={handleManualSubmit}
+              className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
+            >
               <FlightPlanDropzone
                 onParsed={handlePlanParsedForLog}
                 simbriefUsername={profile.simbriefUsername}
@@ -687,23 +959,27 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">航班号</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '航班号' : 'Flight No'}
+                  </label>
                   <input
                     type="text"
                     required
                     value={flightNo}
                     onChange={(e) => handleQuickFillFromRoute(e.target.value)}
                     placeholder="CX147"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-white uppercase"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">执飞注册号</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '执飞注册号' : 'Aircraft Reg'}
+                  </label>
                   <select
                     value={aircraftReg}
                     onChange={(e) => setAircraftReg(e.target.value)}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs font-sans text-white"
                   >
                     {fleet.map((ac) => (
                       <option key={ac.registration} value={ac.registration}>
@@ -714,58 +990,64 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">AIRAC 周期</label>
+                  <label className="block text-xs text-slate-300 mb-1">AIRAC</label>
                   <input
                     type="text"
                     required
                     value={airacCycle}
                     onChange={(e) => setAiracCycle(e.target.value.toUpperCase())}
                     placeholder="2612"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] font-bold"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] font-bold"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">起飞机场 (ICAO)</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '起飞机场' : 'Origin'}
+                  </label>
                   <input
                     type="text"
                     required
                     maxLength={4}
                     value={depIcao}
                     onChange={(e) => setDepIcao(e.target.value.toUpperCase())}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-white uppercase"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">落地机场 (ICAO)</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '落地机场' : 'Arrival'}
+                  </label>
                   <input
                     type="text"
                     required
                     maxLength={4}
                     value={arrIcao}
                     onChange={(e) => setArrIcao(e.target.value.toUpperCase())}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-white uppercase"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">备降场 (ALTN)</label>
+                  <label className="block text-xs text-slate-300 mb-1">ALTN</label>
                   <input
                     type="text"
                     maxLength={4}
                     value={altnIcao}
                     onChange={(e) => setAltnIcao(e.target.value.toUpperCase())}
-                    placeholder="如 YBTL"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-amber-300 uppercase"
+                    placeholder="YBTL"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-amber-300 uppercase"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">航路标签</label>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '航路标签' : 'Tag'}
+                  </label>
                   <select
                     value={routeTag}
                     onChange={(e) => setRouteTag(e.target.value as RouteTag)}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-white"
                   >
                     <option value="标准航路">标准航路</option>
                     <option value="延长绕飞">延长绕飞</option>
@@ -775,31 +1057,35 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">实际起飞 ATD (UTC)</label>
-                  <input
-                    type="datetime-local"
-                    required
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '实际起飞 ATD (UTC 24h)' : 'Actual ATD (UTC 24h)'}
+                  </label>
+                  <UtcDatetimePicker
                     value={atdInput}
-                    onChange={(e) => setAtdInput(e.target.value)}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                    onChange={setAtdInput}
+                    accent="sky"
+                    ariaLabel="Manual Log ATD UTC"
+                    className="w-full justify-between"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-300 mb-1">实际落地 ATA (UTC)</label>
-                  <input
-                    type="datetime-local"
-                    required
+                  <label className="block text-xs text-slate-300 mb-1">
+                    {isZh ? '实际落地 ATA (UTC 24h)' : 'Actual ATA (UTC 24h)'}
+                  </label>
+                  <UtcDatetimePicker
                     value={ataInput}
-                    onChange={(e) => setAtaInput(e.target.value)}
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                    onChange={setAtaInput}
+                    accent="emerald"
+                    ariaLabel="Manual Log ATA UTC"
+                    className="w-full justify-between"
                   />
                 </div>
               </div>
 
               <div className="text-xs font-mono text-slate-400">
-                自动计算空中耗时:{' '}
+                {isZh ? '自动计算空中耗时:' : 'Calculated Flight Time:'}{' '}
                 <strong className="text-emerald-400">
                   {formatDurationMinutes(
                     diffMinutesUtc(utcInputToIso(atdInput), utcInputToIso(ataInput))
@@ -809,7 +1095,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
-                  当次完整航路字符串 (Route String)
+                  {isZh ? '当次完整航路字符串 (Route String)' : 'Route String'}
                 </label>
                 <textarea
                   rows={3}
@@ -821,13 +1107,15 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">天气 / 油量 / 备注</label>
+                <label className="block text-xs text-slate-300 mb-1">
+                  {t.logbook.remarksLabel}
+                </label>
                 <input
                   type="text"
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="如 FL350, BLOCK 56.7T, 顺风 15kt"
-                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-white"
+                  placeholder="FL350, BLOCK 56.7T"
+                  className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs text-white"
                 />
               </div>
 
@@ -840,15 +1128,23 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     onChange={(e) => setSyncFleet(e.target.checked)}
                     className="rounded border-slate-600 bg-[#0B0F19] text-[#006564]"
                   />
-                  <span>同步累加该注册号飞机的执飞工时、起降架次并更新停场位置</span>
+                  <span>
+                    {isZh
+                      ? '更新该注册号停场位置并同步统计'
+                      : 'Update aircraft location & sync stats'}
+                  </span>
                 </label>
                 <select
                   value={crewRole}
                   onChange={(e) => setCrewRole(e.target.value as CrewRole)}
-                  className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 py-1 text-xs text-white"
+                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-white"
                 >
-                  <option value="PIC">PIC 主驾 (计入工时)</option>
-                  <option value="DEADHEAD">DEADHEAD 乘机/备用 (不计工时)</option>
+                  <option value="PIC">
+                    {isZh ? 'PIC 主驾 (计入工时)' : 'PIC (Counts Hours)'}
+                  </option>
+                  <option value="DEADHEAD">
+                    {isZh ? 'DEADHEAD 乘机/备用 (不计工时)' : 'DEADHEAD (No Hours)'}
+                  </option>
                 </select>
               </div>
 
@@ -858,13 +1154,13 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                   onClick={() => setShowAddModal(false)}
                   className="px-4 py-2 rounded-lg bg-slate-800 text-xs text-slate-300"
                 >
-                  取消
+                  {isZh ? '取消' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-2 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white"
                 >
-                  归档写入日志
+                  {isZh ? '归档写入日志' : 'Save Log Entry'}
                 </button>
               </div>
             </form>

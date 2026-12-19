@@ -51,8 +51,10 @@ export interface Aircraft {
   airlineIcao?: string; // e.g., 'CPA', 'ANA'
   airlineName?: string; // e.g., 'Cathay Pacific'
   currentLocation: string; // ICAO code, initially homeBase
-  totalMinutes: number; // Accumulated airborne/block minutes
-  totalCycles: number; // Completed flight legs
+  totalMinutes: number; // Accumulated airborne/block minutes (SSOT derived from Logbook)
+  totalCycles: number; // Completed flight legs (SSOT derived from Logbook)
+  lastFlightNumber?: string; // Most recent logged flight number (SSOT derived from Logbook)
+  lastFlownAt?: string; // ISO UTC timestamp of most recent logged flight
   isCustom?: boolean;
   notes?: string;
 }
@@ -130,6 +132,7 @@ export interface FlightLogEntry {
   id: string;
   dispatchId?: string;
   flightNo: string;
+  airlineIcao?: string; // Optional airline ICAO code (inferred from flightNo/fleet when absent)
   aircraftReg: string;
   aircraftType: string;
   crewRole?: CrewRole; // Defaults to 'PIC' for legacy logs
@@ -145,6 +148,7 @@ export interface FlightLogEntry {
   durationMinutes: number;
   remarks: string;
   trackPoints?: [number, number][]; // Optional real waypoint coordinates [lon, lat]
+  archivedAt?: string; // Real-world UTC ISO timestamp when logged/archived (legacy falls back to createdAtUtc/ataUtc)
   createdAtUtc: string;
 }
 

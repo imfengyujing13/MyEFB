@@ -1,29 +1,50 @@
-import React, { useState } from 'react';
-import { Building2, Check, Globe2, Plus, Sparkles, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Globe2,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AIRLINE_PRESETS, AirlinePreset } from '../data/airlinePresets';
 import { useI18n } from '../i18n/I18nContext';
-import { AirportMeta, PilotProfile } from '../types/efb';
+import { Aircraft, AirportMeta, PilotProfile, RoutePair } from '../types/efb';
 import { resolveAirportMeta } from '../utils/timeUtils';
 
 interface AirlineHubModalProps {
   profile: PilotProfile;
+  fleet: Aircraft[];
+  routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
   onClose: () => void;
   onUpdateProfile: (next: PilotProfile) => void;
-  onApplyPreset: (preset: AirlinePreset, mode: 'append' | 'replace') => void;
+  onImportPreset: (preset: AirlinePreset) => void;
+  onRemovePreset: (preset: AirlinePreset) => void;
+  onResetFleetAndRoutes: () => void;
 }
 
 export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   profile,
+  fleet,
+  routes,
   customAirports,
   onClose,
   onUpdateProfile,
-  onApplyPreset,
+  onImportPreset,
+  onRemovePreset,
+  onResetFleetAndRoutes,
 }) => {
-  const { t } = useI18n();
-  const [mergeMode, setMergeMode] = useState<'append' | 'replace'>('append');
+  const { locale, t } = useI18n();
+  const isZh = locale === 'zh-CN';
+  const [showDangerZone, setShowDangerZone] = useState<boolean>(false);
 
-  // Editable custom/current profile fields
+  // Editable current base & profile fields
   const [homeBase, setHomeBase] = useState<string>(profile.homeBase);
   const [airlineName, setAirlineName] = useState<string>(profile.airlineName);
   const [airlineIcao, setAirlineIcao] = useState<string>(profile.airlineIcao);
@@ -33,6 +54,22 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   );
 
   const resolvedBase = resolveAirportMeta(homeBase || 'VHHH', customAirports);
+
+  // Detect loaded counts per airline ICAO
+  const loadedStatsByAirline = useMemo(() => {
+    const map: Record<string, { fleetCount: number; routeCount: number }> = {};
+    for (const ac of fleet) {
+      const code = (ac.airlineIcao || 'CPA').toUpperCase();
+      if (!map[code]) map[code] = { fleetCount: 0, routeCount: 0 };
+      map[code].fleetCount += 1;
+    }
+    for (const r of routes) {
+      const code = (r.airlineIcao || 'CPA').toUpperCase();
+      if (!map[code]) map[code] = { fleetCount: 0, routeCount: 0 };
+      map[code].routeCount += 1;
+    }
+    return map;
+  }, [fleet, routes]);
 
   const handleSaveProfileOnly = (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,23 +112,24 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
           </button>
         </div>
 
-        <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
-          {/* Current Profile & Custom Airline Quick Editor */}
+        <div className="p-5 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">
+          {/* Section 1: Current Base & Basic Profile */}
           <form
             onSubmit={handleSaveProfileOnly}
             className="rounded-xl bg-[#0B0F19] border border-slate-800 p-4 space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-[#38BDF8] flex items-center gap-1.5">
                 <Globe2 className="w-4 h-4" />
-                <span>{t.hubModal.currentProfile} / {t.hubModal.customTitle}</span>
+                <span>{t.hubModal.currentProfile}</span>
               </div>
               <span className="font-mono text-[11px] text-slate-400">
-                {resolvedBase.icao} ({resolvedBase.iata}) · {resolvedBase.city} · {resolvedBase.timezone}
+                {resolvedBase.icao} ({resolvedBase.iata}) · {resolvedBase.city} ·{' '}
+                {resolvedBase.timezone}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">
                   {t.hubModal.homeBaseLabel}
@@ -102,7 +140,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   value={homeBase}
                   onChange={(e) => setHomeBase(e.target.value.toUpperCase())}
                   placeholder="VHHH"
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] font-bold uppercase focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] font-bold uppercase focus:outline-none focus:border-[#38BDF8]"
                 />
               </div>
               <div>
@@ -113,7 +151,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   type="text"
                   value={airlineName}
                   onChange={(e) => setAirlineName(e.target.value)}
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs text-white focus:outline-none focus:border-[#38BDF8]"
                 />
               </div>
               <div>
@@ -125,7 +163,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   maxLength={4}
                   value={airlineIcao}
                   onChange={(e) => setAirlineIcao(e.target.value.toUpperCase())}
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
                 />
               </div>
               <div>
@@ -137,21 +175,25 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   maxLength={4}
                   value={callsignPrefix}
                   onChange={(e) => setCallsignPrefix(e.target.value.toUpperCase())}
-                  className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
+                  className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
                 />
               </div>
             </div>
 
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">
-                SimBrief Pilot ID / Username (用于一键在线拉取最新 OFP 计划)
+                {isZh
+                  ? 'SimBrief Pilot ID / Username（用于一键在线拉取最新 OFP 计划）'
+                  : 'SimBrief Pilot ID / Username (for one-click online OFP fetch)'}
               </label>
               <input
                 type="text"
                 value={simbriefUsername}
                 onChange={(e) => setSimbriefUsername(e.target.value)}
-                placeholder="如: 123456 或 your_simbrief_username"
-                className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
+                placeholder={
+                  isZh ? '如: 123456 或 your_simbrief_username' : 'e.g. 123456 or your_username'
+                }
+                className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
               />
             </div>
 
@@ -167,111 +209,154 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
             </div>
           </form>
 
-          {/* Merge Mode Selector */}
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-300">
-              {t.hubModal.mergeModeTitle}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setMergeMode('append')}
-                className={`p-3 rounded-xl border text-left text-xs transition ${
-                  mergeMode === 'append'
-                    ? 'bg-[#006564]/30 border-[#38BDF8] text-white'
-                    : 'bg-[#0B0F19] border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
-              >
-                <div className="font-semibold flex items-center gap-1.5">
-                  <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{t.hubModal.modeAppend}</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMergeMode('replace')}
-                className={`p-3 rounded-xl border text-left text-xs transition ${
-                  mergeMode === 'replace'
-                    ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                    : 'bg-[#0B0F19] border-slate-800 text-slate-400 hover:border-slate-700'
-                }`}
-              >
-                <div className="font-semibold">{t.hubModal.modeReplace}</div>
-              </button>
-            </div>
-          </div>
-
-          {/* 14 Global Airline Presets Grid */}
+          {/* Section 2: Global Airline Presets (Reversible Per-Airline Import / Remove) */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[#38BDF8]" />
                 <span>{t.hubModal.presetsTitle}</span>
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {t.hubModal.safePresetNote}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {AIRLINE_PRESETS.map((preset) => {
-                const isActive = profile.activeAirlineId === preset.id;
+                const loaded = loadedStatsByAirline[preset.airlineIcao.toUpperCase()];
+                const isLoaded = Boolean(loaded && (loaded.fleetCount > 0 || loaded.routeCount > 0));
+                const isPrimary = profile.airlineIcao.toUpperCase() === preset.airlineIcao.toUpperCase();
+
                 return (
                   <div
                     key={preset.id}
                     className={`rounded-xl bg-[#0B0F19] border p-3.5 flex flex-col justify-between transition ${
-                      isActive
-                        ? 'border-[#38BDF8] shadow-lg shadow-[#38BDF8]/10'
+                      isLoaded
+                        ? 'border-emerald-500/40'
                         : 'border-slate-800 hover:border-slate-700'
                     }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0"
                             style={{ backgroundColor: preset.themeAccent }}
                           />
-                          <span className="text-xs font-bold text-white">
-                            {preset.airlineNameZh}
+                          <span className="text-xs font-bold text-white truncate">
+                            {isZh ? preset.airlineNameZh : preset.airlineName}
                           </span>
                         </div>
-                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-[#38BDF8]">
+                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-[#38BDF8] shrink-0">
                           {preset.airlineIcao} / {preset.callsignPrefix}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
-                        {preset.airlineName} · Base{' '}
-                        <span className="font-mono text-slate-200 font-semibold">
-                          {preset.homeBase} ({preset.homeBaseIata})
+
+                      <div className="text-[11px] text-slate-400 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>
+                          Base{' '}
+                          <span className="font-mono text-slate-200 font-semibold">
+                            {preset.homeBase} ({preset.homeBaseIata})
+                          </span>
                         </span>
+                        {isLoaded && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono text-[10px]">
+                            <Check className="w-2.5 h-2.5" />
+                            <span>{t.hubModal.loadedBadge}</span>
+                          </span>
+                        )}
+                        {isPrimary && (
+                          <span className="text-[10px] font-mono text-[#38BDF8]">
+                            ({isZh ? '主基地' : 'Primary'})
+                          </span>
+                        )}
                       </div>
+
                       <p className="text-[11px] text-slate-500 mt-1.5 line-clamp-2">
                         {preset.description}
                       </p>
                     </div>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between">
-                      <span className="font-mono text-[11px] text-slate-400">
+                    <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap">
                         {preset.fleet.length} {t.hubModal.aircraftCountUnit} · {preset.routes.length}{' '}
                         {t.hubModal.routeCountUnit}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onApplyPreset(preset, mergeMode);
-                          onClose();
-                        }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
-                          isActive
-                            ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
-                            : 'bg-[#006564]/40 hover:bg-[#006564] text-white border border-[#006564]'
-                        }`}
-                      >
-                        {t.hubModal.applyPresetBtn}
-                      </button>
+
+                      {isLoaded ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const ok = window.confirm(
+                              isZh
+                                ? `确定移除【${preset.airlineNameZh}】的机队与航线预设吗？\n\n安全保障：\n• 正在执飞或过站中的飞机不会被移除；\n• 您的全部历史飞行日志与累计工时完全保留。`
+                                : `Remove ${preset.airlineName} preset fleet & routes?\n\nSafety:\n• Aircraft with active tasks will be kept;\n• All flight logs and cumulative hours remain untouched.`
+                            );
+                            if (ok) onRemovePreset(preset);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 hover:bg-red-500/20 text-slate-300 hover:text-red-300 border border-slate-700 hover:border-red-500/40 transition whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{t.hubModal.removePresetBtn}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onImportPreset(preset)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#006564]/45 hover:bg-[#006564] text-white border border-[#006564] transition whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>{t.hubModal.importPresetBtn}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
+          </div>
+
+          {/* Section 3: Collapsed Danger Zone (Isolated at Bottom) */}
+          <div className="pt-2 border-t border-slate-800/80">
+            <button
+              type="button"
+              onClick={() => setShowDangerZone((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 hover:text-red-300 transition"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>{t.hubModal.dangerZoneToggle}</span>
+              {showDangerZone ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+
+            {showDangerZone && (
+              <div className="mt-2.5 rounded-xl bg-red-500/[0.06] border border-red-500/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[11px] text-slate-300 max-w-xl">
+                  {t.hubModal.dangerResetDesc}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ok = window.confirm(
+                      isZh
+                        ? '确定重置全部机队与航线为默认国泰预设吗？您的历史飞行日志将完整保留，且重置后会立刻从日志自动恢复累计工时。'
+                        : 'Reset all fleet & routes back to default CPA preset? Your flight logbook is preserved and hours will auto-reconcile immediately.'
+                    );
+                    if (ok) {
+                      onResetFleetAndRoutes();
+                      onClose();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-xs font-semibold text-red-200 transition whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t.hubModal.dangerResetBtn}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

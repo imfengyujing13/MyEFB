@@ -8,7 +8,7 @@ import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
 import { RoutesView } from './components/RoutesView';
 import { CloudSyncStatus, SyncConflictState, SyncModal } from './components/SyncModal';
-import { AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
+import { AIRLINE_PRESETS, AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
 import { useI18n } from './i18n/I18nContext';
 import {
   fetchCloudSnapshot,
@@ -30,7 +30,12 @@ import {
   RoutePair,
   TripType,
 } from './types/efb';
-import { addMinutesUtc, diffMinutesUtc } from './utils/timeUtils';
+import {
+  getActiveTaskRegistration,
+  inferAirlineIcao,
+  reconcileFleetFromLogs,
+} from './utils/fleetReconcile';
+import { addMinutesUtc, diffMinutesUtc, formatDurationMinutes } from './utils/timeUtils';
 
 function parseTabFromHash(): NavTab {
   const hash = window.location.hash.replace('#/', '').replace('#', '');
@@ -317,46 +322,122 @@ export const App: React.FC = () => {
     setDispatchModalOpen(true);
   };
 
-  const handleApplyPreset = (preset: AirlinePreset, mode: 'append' | 'replace') => {
-    const nextProfile: PilotProfile = {
-      ...profile,
-      homeBase: preset.homeBase,
-      clockAirportIcao: preset.homeBase,
-      activeAirlineId: preset.id,
-      airlineIcao: preset.airlineIcao,
-      airlineName: preset.airlineName,
-      callsignPrefix: preset.callsignPrefix,
-      themeAccent: preset.themeAccent,
-    };
-    updateProfile(nextProfile);
+  const handleImportPreset = (preset: AirlinePreset) => {
+    const existingRegs = new Set(fleet.map((a) => a.registration.toUpperCase()));
+    const mergedFleet = [
+      ...fleet,
+      ...structuredClone(preset.fleet).filter(
+        (a) => !existingRegs.has(a.registration.toUpperCase())
+      ),
+    ];
+    const reconciled = reconcileFleetFromLogs(
+      mergedFleet,
+      logs,
+      dispatches,
+      profile.homeBase || 'VHHH',
+      true
+    );
 
-    if (mode === 'replace') {
-      updateFleet(structuredClone(preset.fleet));
-      updateRoutes(structuredClone(preset.routes));
-      showToast(
-        `已切换至 ${preset.airlineNameZh} (${preset.homeBase})，已保留全部历史飞行日志`
-      );
-    } else {
-      const existingRegs = new Set(fleet.map((a) => a.registration));
-      const newFleet = [
-        ...fleet,
-        ...structuredClone(preset.fleet).filter((a) => !existingRegs.has(a.registration)),
-      ];
-      const existingRouteKeys = new Set(
-        routes.map((r) => `${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
-      );
-      const newRoutes = [
-        ...structuredClone(preset.routes).filter(
-          (r) => !existingRouteKeys.has(`${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
-        ),
-        ...routes,
-      ];
-      updateFleet(newFleet);
-      updateRoutes(newRoutes);
-      showToast(
-        `已追加合并 ${preset.airlineNameZh} (${preset.fleet.length} 架 / ${preset.routes.length} 组航线)`
-      );
-    }
+    const existingRouteKeys = new Set(
+      routes.map((r) => `${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
+    );
+    const mergedRoutes = [
+      ...structuredClone(preset.routes).filter(
+        (r) => !existingRouteKeys.has(`${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}`)
+      ),
+      ...routes,
+    ];
+    updateFleet(reconciled);
+    updateRoutes(mergedRoutes);
+    showToast(
+      locale === 'zh-CN'
+        ? `已安全导入 ${preset.airlineNameZh}（+${preset.fleet.length} 架 / +${preset.routes.length} 组航线），原有日志与统计完好保留`
+        : `Imported ${preset.airlineName} (+${preset.fleet.length} aircraft / +${preset.routes.length} routes)`
+    );
+  };
+
+  const handleRemovePreset = (preset: AirlinePreset) => {
+    const targetIcao = preset.airlineIcao.toUpperCase();
+    const activeRegs = new Set(
+      dispatches
+        .filter((d) => d.status !== 'COMPLETED')
+        .map((d) => getActiveTaskRegistration(d).toUpperCase())
+    );
+
+    const keptFleet = fleet.filter((ac) => {
+      const acAirline = (ac.airlineIcao || 'CPA').toUpperCase();
+      if (acAirline !== targetIcao) return true;
+      // Never remove an aircraft currently assigned to an active task
+      return activeRegs.has(ac.registration.toUpperCase());
+    });
+    const removedAcCount = fleet.length - keptFleet.length;
+
+    const keptRoutes = routes.filter(
+      (r) => (r.airlineIcao || 'CPA').toUpperCase() !== targetIcao
+    );
+    const removedRouteCount = routes.length - keptRoutes.length;
+
+    const reconciled = reconcileFleetFromLogs(
+      keptFleet,
+      logs,
+      dispatches,
+      profile.homeBase || 'VHHH',
+      false
+    );
+
+    updateFleet(reconciled);
+    updateRoutes(keptRoutes);
+    showToast(
+      locale === 'zh-CN'
+        ? `已移除 ${preset.airlineNameZh} 预设（移除 ${removedAcCount} 架空闲飞机与 ${removedRouteCount} 条航线，历史日志完整保留）`
+        : `Removed ${preset.airlineName} preset (${removedAcCount} idle aircraft, ${removedRouteCount} routes; logs preserved)`,
+      'info'
+    );
+  };
+
+  const handleResetFleetAndRoutes = () => {
+    const cpaPreset = AIRLINE_PRESETS[0];
+    const reconciled = reconcileFleetFromLogs(
+      structuredClone(cpaPreset.fleet),
+      logs,
+      dispatches,
+      cpaPreset.homeBase,
+      true
+    );
+    updateFleet(reconciled);
+    updateRoutes(structuredClone(cpaPreset.routes));
+    updateProfile({
+      ...profile,
+      homeBase: cpaPreset.homeBase,
+      clockAirportIcao: cpaPreset.homeBase,
+      activeAirlineId: cpaPreset.id,
+      airlineIcao: cpaPreset.airlineIcao,
+      airlineName: cpaPreset.airlineName,
+      callsignPrefix: cpaPreset.callsignPrefix,
+      themeAccent: cpaPreset.themeAccent,
+    });
+    showToast(
+      locale === 'zh-CN'
+        ? '已重置机队与航线为默认国泰预设，并自动从飞行日志恢复全部累计统计'
+        : 'Reset fleet & routes to default CPA preset and restored stats from Logbook'
+    );
+  };
+
+  const handleSyncFleetFromLogs = () => {
+    const reconciled = reconcileFleetFromLogs(
+      fleet,
+      logs,
+      dispatches,
+      profile.homeBase || 'VHHH',
+      true
+    );
+    updateFleet(reconciled);
+    const totalMins = reconciled.reduce((acc, a) => acc + a.totalMinutes, 0);
+    showToast(
+      locale === 'zh-CN'
+        ? `已从 ${logs.length} 条飞行日志校准机队统计（总工时 ${formatDurationMinutes(totalMins)}）`
+        : `Synced fleet stats from ${logs.length} logs (${formatDurationMinutes(totalMins)} total)`
+    );
   };
 
   const updateRoutes = (next: RoutePair[]) => {
@@ -444,15 +525,16 @@ export const App: React.FC = () => {
     const legReg = outboundAircraftReg || target.outbound.aircraftReg || target.aircraftReg;
     const swappedAc = fleet.find((a) => a.registration === legReg);
     const legType = swappedAc?.type || target.outbound.aircraftType || target.aircraftType;
-    const countsHours = crewRole !== 'DEADHEAD';
     const matchedRoute = routes.find((r) => r.id === target.routeId);
     const estMin = matchedRoute?.estMinutes || 360;
 
     // 1. Archive Outbound Leg to Flight Logbook
+    const nowArchiveIso = new Date().toISOString();
     const logEntry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
       flightNo: target.outbound.flightNo,
+      airlineIcao: inferAirlineIcao(target.outbound.flightNo, fleet, legReg),
       aircraftReg: legReg,
       aircraftType: legType,
       crewRole,
@@ -468,20 +550,22 @@ export const App: React.FC = () => {
       durationMinutes: duration,
       remarks: remarks.trim(),
       trackPoints: target.outbound.trackPoints,
-      createdAtUtc: new Date().toISOString(),
+      archivedAt: nowArchiveIso,
+      createdAtUtc: nowArchiveIso,
     };
-    updateLogs([logEntry, ...logs]);
+    const nextLogs = [logEntry, ...logs];
+    updateLogs(nextLogs);
 
-    // 2. Update Aircraft Fleet Hours, Cycles & Outstation Parked Location (only PIC counts hours)
-    const nextFleet = fleet.map((ac) =>
-      ac.registration === legReg
-        ? {
-            ...ac,
-            currentLocation: outstationIcao,
-            totalMinutes: countsHours ? ac.totalMinutes + duration : ac.totalMinutes,
-            totalCycles: countsHours ? ac.totalCycles + 1 : ac.totalCycles,
-          }
-        : ac
+    // 2. Update Outstation Parked Location & Reconcile Fleet SSOT Stats from Logs
+    const locationUpdatedFleet = fleet.map((ac) =>
+      ac.registration === legReg ? { ...ac, currentLocation: outstationIcao } : ac
+    );
+    const nextFleet = reconcileFleetFromLogs(
+      locationUpdatedFleet,
+      nextLogs,
+      dispatches,
+      profile.homeBase || 'VHHH',
+      true
     );
     updateFleet(nextFleet);
 
@@ -656,13 +740,14 @@ export const App: React.FC = () => {
     const swappedAc = fleet.find((a) => a.registration === legReg);
     const legType = swappedAc?.type || target.inbound.aircraftType || target.aircraftType;
     const role: CrewRole = inboundCrewRole || target.inbound.crewRole || 'PIC';
-    const countsHours = role !== 'DEADHEAD';
 
     // 1. Archive Inbound Leg to Flight Logbook
+    const nowArchiveIso = new Date().toISOString();
     const logEntry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
       flightNo: target.inbound.flightNo,
+      airlineIcao: inferAirlineIcao(target.inbound.flightNo, fleet, legReg),
       aircraftReg: legReg,
       aircraftType: legType,
       crewRole: role,
@@ -678,20 +763,22 @@ export const App: React.FC = () => {
       durationMinutes: duration,
       remarks: remarks.trim(),
       trackPoints: target.inbound.trackPoints,
-      createdAtUtc: new Date().toISOString(),
+      archivedAt: nowArchiveIso,
+      createdAtUtc: nowArchiveIso,
     };
-    updateLogs([logEntry, ...logs]);
+    const nextLogs = [logEntry, ...logs];
+    updateLogs(nextLogs);
 
-    // 2. Return Aircraft to VHHH & Accumulate Hours/Cycles (only PIC counts hours)
-    const nextFleet = fleet.map((ac) =>
-      ac.registration === legReg
-        ? {
-            ...ac,
-            currentLocation: arrIcao,
-            totalMinutes: countsHours ? ac.totalMinutes + duration : ac.totalMinutes,
-            totalCycles: countsHours ? ac.totalCycles + 1 : ac.totalCycles,
-          }
-        : ac
+    // 2. Return Aircraft Location & Reconcile Fleet SSOT Stats from Logs
+    const locationUpdatedFleet = fleet.map((ac) =>
+      ac.registration === legReg ? { ...ac, currentLocation: arrIcao } : ac
+    );
+    const nextFleet = reconcileFleetFromLogs(
+      locationUpdatedFleet,
+      nextLogs,
+      dispatches,
+      profile.homeBase || 'VHHH',
+      true
     );
     updateFleet(nextFleet);
 
@@ -768,44 +855,42 @@ export const App: React.FC = () => {
 
     if (target.status === 'TURNAROUND' && target.outbound) {
       const loggedId = target.outbound.loggedId;
-      const minsToSubtract =
-        target.outbound.crewRole !== 'DEADHEAD' ? target.outbound.flightMinutes || 0 : 0;
-      const cyclesToSubtract = target.outbound.crewRole !== 'DEADHEAD' ? 1 : 0;
       const depIcao = target.outbound.depIcao;
-
+      const nextLogs = loggedId ? logs.filter((l) => l.id !== loggedId) : logs;
       if (loggedId) {
-        updateLogs(logs.filter((l) => l.id !== loggedId));
+        updateLogs(nextLogs);
       }
+      const nextDispatches = dispatches.map((t) =>
+        t.id === taskId && t.outbound
+          ? {
+              ...t,
+              status: 'OUTBOUND' as const,
+              currentParkedIcao: undefined,
+              updatedAtUtc: new Date().toISOString(),
+              outbound: {
+                ...t.outbound,
+                ataUtc: undefined,
+                flightMinutes: undefined,
+                loggedId: undefined,
+              },
+            }
+          : t
+      );
+      const locationRevertedFleet = fleet.map((ac) =>
+        ac.registration === (target.outbound?.aircraftReg || target.aircraftReg)
+          ? { ...ac, currentLocation: depIcao }
+          : ac
+      );
       updateFleet(
-        fleet.map((ac) =>
-          ac.registration === (target.outbound?.aircraftReg || target.aircraftReg)
-            ? {
-                ...ac,
-                currentLocation: depIcao,
-                totalMinutes: Math.max(0, ac.totalMinutes - minsToSubtract),
-                totalCycles: Math.max(0, ac.totalCycles - cyclesToSubtract),
-              }
-            : ac
+        reconcileFleetFromLogs(
+          locationRevertedFleet,
+          nextLogs,
+          nextDispatches,
+          profile.homeBase || 'VHHH',
+          false
         )
       );
-      updateDispatches(
-        dispatches.map((t) =>
-          t.id === taskId && t.outbound
-            ? {
-                ...t,
-                status: 'OUTBOUND' as const,
-                currentParkedIcao: undefined,
-                updatedAtUtc: new Date().toISOString(),
-                outbound: {
-                  ...t.outbound,
-                  ataUtc: undefined,
-                  flightMinutes: undefined,
-                  loggedId: undefined,
-                },
-              }
-            : t
-        )
-      );
+      updateDispatches(nextDispatches);
       showToast('已回退至【去程执飞中】并撤销该段工时与日志', 'info');
       return;
     }
@@ -975,6 +1060,7 @@ export const App: React.FC = () => {
             customAirports={customAirports}
             externalFilterIcao={routesMapFilterIcao}
             onClearExternalFilter={() => setRoutesMapFilterIcao(null)}
+            onSaveSimbriefUsername={handleSaveSimbriefUsername}
             onDispatchRoute={(route, tripType) => {
               setModalRoute(route);
               setModalTripType(tripType);
@@ -994,17 +1080,12 @@ export const App: React.FC = () => {
         {activeTab === 'fleet' && (
           <FleetView
             fleet={fleet}
+            dispatches={dispatches}
             profile={profile}
-            activeRegistrations={dispatches
-              .filter((d) => d.status !== 'COMPLETED')
-              .map((d) =>
-                d.status === 'INBOUND' || d.status === 'TURNAROUND' || d.tripType === 'ONE_WAY_IN'
-                  ? d.inbound?.aircraftReg || d.aircraftReg
-                  : d.outbound?.aircraftReg || d.aircraftReg
-              )}
             customAirports={customAirports}
+            onSyncFromLogs={handleSyncFleetFromLogs}
             onDispatchWithAircraft={(registration) => {
-              setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);
+              setModalRoute(routes[0] || null);
               setModalTripType('ROUND_TRIP');
               setModalAircraftReg(registration);
               setDispatchModalOpen(true);
@@ -1014,8 +1095,15 @@ export const App: React.FC = () => {
               handleSelectTab('logbook');
             }}
             onAddAircraft={(ac) => {
-              updateFleet([...fleet, ac]);
-              showToast(`已将 ${ac.registration} (${ac.type}) 加入国泰机队库`);
+              const reconciled = reconcileFleetFromLogs(
+                [...fleet, ac],
+                logs,
+                dispatches,
+                profile.homeBase || 'VHHH',
+                false
+              );
+              updateFleet(reconciled);
+              showToast(`已将 ${ac.registration} (${ac.type}) 加入机队库`);
             }}
             onRepositionAircraft={(registration, newIcao) => {
               updateFleet(
@@ -1041,30 +1129,60 @@ export const App: React.FC = () => {
             onClearMapFilter={() => setLogbookMapFilter(null)}
             onSaveSimbriefUsername={handleSaveSimbriefUsername}
             onManualAddLog={(entry, syncFleetStats) => {
-              updateLogs([entry, ...logs]);
-              if (syncFleetStats && entry.crewRole !== 'DEADHEAD') {
-                updateFleet(
-                  fleet.map((ac) =>
-                    ac.registration === entry.aircraftReg
-                      ? {
-                          ...ac,
-                          currentLocation: entry.arrIcao,
-                          totalMinutes: ac.totalMinutes + entry.durationMinutes,
-                          totalCycles: ac.totalCycles + 1,
-                        }
-                      : ac
-                  )
-                );
-              }
-              showToast(`已归档航班 ${entry.flightNo} (AIRAC ${entry.airacCycle})`);
+              const enriched: FlightLogEntry = {
+                ...entry,
+                airlineIcao:
+                  entry.airlineIcao || inferAirlineIcao(entry.flightNo, fleet, entry.aircraftReg),
+                archivedAt: entry.archivedAt || entry.createdAtUtc || new Date().toISOString(),
+              };
+              const nextLogs = [enriched, ...logs];
+              updateLogs(nextLogs);
+              const baseFleet =
+                syncFleetStats && enriched.crewRole !== 'DEADHEAD'
+                  ? fleet.map((ac) =>
+                      ac.registration === enriched.aircraftReg
+                        ? { ...ac, currentLocation: enriched.arrIcao }
+                        : ac
+                    )
+                  : fleet;
+              updateFleet(
+                reconcileFleetFromLogs(
+                  baseFleet,
+                  nextLogs,
+                  dispatches,
+                  profile.homeBase || 'VHHH',
+                  true
+                )
+              );
+              showToast(`已归档航班 ${enriched.flightNo} (AIRAC ${enriched.airacCycle})`);
             }}
             onEditLog={(updated) => {
-              updateLogs(logs.map((l) => (l.id === updated.id ? updated : l)));
+              const nextLogs = logs.map((l) => (l.id === updated.id ? updated : l));
+              updateLogs(nextLogs);
+              updateFleet(
+                reconcileFleetFromLogs(
+                  fleet,
+                  nextLogs,
+                  dispatches,
+                  profile.homeBase || 'VHHH',
+                  false
+                )
+              );
               showToast(`已保存 ${updated.flightNo} 日志修改`);
             }}
             onDeleteLog={(logId) => {
-              updateLogs(logs.filter((l) => l.id !== logId));
-              showToast('已移除该条飞行日志', 'info');
+              const nextLogs = logs.filter((l) => l.id !== logId);
+              updateLogs(nextLogs);
+              updateFleet(
+                reconcileFleetFromLogs(
+                  fleet,
+                  nextLogs,
+                  dispatches,
+                  profile.homeBase || 'VHHH',
+                  false
+                )
+              );
+              showToast('已移除该条飞行日志并同步校准机队工时', 'info');
             }}
           />
         )}
@@ -1084,13 +1202,17 @@ export const App: React.FC = () => {
       {hubModalOpen && (
         <AirlineHubModal
           profile={profile}
+          fleet={fleet}
+          routes={routes}
           customAirports={customAirports}
           onClose={() => setHubModalOpen(false)}
           onUpdateProfile={(next) => {
             updateProfile(next);
             showToast(`已更新基地为 ${next.homeBase} (${next.airlineName})`);
           }}
-          onApplyPreset={handleApplyPreset}
+          onImportPreset={handleImportPreset}
+          onRemovePreset={handleRemovePreset}
+          onResetFleetAndRoutes={handleResetFleetAndRoutes}
         />
       )}
 

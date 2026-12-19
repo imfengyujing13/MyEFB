@@ -9,6 +9,7 @@ import {
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import { reconcileFleetFromLogs } from '../utils/fleetReconcile';
 
 const STORAGE_KEY_V2 = 'myefb_v2_state';
 const STORAGE_KEY_V1_LEGACY = 'myefb_cpa_state_v1';
@@ -99,12 +100,20 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
       ? parsed.customAirports
       : {};
 
+  // SSOT Reconciliation: always derive fleet hours/cycles/lastFlight from logs on load/import
+  const reconciledFleet = reconcileFleetFromLogs(
+    fleet,
+    logs,
+    dispatches,
+    profile.homeBase || 'VHHH'
+  );
+
   return {
     schemaVersion: SCHEMA_VERSION,
     exportedAtUtc: new Date().toISOString(),
     source: parsed.source === 'supabase' ? 'supabase' : 'local',
     profile,
-    fleet,
+    fleet: reconciledFleet,
     routes,
     dispatches,
     logs,

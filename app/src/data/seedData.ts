@@ -34,7 +34,6 @@ export const SEED_FLEET: Aircraft[] = [
     currentLocation: BASE_HUB_ICAO,
     totalMinutes: 0,
     totalCycles: 0,
-    notes: registration === 'B-LXS' ? '机长常用主力涂装机' : undefined,
   })),
   ...A359_REGISTRATIONS.map((registration): Aircraft => ({
     registration,

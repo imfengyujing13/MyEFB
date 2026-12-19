@@ -103,7 +103,7 @@ export const AIRLINE_PRESETS: AirlinePreset[] = [
     homeBase: 'VHHH',
     homeBaseIata: 'HKG',
     themeAccent: '#006564',
-    description: '完整预置 49 架 A350（含 B-LXS）与 33 组香港基地往返航线',
+    description: '完整预置 49 架 A350 机队与 33 组香港基地往返航线',
     fleet: SEED_FLEET.map((a) => ({
       ...a,
       airlineIcao: 'CPA',

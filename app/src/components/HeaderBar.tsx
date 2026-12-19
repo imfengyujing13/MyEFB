@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { CloudSyncStatus } from './SyncModal';
+import { UtcDatetimePicker } from './UtcDatetimePicker';
 import { searchGlobalAirports } from '../data/airportDb';
 import { useI18n } from '../i18n/I18nContext';
 import { supabaseEnvConfig } from '../services/storageService';
@@ -29,7 +30,6 @@ import { AirportMeta, DispatchTask, NavTab, PilotProfile } from '../types/efb';
 import {
   getActiveClockDate,
   getAirportLocalParts,
-  isoToUtcInput,
   resolveAirportMeta,
   utcInputToIso,
 } from '../utils/timeUtils';
@@ -97,7 +97,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const clockLocal = getAirportLocalParts(activeClockDate, clockIcao, customAirports);
 
   const openSimClockPopover = () => {
-    setSimCalibrateInput(isoToUtcInput(activeClockDate.toISOString()));
+    setSimCalibrateInput(activeClockDate.toISOString().slice(0, 19));
     setShowSimClockMenu((prev) => !prev);
   };
 
@@ -318,7 +318,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     className="fixed inset-0 z-40"
                     onClick={() => setShowSimClockMenu(false)}
                   />
-                  <div className="absolute left-0 md:right-0 md:left-auto top-full mt-2 w-72 sm:w-80 rounded-xl bg-[#111827] border border-slate-700 shadow-2xl z-50 p-3.5 space-y-3">
+                  <div className="absolute left-0 md:right-0 md:left-auto top-full mt-2 w-[340px] max-w-[92vw] rounded-xl bg-[#111827] border border-slate-700 shadow-2xl z-50 p-3.5 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-white flex items-center gap-1.5">
                         <Timer className="w-3.5 h-3.5 text-[#38BDF8]" />
@@ -360,20 +360,24 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
                     <form onSubmit={handleApplyCalibrate} className="space-y-2">
                       <label className="block text-[11px] text-slate-400">
-                        {locale === 'zh-CN' ? '校准游戏内 UTC 时刻：' : 'Calibrate Sim UTC:'}
+                        {locale === 'zh-CN'
+                          ? '校准游戏内 UTC 时刻（严格 24 小时制）：'
+                          : 'Calibrate Sim UTC (Strict 24h):'}
                       </label>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="datetime-local"
+                      <div className="space-y-2">
+                        <UtcDatetimePicker
                           value={simCalibrateInput}
-                          onChange={(e) => setSimCalibrateInput(e.target.value)}
-                          className="flex-1 min-w-0 rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1.5 text-base sm:text-xs font-mono text-white"
+                          onChange={setSimCalibrateInput}
+                          showSeconds
+                          accent="sky"
+                          ariaLabel="Sim Clock UTC"
+                          className="w-full justify-between"
                         />
                         <button
                           type="submit"
-                          className="px-2.5 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white shrink-0"
+                          className="w-full py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white transition"
                         >
-                          {locale === 'zh-CN' ? '校准' : 'Set'}
+                          {locale === 'zh-CN' ? '应用校准时刻' : 'Apply Calibrated UTC'}
                         </button>
                       </div>
                     </form>
@@ -423,7 +427,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       type="button"
                       onClick={() => {
                         const realIso = new Date().toISOString();
-                        setSimCalibrateInput(isoToUtcInput(realIso));
+                        setSimCalibrateInput(realIso.slice(0, 19));
                         onUpdateProfile({
                           ...profile,
                           clockMode: 'SIM',

@@ -34,6 +34,7 @@ import {
   utcInputToIso,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
+import { UtcDatetimePicker } from './UtcDatetimePicker';
 
 interface DispatchModalProps {
   profile: PilotProfile;
@@ -78,8 +79,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
 
   const defaultReg = useMemo(() => {
     if (initialAircraftReg) return initialAircraftReg;
-    const blxs = fleet.find((a) => a.registration === 'B-LXS');
-    return blxs?.registration || fleet[0]?.registration || 'B-LXS';
+    return fleet[0]?.registration || '';
   }, [fleet, initialAircraftReg]);
 
   const [aircraftReg, setAircraftReg] = useState<string>(defaultReg);
@@ -147,11 +147,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   const filteredFleet = useMemo(() => {
     const list =
       typeFilter === 'ALL' ? fleet : fleet.filter((a) => a.type === typeFilter);
-    return [...list].sort((a, b) => {
-      if (a.registration === 'B-LXS') return -1;
-      if (b.registration === 'B-LXS') return 1;
-      return a.registration.localeCompare(b.registration);
-    });
+    return [...list].sort((a, b) => a.registration.localeCompare(b.registration));
   }, [fleet, typeFilter]);
 
   const availableTypes = useMemo(
@@ -493,7 +489,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                 <Plane className="w-3.5 h-3.5 text-[#38BDF8]" />
                 <span>指派执飞机型与注册号 (Aircraft Tail)</span>
               </label>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {['ALL', ...availableTypes].map((t) => (
                   <button
                     type="button"
@@ -508,28 +504,17 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                     {t === 'ALL' ? '全部' : t}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTypeFilter('ALL');
-                    setAircraftReg('B-LXS');
-                  }}
-                  className="ml-1 px-2 py-0.5 rounded text-[11px] font-mono bg-[#006564]/40 text-emerald-300 border border-[#006564] hover:bg-[#006564]/60 transition"
-                >
-                  ★ B-LXS
-                </button>
               </div>
             </div>
 
             <select
               value={aircraftReg}
               onChange={(e) => setAircraftReg(e.target.value)}
-              className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#38BDF8]"
+              className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-sans text-white focus:outline-none focus:border-[#38BDF8]"
             >
               {filteredFleet.map((ac) => (
                 <option key={ac.registration} value={ac.registration}>
                   {ac.registration} · {ac.type} ({ac.typeName}) — 当前停场: {ac.currentLocation} · 累计 {formatDurationMinutes(ac.totalMinutes)}
-                  {ac.registration === 'B-LXS' ? ' ★ 主力机' : ''}
                 </option>
               ))}
             </select>
@@ -575,12 +560,12 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                   ))}
                 </div>
               </div>
-              <input
-                type="datetime-local"
+              <UtcDatetimePicker
                 value={etdInputUtc}
-                onChange={(e) => setEtdInputUtc(e.target.value)}
-                required
-                className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-[#38BDF8]"
+                onChange={setEtdInputUtc}
+                accent="sky"
+                ariaLabel="Scheduled ETD UTC"
+                className="w-full justify-between"
               />
               <div className="mt-1.5 space-y-0.5 font-mono text-[11px]">
                 <div className="text-slate-400">
