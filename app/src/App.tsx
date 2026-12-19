@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Info } from 'lucide-react';
+import { CheckCircle2, Info, RefreshCw, X } from 'lucide-react';
 import { AirlineHubModal } from './components/AirlineHubModal';
 import { DispatchModal } from './components/DispatchModal';
 import { DispatchView } from './components/DispatchView';
@@ -35,6 +35,7 @@ import {
   inferAirlineIcao,
   reconcileFleetFromLogs,
 } from './utils/fleetReconcile';
+import { exportFlightLogsToCsv } from './utils/flightOpsUtils';
 import { addMinutesUtc, diffMinutesUtc, formatDurationMinutes } from './utils/timeUtils';
 
 function parseTabFromHash(): NavTab {
@@ -76,10 +77,43 @@ export const App: React.FC = () => {
   const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
   const [modalAircraftReg, setModalAircraftReg] = useState<string | undefined>(undefined);
 
-  // Toast Notification
+  // Toast Notification & PWA Update Banner
   const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'info' } | null>(
     null
   );
+  const [waitingSwReg, setWaitingSwReg] = useState<ServiceWorkerRegistration | null>(null);
+  const [pwaBannerDismissed, setPwaBannerDismissed] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onSwUpdate = (e: Event) => {
+      const detail = (e as CustomEvent<{ registration?: ServiceWorkerRegistration }>).detail;
+      if (detail?.registration) {
+        setWaitingSwReg(detail.registration);
+        setPwaBannerDismissed(false);
+      }
+    };
+    window.addEventListener('myefb:sw-update-available', onSwUpdate);
+    return () => window.removeEventListener('myefb:sw-update-available', onSwUpdate);
+  }, []);
+
+  const handleApplyPwaUpdate = () => {
+    if (!waitingSwReg?.waiting) {
+      window.location.reload();
+      return;
+    }
+    let reloaded = false;
+    const onControllerChange = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker?.addEventListener('controllerchange', onControllerChange, {
+      once: true,
+    });
+    waitingSwReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    // Safety fallback if controllerchange does not fire within 1.5s
+    window.setTimeout(onControllerChange, 1500);
+  };
 
   const showToast = (message: string, tone: 'success' | 'info' = 'success') => {
     setToast({ message, tone });
@@ -930,12 +964,31 @@ export const App: React.FC = () => {
     const link = document.createElement('a');
     const dateTag = new Date().toISOString().slice(0, 10);
     link.href = url;
-    link.download = `MyEFB_CPA_Backup_${dateTag}.json`;
+    link.download = `MyEFB_Backup_${dateTag}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    showToast('已导出 JSON 完整备份文件');
+    showToast(locale === 'zh-CN' ? '已导出 JSON 完整备份文件' : 'Exported full JSON backup');
+  };
+
+  const handleExportLogsCsv = () => {
+    const csv = exportFlightLogsToCsv(logs, fleet);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateTag = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `MyEFB_Logbook_${dateTag}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast(
+      locale === 'zh-CN'
+        ? `已导出 ${logs.length} 条飞行日志 (.csv)`
+        : `Exported ${logs.length} flight logs (.csv)`
+    );
   };
 
   const handleImportBackup = async (file: File) => {
@@ -998,6 +1051,7 @@ export const App: React.FC = () => {
         cloudEmail={cloudUser?.email || null}
         onOpenSyncModal={() => setSyncModalOpen(true)}
         onExportBackup={handleExportBackup}
+        onExportLogsCsv={handleExportLogsCsv}
         onImportBackup={handleImportBackup}
         onResetSeed={handleResetSeed}
       />
@@ -1277,9 +1331,44 @@ export const App: React.FC = () => {
         />
       )}
 
+      {/* PWA Graceful Update Banner (Non-intrusive, positioned cleanly above mobile bottom nav) */}
+      {waitingSwReg && !pwaBannerDismissed && (
+        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-50 max-w-md px-3.5 py-2.5 rounded-xl bg-[#0B0F19]/95 backdrop-blur-md border border-[#38BDF8]/60 shadow-2xl flex items-center justify-between gap-3 text-xs text-white">
+          <button
+            type="button"
+            onClick={handleApplyPwaUpdate}
+            className="flex items-center gap-2 text-left hover:text-[#38BDF8] transition"
+          >
+            <RefreshCw className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            <span className="font-semibold">{t.pwa.updateAvailable}</span>
+          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleApplyPwaUpdate}
+              className="px-2.5 py-1 rounded-lg bg-[#006564] hover:bg-[#008987] text-[11px] font-semibold text-white transition"
+            >
+              {t.pwa.refreshNow}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPwaBannerDismissed(true)}
+              aria-label={t.pwa.dismiss}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Toast Notification (Positioned cleanly above mobile bottom nav bar) */}
       {toast && (
-        <div className="fixed bottom-20 md:bottom-5 left-3 right-3 sm:left-auto sm:right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-[#111827] border border-[#38BDF8]/50 shadow-2xl flex items-center gap-2.5 text-xs text-white">
+        <div
+          className={`fixed ${
+            waitingSwReg && !pwaBannerDismissed ? 'bottom-36 md:bottom-20' : 'bottom-20 md:bottom-5'
+          } left-3 right-3 sm:left-auto sm:right-5 z-50 max-w-md px-4 py-3 rounded-xl bg-[#111827] border border-[#38BDF8]/50 shadow-2xl flex items-center gap-2.5 text-xs text-white`}
+        >
           {toast.tone === 'info' ? (
             <Info className="w-4 h-4 text-[#38BDF8] shrink-0" />
           ) : (

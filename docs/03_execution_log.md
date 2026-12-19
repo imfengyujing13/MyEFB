@@ -4,6 +4,42 @@
 
 ---
 
+## [P12 折叠式 SimBrief 放行简报、PWA 无感热更新、机长生涯概览/CSV 导出与宵禁标签完成] 2026-12-19 20:50 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. 归档本轮任务指令至 `docs/prompts/P12_ofp_briefing_pwa_update_and_career_csv.md`。
+  2. **折叠式「SimBrief 放行简报（OFP Briefing）」与两条轻量智能执飞提示**：
+     - 在 `efb.ts`、`flightPlanParser.ts` 与 `simbriefService.ts` 中新增可选 `ofpBriefing?: OfpBriefing`，零额外请求从既有 `xml.fetcher.php?json=1` 一次性提取跑道、高度层、梯级爬升、成本指数、平均风分量、空中距离、Block Fuel / ZFW / TOW 与起降/备降场原始 METAR，并在 `DispatchModal` 与 `DispatchView` 透传保存。
+     - `DispatchView.tsx` 仅在存在 `ofpBriefing` 时展示默认折叠抽屉 `▸ 放行简报 · RWY ... · FL... · CI ...`，展开后以紧凑 2 列仪表卡呈现并提供 METAR 一键复制。
+     - 新增 `app/src/utils/flightOpsUtils.ts`：巡航 `ETA` 区实时显示 **`预计下高参考 (T/D ≈ ETA-32m): HH:MMZ (目的站 24h LT)`**；纯球面几何检测航段最高绝对纬度 `>= 73°` 时自动显示柔和提示胶囊 **`高纬极区航路 · 巡航留意 NORTH REF (TRUE / MAG)`**。
+  3. **PWA 无感版本热更新提示**：
+     - 在 `app/vite.config.ts` 新增零依赖内置 Vite 插件 `injectSwBuildVersionPlugin`，构建 `dist/sw.js` 时自动将 `__BUILD_VERSION__` 替换为实际构建时间戳 `vYYYYMMDDHHmmss`。
+     - 优化 `app/public/sw.js`（导航 HTML 走 Network-First，静态资源走 Cache-First，严格跳过 `supabase.co` 与 `simbrief.com`，移除安装期强制 `skipWaiting` 改由前端 `SKIP_WAITING` 消息触发平滑更新并清理旧缓存）。
+     - 在 `main.tsx` 与 `App.tsx` 监听 `registration.waiting`、`updatefound` 与切回前台 `visibilitychange` 主动 `registration.update()`，弹出不遮挡操作的可关闭胶囊提示「发现新版本 · 点击刷新应用」。
+  4. **机长生涯微统计 + 一键导出 CSV 飞行日志**：
+     - `LogbookView.tsx` 顶部新增默认折叠面板 **`▸ 机长生涯概览`**（纯 CSS 实现、零图表库、SSOT 仅计入 `PIC`）：包含核心纪录卡（最长单程、主驾总航段、点亮独立机场数）、最常执飞机场 Top 5 进度条、以及近期 6 个模拟起降月份工时柱状条。
+     - 在 `HeaderBar.tsx`（桌面端备份下拉与移动端菜单抽屉）与 `App.tsx` 新增 **「导出飞行日志 (.csv)」** 按钮，前置 UTF-8 BOM（`\uFEFF`）并严格按 RFC 4180 转义逗号、双引号与换行，包含 17 个标准字段。
+  5. **航线与机场「宵禁 / 运行限制」轻量标签**：
+     - `RoutePair` 新增可选 `opsRestriction?: string`，在 `seedData.ts` 与 `storageService.ts` 中自然映射已有宵禁/噪音限制备注（`CYUL` 重型机夜间限制、`YBCS` 22:00–06:00 噪音消减，不造假数据）；`RoutesView.tsx` 新增航线表单支持可选输入，航线卡片与 `GlobalRouteMap.tsx` 机场态势卡均以紧凑柔和琥珀胶囊展示。
+- **14 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：`OFP Briefing` 与 `机长生涯概览` 均严格默认折叠，T/D 随 `ETA` 调整即时联动。
+  - ✅ #5–#7 移动端字号克制、只读按需编辑、防误触隔离：PWA 更新横幅绝不在表单中途强制刷新且可关闭，高危操作仍隔离在底部。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：T/D 使用 `AirportLocalInline` 防 `(UTC±X)` 断行，PWA 横幅位于 `bottom-20 md:bottom-5` 避开移动端底部 Tab 栏。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：生涯统计严格排除 `DEADHEAD`，极区检测纯球面几何无硬编码机场列表，全站严格 24 小时制。
+- **新增/修改文件列表**：
+  - `docs/prompts/P12_ofp_briefing_pwa_update_and_career_csv.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/flightOpsUtils.ts`
+  - `app/vite.config.ts`, `app/public/sw.js`, `app/src/main.tsx`
+  - `app/src/types/efb.ts`, `app/src/utils/flightPlanParser.ts`, `app/src/services/simbriefService.ts`, `app/src/data/seedData.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/DispatchModal.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 校验脚本全部通过：`app/dist/sw.js` 版本戳注入成功（`v20261219123934`）；SimBrief `ofpBriefing` 提取与空字段安全降级通过；极区检测 `VHHH→CYUL = true` / `VHHH→YBCS = false`、跨零点 T/D `00:15Z - 32m = 23:43Z`、CSV UTF-8 BOM 与 RFC 4180 转义、及 `.fpl`/`.pln` 解析全部断言通过。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 `my-efb.vercel.app` 验收 SimBrief 折叠放行简报、T/D 与极区提醒、PWA 热更新横幅、生涯概览/CSV 导出及宵禁运行标签。
+
 ## [P11 全站四页核心修复、SSOT 机队统计单源真相与全局 24 小时可控时间选择器完成] 2026-12-19 19:45 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

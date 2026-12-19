@@ -1,11 +1,11 @@
 # HANDOFF — 阶段交接摘要
 
-- **当前阶段**：P11（全站四页核心修复 + SSOT 机队统计自动恢复 + 全局严格 24 小时可控时间选择器 + 14 条永久 UX 铁律）已完成并推送 GitHub，Vercel 自动部署中
+- **当前阶段**：P12（折叠式 SimBrief 放行简报 + T/D 与极区 NORTH REF 提醒 + PWA 自动热更新横幅 + 机长生涯概览 / CSV 导出 + 航线/机场宵禁标签）已完成并推送 GitHub，Vercel 自动部署中
 - **已完成（Phase 0 ~ Phase 3 核心能力）**：
-  - **永久 UX 记忆升级（P11）**：`docs/06_ux_design_principles.md` 扩充至 14 条实战铁律（新增 SSOT 统计单源真相、可逆航司预设、严格 24h 航空制、通用化与信息密度分级）。
-  - **界面 1 地图修复 & 全局 24h 时间选择器（P11）**：修正 `GlobalRouteMap.tsx` 缩放后左右边缘平移受限与等比例拖拽 Bug；新建 `UtcDatetimePicker.tsx`（日期胶囊 + 独立 `00–23` 时 / `00–59` 分 / 可选秒步进框，支持键盘直输、`±1` 按钮与节流单步滚轮），全面取代全站原生 `datetime-local`。
-  - **界面 2 航线库自动解析（P11）**：`RoutesView.tsx` 新增航线弹窗接入 `FlightPlanDropzone`（SimBrief + `.fpl`/`.pln`），自动填充起降 ICAO、区域/城市、对称回程航班号、大圆距离与 ETE 航时区间。
-  - **界面 3 SSOT 机队统计 & 安全预设 & 极简卡片（P11）**：`reconcileFleetFromLogs` 以 `Logbook` 为单源真相自动推导/恢复每机累计工时、架次与上次执飞航班号；`AirlineHubModal.tsx` 简化为单家航司安全导入/移除；`FleetView.tsx` 实现动态机型工时分布、4 互斥状态精确分区计数、多维筛选排序与 5 项极简选机卡片。
-  - **界面 4 历史日志分级 & 折叠详情 & 多维排序（P11）**：`LogbookView.tsx` 突出大号 24h 起降时间与飞行时长，默认折叠航路/ALTN/备注，新增航司/机场筛选、模拟时间与归档时间双维排序，以及单机跳转后的专属统计横幅。
+  - **SimBrief 放行简报 & 智能执飞提示（P12）**：零额外请求从 SimBrief JSON 提取跑道/高度层/梯级爬升/CI/风分量/油量载重与 METAR（默认折叠抽屉，支持复制 METAR）；巡航 `ETA` 区实时推算 `T/D ≈ ETA-32m`（24h UTC + 目的站 LT）；纯球面几何检测最高绝对纬度 `≥ 73°` 自动提示 `NORTH REF (TRUE / MAG)`。
+  - **PWA 无感版本热更新（P12）**：`vite.config.ts` 内置插件构建时向 `dist/sw.js` 注入版本戳，`sw.js` 导航 Network-First + 静态 Cache-First + 严格跳过 Supabase/SimBrief，`main.tsx` 与 `App.tsx` 监听更新及前台恢复并弹出可关闭的「发现新版本 · 点击刷新应用」横幅。
+  - **机长生涯概览 & CSV 导出（P12）**：`LogbookView` 顶部新增默认折叠纯 CSS 生涯概览（最长单程、主驾总航段、独立机场数、Top 5 机场、近 6 月工时柱状图）；数据备份区新增「导出飞行日志 (.csv)」（UTF-8 BOM + RFC 4180 转义，17 列字段）。
+  - **宵禁 / 运行限制标签（P12）**：`RoutePair.opsRestriction` 支持新增航线录入并在 `RoutesView` 卡片与 `GlobalRouteMap` 机场态势卡轻量展示。
+  - **既有核心能力**：全站严格 24h 可控时间选择器、SSOT 机队统计自动恢复、可逆单航司预设、零 AIRAC 真实轨迹 V3 动态地图、Sim Clock 引擎、Supabase 免费档双模云同步与 14 条永久 UX 铁律。
 - **待执行**：
-  - 机长在桌面端（1440px）与 iPhone 竖屏 PWA（390px）实机验收 `my-efb.vercel.app` 的全站四页 P11 升级与 `B-LXS`/`B-LXL` 工时自动恢复效果。
+  - 机长在桌面端（1440px）与 iPhone 主屏幕 PWA（390px）实机验收 P12 全部体验。

@@ -15,6 +15,7 @@ import {
   CrewRole,
   DispatchTask,
   FlightLogEntry,
+  OfpBriefing,
   PilotProfile,
   RoutePair,
   RouteTag,
@@ -100,6 +101,12 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   const [inboundTrackPoints, setInboundTrackPoints] = useState<[number, number][] | undefined>(
     undefined
   );
+  const [outboundOfpBriefing, setOutboundOfpBriefing] = useState<OfpBriefing | undefined>(
+    undefined
+  );
+  const [inboundOfpBriefing, setInboundOfpBriefing] = useState<OfpBriefing | undefined>(
+    undefined
+  );
   const [altnIcao, setAltnIcao] = useState<string>('');
   const [routeTag, setRouteTag] = useState<RouteTag>('标准航路');
   const [remarks, setRemarks] = useState<string>('');
@@ -117,9 +124,11 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
       if (matched.tripType === 'ONE_WAY_IN') {
         setInboundRouteStr(parsed.routeString);
         setInboundTrackPoints(parsed.trackPoints);
+        setInboundOfpBriefing(parsed.ofpBriefing);
       } else {
         setOutboundRouteStr(parsed.routeString);
         setOutboundTrackPoints(parsed.trackPoints);
+        setOutboundOfpBriefing(parsed.ofpBriefing);
       }
     } else {
       setRouteMatchHint(
@@ -127,6 +136,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
       );
       setOutboundRouteStr(parsed.routeString);
       setOutboundTrackPoints(parsed.trackPoints);
+      setOutboundOfpBriefing(parsed.ofpBriefing);
     }
 
     if (parsed.airacCycle) setAiracCycle(parsed.airacCycle);
@@ -238,6 +248,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             etaUtc: etaIso,
             remarks: remarks.trim(),
             trackPoints: outboundTrackPoints,
+            ofpBriefing: outboundOfpBriefing,
           }
         : undefined;
 
@@ -267,6 +278,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             etaUtc: inboundEtaIso,
             remarks: tripType === 'ONE_WAY_IN' ? remarks.trim() : '',
             trackPoints: inboundTrackPoints,
+            ofpBriefing: inboundOfpBriefing,
           }
         : undefined;
 

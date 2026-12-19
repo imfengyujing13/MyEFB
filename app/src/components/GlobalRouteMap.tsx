@@ -3,6 +3,7 @@ import { geoNaturalEarth1, geoPath, GeoPermissibleObjects } from 'd3-geo';
 import { feature } from 'topojson-client';
 import worldAtlas from 'world-atlas/countries-110m.json';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -718,6 +719,17 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       )
     : null;
 
+  const selectedAirportOpsRestriction = useMemo(() => {
+    if (!selectedAirportNode) return null;
+    const icao = selectedAirportNode.icao.toUpperCase();
+    const matched = routes.find(
+      (r) =>
+        r.opsRestriction &&
+        (r.destIcao.toUpperCase() === icao || r.hubIcao.toUpperCase() === icao)
+    );
+    return matched?.opsRestriction || null;
+  }, [selectedAirportNode, routes]);
+
   // Precompute Layer 3 live aircraft markers for airborne segments
   const liveAircraftMarkers = useMemo(() => {
     const markers: {
@@ -1316,6 +1328,15 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                   {selectedLocalTime.timeShort} LT ({selectedLocalTime.offsetLabel})
                 </span>
               </div>
+
+              {selectedAirportOpsRestriction && (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-amber-300">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t.map.opsRestrictionLabel}: {selectedAirportOpsRestriction}
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="rounded-lg bg-[#111827] border border-slate-800 p-2.5">

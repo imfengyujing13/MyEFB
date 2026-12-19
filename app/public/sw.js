@@ -1,4 +1,5 @@
-const CACHE_NAME = 'myefb-shell-v2';
+const SW_VERSION = '__BUILD_VERSION__';
+const CACHE_NAME = `myefb-shell-${SW_VERSION}`;
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -13,7 +14,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
   );
-  self.skipWaiting();
+  // Wait for user confirmation via SKIP_WAITING message so active forms are never abruptly reloaded
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -35,25 +42,27 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // NEVER cache Supabase Auth / REST / Realtime or non-same-origin API calls
+  // NEVER cache Supabase Auth / REST / Realtime, SimBrief API, or non-same-origin requests
   if (
     url.hostname.endsWith('.supabase.co') ||
+    url.hostname.endsWith('simbrief.com') ||
     url.pathname.startsWith('/auth/') ||
     url.pathname.startsWith('/rest/')
   ) {
     return;
   }
 
-  // Only handle same-origin static assets & navigation
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first with cached index.html fallback
+  // Navigation HTML requests: Network-First with cached index.html fallback when offline
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/index.html'))
@@ -61,10 +70,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: cache-first with network update
+  // Static hashed assets & icons: Cache-First
   event.respondWith(
     caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
+      if (cached) return cached;
+      return fetch(request)
         .then((res) => {
           if (res && res.status === 200) {
             const copy = res.clone();
@@ -73,7 +83,6 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => cached);
-      return cached || networkFetch;
     })
   );
 });

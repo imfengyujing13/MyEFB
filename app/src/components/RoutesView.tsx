@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Clock,
   Globe2,
@@ -144,6 +145,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [estTimeStr, setEstTimeStr] = useState<string>('12h30–13h30');
   const [estHours, setEstHours] = useState<number>(13);
   const [notes, setNotes] = useState<string>('');
+  const [opsRestriction, setOpsRestriction] = useState<string>('');
   const [parseHint, setParseHint] = useState<string | null>(null);
 
   const handleDestIcaoChange = (val: string, overrideOriginIcao?: string) => {
@@ -253,6 +255,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       estFlightTimeDisplay: estTimeStr.trim() || `${estHours}h00`,
       estMinutes: Math.round((Number(estHours) || 3) * 60),
       notes: notes.trim() || '自定义扩展航线',
+      opsRestriction: opsRestriction.trim() || undefined,
       isCustom: true,
     };
 
@@ -271,6 +274,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     setOutboundNo(profile.callsignPrefix || 'CX');
     setInboundNo(profile.callsignPrefix || 'CX');
     setNotes('');
+    setOpsRestriction('');
     setParseHint(null);
   };
 
@@ -463,8 +467,15 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                   </div>
                 </div>
 
+                {route.opsRestriction && (
+                  <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+                    <AlertTriangle className="w-3 h-3 shrink-0" />
+                    <span>{route.opsRestriction}</span>
+                  </div>
+                )}
+
                 {route.notes && (
-                  <div className="mt-3 px-3 py-1.5 rounded-lg bg-[#0B0F19]/60 border border-slate-800/80 text-[11px] text-slate-400">
+                  <div className="mt-2.5 px-3 py-1.5 rounded-lg bg-[#0B0F19]/60 border border-slate-800/80 text-[11px] text-slate-400">
                     备注：{route.notes}
                   </div>
                 )}
@@ -678,6 +689,19 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                     className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">
+                  {t.routes.opsRestrictionLabel}
+                </label>
+                <input
+                  type="text"
+                  value={opsRestriction}
+                  onChange={(e) => setOpsRestriction(e.target.value)}
+                  placeholder={t.routes.opsRestrictionPlaceholder}
+                  className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs text-amber-200 placeholder:text-slate-500"
+                />
               </div>
 
               <div>

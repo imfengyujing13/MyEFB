@@ -6,9 +6,39 @@ import './index.css';
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((err) => {
-      console.warn('[MyEFB] Service Worker registration skipped:', err);
-    });
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((registration) => {
+        const notifyUpdate = () => {
+          window.dispatchEvent(
+            new CustomEvent('myefb:sw-update-available', { detail: { registration } })
+          );
+        };
+
+        if (registration.waiting) {
+          notifyUpdate();
+        }
+
+        registration.addEventListener('updatefound', () => {
+          const installing = registration.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdate();
+            }
+          });
+        });
+
+        // Proactively check for updates when iPhone/iPad PWA resumes from background
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            registration.update().catch(() => {});
+          }
+        });
+      })
+      .catch((err) => {
+        console.warn('[MyEFB] Service Worker registration skipped:', err);
+      });
   });
 }
 

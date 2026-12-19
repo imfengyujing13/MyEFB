@@ -85,11 +85,17 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
         }))
       : createInitialSnapshot().fleet;
 
+  const seedOpsByDest = new Map<string, string>();
+  for (const sr of SEED_ROUTES) {
+    if (sr.opsRestriction) seedOpsByDest.set(sr.destIcao, sr.opsRestriction);
+  }
+
   const routes =
     Array.isArray(parsed.routes) && parsed.routes.length > 0
       ? parsed.routes.map((r) => ({
           ...r,
           airlineIcao: r.airlineIcao || 'CPA',
+          opsRestriction: r.opsRestriction || seedOpsByDest.get(r.destIcao),
         }))
       : createInitialSnapshot().routes;
 

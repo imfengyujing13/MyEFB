@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
+  BarChart3,
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   FileText,
@@ -111,6 +114,8 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [sortMode, setSortMode] = useState<LogSortMode>('SIM_DESC');
   const [flightNoFilter, setFlightNoFilter] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [showCareerOverview, setShowCareerOverview] = useState<boolean>(false);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
 
@@ -186,6 +191,67 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
       airportList: Array.from(airports).sort(),
     };
   }, [logs, fleet]);
+
+  // SSOT Captain Career Overview (strictly excludes DEADHEAD legs)
+  const careerStats = useMemo(() => {
+    const picLogs = logs.filter((l) => l.crewRole !== 'DEADHEAD');
+    const uniqueAirports = new Set<string>();
+    const airportVisits: Record<string, number> = {};
+    const monthlyMap: Record<string, { month: string; minutes: number; legs: number }> = {};
+    let longest: FlightLogEntry | null = null;
+
+    for (const l of picLogs) {
+      const dep = l.depIcao.toUpperCase();
+      const arr = l.arrIcao.toUpperCase();
+      if (dep) {
+        uniqueAirports.add(dep);
+        airportVisits[dep] = (airportVisits[dep] || 0) + 1;
+      }
+      if (arr) {
+        uniqueAirports.add(arr);
+        airportVisits[arr] = (airportVisits[arr] || 0) + 1;
+      }
+
+      if (!longest || (l.durationMinutes || 0) > (longest.durationMinutes || 0)) {
+        longest = l;
+      }
+
+      const simIso = l.atdUtc || l.ataUtc;
+      const d = simIso ? new Date(simIso) : null;
+      if (d && !Number.isNaN(d.getTime())) {
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+        if (!monthlyMap[key]) {
+          monthlyMap[key] = { month: key, minutes: 0, legs: 0 };
+        }
+        monthlyMap[key].minutes += l.durationMinutes || 0;
+        monthlyMap[key].legs += 1;
+      }
+    }
+
+    const topAirports = Object.entries(airportVisits)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 5)
+      .map(([icao, count]) => ({
+        icao,
+        city: resolveAirportMeta(icao, customAirports).city,
+        count,
+      }));
+
+    const recentMonths = Object.values(monthlyMap)
+      .sort((a, b) => a.month.localeCompare(b.month))
+      .slice(-6);
+
+    const maxMonthMinutes = recentMonths.reduce((m, item) => Math.max(m, item.minutes), 1);
+
+    return {
+      picLegsCount: picLogs.length,
+      uniqueAirportsCount: uniqueAirports.size,
+      longest,
+      topAirports,
+      recentMonths,
+      maxMonthMinutes,
+    };
+  }, [logs, customAirports]);
 
   // Dedicated Aircraft Stats Banner when navigated from FleetView ("查看执飞日志")
   const focusedAircraftBanner = useMemo(() => {
@@ -422,6 +488,179 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Collapsible Captain Career Overview (Default Collapsed, Pure CSS/SVG, SSOT PIC-only) */}
+      <div className="rounded-2xl bg-[#111827] border border-slate-800 overflow-hidden shadow-md">
+        <button
+          type="button"
+          onClick={() => setShowCareerOverview((prev) => !prev)}
+          className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-slate-800/40 transition"
+        >
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-white">
+            {showCareerOverview ? (
+              <ChevronDown className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            )}
+            <BarChart3 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{t.logbook.careerOverviewToggle}</span>
+          </div>
+          <div className="font-mono text-[11px] text-slate-400 flex items-center gap-2">
+            <span>
+              <strong className="text-[#38BDF8]">{careerStats.picLegsCount}</strong>{' '}
+              {t.fleet.cyclesUnit}
+            </span>
+            <span>·</span>
+            <span>
+              <strong className="text-emerald-400">{careerStats.uniqueAirportsCount}</strong>{' '}
+              {isZh ? '座机场' : 'airports'}
+            </span>
+          </div>
+        </button>
+
+        {showCareerOverview && (
+          <div className="px-4 pb-4 pt-2 border-t border-slate-800/80">
+            {careerStats.picLegsCount === 0 ? (
+              <p className="text-xs text-slate-400 py-2">{t.logbook.careerNoData}</p>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                {/* 1. Core Records Card */}
+                <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 space-y-3">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{t.logbook.careerLongestFlight}</span>
+                  </div>
+                  {careerStats.longest && (
+                    <div className="space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono text-sm font-bold text-white">
+                          {careerStats.longest.flightNo} · {careerStats.longest.depIcao}→
+                          {careerStats.longest.arrIcao}
+                        </span>
+                        <span className="font-mono text-base font-extrabold text-emerald-400 whitespace-nowrap">
+                          {formatDurationMinutes(careerStats.longest.durationMinutes)}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-400">
+                        {careerStats.longest.aircraftReg} ({careerStats.longest.aircraftType})
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80">
+                    <div className="rounded-lg bg-[#111827] border border-slate-800 px-2.5 py-2">
+                      <div className="text-[10px] text-slate-400">{t.logbook.careerTotalLegs}</div>
+                      <div className="font-mono text-base font-bold text-[#38BDF8] mt-0.5">
+                        {careerStats.picLegsCount}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[#111827] border border-slate-800 px-2.5 py-2">
+                      <div className="text-[10px] text-slate-400">
+                        {t.logbook.careerUniqueAirports}
+                      </div>
+                      <div className="font-mono text-base font-bold text-emerald-400 mt-0.5">
+                        {careerStats.uniqueAirportsCount}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Top 5 Visited Airports (Pure CSS slim bars) */}
+                <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-200">
+                    {t.logbook.careerTopAirports}
+                  </div>
+                  <div className="space-y-2">
+                    {careerStats.topAirports.map((ap) => {
+                      const maxVisits = careerStats.topAirports[0]?.count || 1;
+                      const pct = Math.max(8, Math.round((ap.count / maxVisits) * 100));
+                      return (
+                        <div key={ap.icao} className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-mono">
+                            <span className="text-slate-200 truncate pr-2">
+                              <strong className="text-[#38BDF8]">{ap.icao}</strong>{' '}
+                              <span className="font-sans text-slate-400">{ap.city}</span>
+                            </span>
+                            <span className="text-slate-300 whitespace-nowrap">
+                              {ap.count} {t.map.timesUnit}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-[#008987] to-[#38BDF8]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Recent Monthly Hours Distribution (Last 6 Recorded Months, Pure CSS bars) */}
+                <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3.5 flex flex-col justify-between space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      {t.logbook.careerMonthlyHours}
+                    </span>
+                    {selectedMonthKey && (() => {
+                      const found = careerStats.recentMonths.find(
+                        (m) => m.month === selectedMonthKey
+                      );
+                      if (!found) return null;
+                      return (
+                        <span className="font-mono text-[11px] text-emerald-400 whitespace-nowrap">
+                          {found.month}: {formatDurationMinutes(found.minutes)}
+                        </span>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="h-28 flex items-end justify-around gap-2 pt-4">
+                    {careerStats.recentMonths.map((item) => {
+                      const heightPct = Math.max(
+                        12,
+                        Math.round((item.minutes / careerStats.maxMonthMinutes) * 100)
+                      );
+                      const hoursLabel = `${(item.minutes / 60).toFixed(1)}h`;
+                      const isSelected = selectedMonthKey === item.month;
+                      return (
+                        <button
+                          key={item.month}
+                          type="button"
+                          onClick={() =>
+                            setSelectedMonthKey((prev) =>
+                              prev === item.month ? null : item.month
+                            )
+                          }
+                          title={`${item.month}: ${formatDurationMinutes(item.minutes)} (${item.legs} ${t.fleet.cyclesUnit})`}
+                          className="flex-1 h-full flex flex-col items-center justify-end gap-1 group"
+                        >
+                          <span className="font-mono text-[10px] text-slate-400 group-hover:text-white transition whitespace-nowrap">
+                            {hoursLabel}
+                          </span>
+                          <div className="w-full max-w-[30px] flex-1 flex items-end">
+                            <div
+                              className={`w-full rounded-t-md transition-all ${
+                                isSelected
+                                  ? 'bg-emerald-400'
+                                  : 'bg-[#38BDF8]/75 group-hover:bg-[#38BDF8]'
+                              }`}
+                              style={{ height: `${heightPct}%` }}
+                            />
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                            {item.month.slice(2)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Compact Multi-Dimensional Filter & Dual-Time Sort Bar */}
       <div className="rounded-2xl bg-[#111827] p-3.5 border border-slate-800 space-y-2.5">

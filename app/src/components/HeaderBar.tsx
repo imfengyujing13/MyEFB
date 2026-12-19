@@ -8,6 +8,7 @@ import {
   Compass,
   Database,
   Download,
+  FileSpreadsheet,
   Globe2,
   Languages,
   Menu,
@@ -50,6 +51,7 @@ interface HeaderBarProps {
   cloudEmail: string | null;
   onOpenSyncModal: () => void;
   onExportBackup: () => void;
+  onExportLogsCsv: () => void;
   onImportBackup: (file: File) => void;
   onResetSeed: () => void;
 }
@@ -70,6 +72,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   cloudEmail,
   onOpenSyncModal,
   onExportBackup,
+  onExportLogsCsv,
   onImportBackup,
   onResetSeed,
 }) => {
@@ -637,6 +640,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       </button>
 
                       <button
+                        onClick={() => {
+                          onExportLogsCsv();
+                          setShowDataMenu(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs text-slate-100 transition"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                        <div className="text-left">
+                          <div className="font-medium">{t.header.exportCsv}</div>
+                          <div className="text-[10px] text-slate-400">{t.header.exportCsvSub}</div>
+                        </div>
+                      </button>
+
+                      <button
                         onClick={() => fileInputRef.current?.click()}
                         className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200 transition"
                       >
@@ -832,6 +849,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 >
                   <Download className="w-4 h-4 text-[#38BDF8]" />
                   <span>{t.header.exportJson}</span>
+                </button>
+                <button
+                  onClick={() => {
+                    onExportLogsCsv();
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-white"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                  <span>{t.header.exportCsv}</span>
                 </button>
                 <button
                   onClick={() => {

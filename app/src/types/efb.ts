@@ -75,6 +75,7 @@ export interface RoutePair {
   estFlightTimeDisplay: string;
   estMinutes: number; // Typical single-leg duration in minutes
   notes: string;
+  opsRestriction?: string; // Optional concise curfew / noise / operational restriction tag
   airlineIcao?: string;
   isCustom?: boolean;
 }
@@ -89,6 +90,23 @@ export type DispatchStatus =
 export type TripType = 'ROUND_TRIP' | 'ONE_WAY_OUT' | 'ONE_WAY_IN';
 
 export type RouteTag = '标准航路' | '延长绕飞' | '备降/改航' | '测试';
+
+export interface OfpBriefing {
+  originRwy?: string;
+  destRwy?: string;
+  cruiseFl?: string;
+  stepClimbs?: string;
+  costIndex?: string;
+  avgWindComp?: string;
+  airDistNm?: number;
+  blockFuel?: string;
+  zfw?: string;
+  tow?: string;
+  weightUnit?: string;
+  originMetar?: string;
+  destMetar?: string;
+  altnMetar?: string;
+}
 
 export interface DispatchLegPlan {
   flightNo: string;
@@ -108,6 +126,7 @@ export interface DispatchLegPlan {
   flightMinutes?: number;
   remarks?: string;
   trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence from SimBrief/.fpl/.pln
+  ofpBriefing?: OfpBriefing; // Optional SimBrief OFP briefing snapshot
   loggedId?: string;
 }
 

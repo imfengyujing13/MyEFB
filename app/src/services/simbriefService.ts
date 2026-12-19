@@ -1,8 +1,30 @@
 import type { LocaleCode } from '../i18n/types';
+import type { OfpBriefing } from '../types/efb';
 import { decimateTrackPoints, type ParsedFlightPlan } from '../utils/flightPlanParser';
 
 function strVal(v: unknown): string {
-  return typeof v === 'string' ? v.trim() : '';
+  return typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
+}
+
+function formatWeightDisplay(rawVal: unknown, unit: string): string | undefined {
+  const num = Number(rawVal);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  if (unit === 'LBS' || unit === 'LB') {
+    return `${(num / 1000).toFixed(1)}K LBS`;
+  }
+  return `${(num / 1000).toFixed(1)}T`;
+}
+
+function formatWindComp(rawVal: unknown): string | undefined {
+  const s = strVal(rawVal);
+  if (!s) return undefined;
+  const num = Number(s);
+  if (Number.isFinite(num)) {
+    if (num > 0) return `+${num} kt (TW)`;
+    if (num < 0) return `${num} kt (HW)`;
+    return '0 kt';
+  }
+  return s;
 }
 
 /**
@@ -115,6 +137,35 @@ export function parseSimbriefOfpJson(
     rawTrack.push([destLon, destLat]);
   }
 
+  // Extract optional OFP Briefing snapshot from the same single JSON response (zero extra requests)
+  const weightUnit = strVal(data?.params?.units).toUpperCase() || 'KGS';
+  const airDistRaw = Number(data?.general?.air_distance);
+  const airDistNm = Number.isFinite(airDistRaw) && airDistRaw > 0 ? Math.round(airDistRaw) : undefined;
+  const rawAltnMetar = Array.isArray(data?.weather?.altn_metar)
+    ? strVal(data.weather.altn_metar[0])
+    : strVal(data?.weather?.altn_metar);
+
+  const briefingCandidate: OfpBriefing = {
+    originRwy: strVal(data?.origin?.plan_rwy).toUpperCase() || undefined,
+    destRwy: strVal(data?.destination?.plan_rwy).toUpperCase() || undefined,
+    cruiseFl,
+    stepClimbs: strVal(data?.general?.stepclimb_string) || undefined,
+    costIndex: strVal(data?.general?.costindex) || undefined,
+    avgWindComp: formatWindComp(data?.general?.avg_wind_comp),
+    airDistNm,
+    blockFuel: formatWeightDisplay(data?.fuel?.plan_ramp, weightUnit),
+    zfw: formatWeightDisplay(data?.weights?.est_zfw, weightUnit),
+    tow: formatWeightDisplay(data?.weights?.est_tow, weightUnit),
+    weightUnit,
+    originMetar: strVal(data?.weather?.orig_metar) || undefined,
+    destMetar: strVal(data?.weather?.dest_metar) || undefined,
+    altnMetar: rawAltnMetar || undefined,
+  };
+
+  const hasBriefingData = Object.entries(briefingCandidate).some(
+    ([k, v]) => k !== 'weightUnit' && v !== undefined && v !== ''
+  );
+
   return {
     format: 'simbrief',
     fileName: `SimBrief (${cleanIdentifier})`,
@@ -126,12 +177,15 @@ export function parseSimbriefOfpJson(
     airacCycle,
     cruiseAltFt,
     cruiseFl,
+    depRunway: briefingCandidate.originRwy,
+    arrRunway: briefingCandidate.destRwy,
     eteMinutes,
     schedOutUtc,
     routeString,
     remarksSummary: remarkParts.join(' · '),
     waypointCount: navlogFixes.length,
     trackPoints: decimateTrackPoints(rawTrack, 48),
+    ofpBriefing: hasBriefingData ? briefingCandidate : undefined,
   };
 }
 

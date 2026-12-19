@@ -11,8 +11,10 @@ import {
   Clock,
   Compass,
   Copy,
+  FileText,
   FileUp,
   MapPin,
+  Navigation2,
   Pencil,
   PlaneLanding,
   PlaneTakeoff,
@@ -35,6 +37,11 @@ import {
   RoutePair,
 } from '../types/efb';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
+import {
+  computeTopOfDescentUtc,
+  formatUtcHhMmZ,
+  isPolarRoute,
+} from '../utils/flightOpsUtils';
 import {
   addMinutesUtc,
   diffMinutesUtc,
@@ -256,6 +263,8 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [showAtdEditor, setShowAtdEditor] = useState<boolean>(false);
   const [editingRoute, setEditingRoute] = useState<boolean>(false);
   const [showPriorOutbound, setShowPriorOutbound] = useState<boolean>(false);
+  const [showOfpBriefing, setShowOfpBriefing] = useState<boolean>(false);
+  const [copiedMetarKey, setCopiedMetarKey] = useState<string | null>(null);
   const [copiedFlight, setCopiedFlight] = useState<boolean>(false);
   const [copiedRoute, setCopiedRoute] = useState<boolean>(false);
   const [ataUserEdited, setAtaUserEdited] = useState<boolean>(false);
@@ -391,6 +400,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setShowAtdEditor(false);
     setEditingRoute(false);
     setShowPriorOutbound(false);
+    setShowOfpBriefing(false);
   }, [task.status]);
 
   // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround ETD unless user manually edited ATA
@@ -466,6 +476,9 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     }
     if (parsed.trackPoints) {
       patch.trackPoints = parsed.trackPoints;
+    }
+    if (parsed.ofpBriefing) {
+      patch.ofpBriefing = parsed.ofpBriefing;
     }
     if (Object.keys(patch).length > 0) {
       onUpdateActiveLeg(task.id, activeLegSide, patch);
@@ -627,6 +640,42 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const hasCompletedPriorOutbound = Boolean(
     task.status !== 'COMPLETED' && isReturnPhase && task.outbound?.ataUtc
   );
+
+  // Smart flight ops indicators (pure frontend geometry & T/D math)
+  const tdUtcIso = isAirborne ? computeTopOfDescentUtc(airborneEta, 32) : undefined;
+  const isPolarLeg = React.useMemo(() => {
+    if (!activeLeg) return false;
+    const depM = resolveAirportMeta(activeLeg.depIcao, customAirports);
+    const arrM = resolveAirportMeta(activeLeg.arrIcao, customAirports);
+    const depC: [number, number] | null =
+      depM.lon !== undefined && depM.lat !== undefined ? [depM.lon, depM.lat] : null;
+    const arrC: [number, number] | null =
+      arrM.lon !== undefined && arrM.lat !== undefined ? [arrM.lon, arrM.lat] : null;
+    return isPolarRoute(depC, arrC, activeLeg.trackPoints, 73);
+  }, [activeLeg, customAirports]);
+
+  const copyMetarText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMetarKey(key);
+      window.setTimeout(() => setCopiedMetarKey(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const ofpBriefing = activeLeg?.ofpBriefing;
+  const ofpSummaryChips = React.useMemo(() => {
+    if (!ofpBriefing) return [];
+    const parts: string[] = [];
+    if (ofpBriefing.originRwy || ofpBriefing.destRwy) {
+      parts.push(`RWY ${ofpBriefing.originRwy || '--'}→${ofpBriefing.destRwy || '--'}`);
+    }
+    if (ofpBriefing.cruiseFl) parts.push(ofpBriefing.cruiseFl);
+    if (ofpBriefing.costIndex) parts.push(`CI ${ofpBriefing.costIndex}`);
+    if (ofpBriefing.blockFuel) parts.push(`BLK ${ofpBriefing.blockFuel}`);
+    return parts;
+  }, [ofpBriefing]);
 
   return (
     <div
@@ -1160,6 +1209,23 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       </div>
                     )}
 
+                    {/* Live Top-of-Descent (T/D ≈ ETA - 32m) Reference */}
+                    {tdUtcIso && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0F19]/80 border border-slate-800/80 text-[11px] font-mono text-slate-400">
+                        <span className="font-sans text-slate-400">{t.dispatch.tdRefLabel}:</span>
+                        <span className="text-slate-200">
+                          <strong className="text-[#38BDF8]">{formatUtcHhMmZ(tdUtcIso)}</strong>{' '}
+                          (
+                          <AirportLocalInline
+                            isoUtc={tdUtcIso}
+                            icao={activeLeg.arrIcao}
+                            customAirports={customAirports}
+                          />
+                          )
+                        </span>
+                      </div>
+                    )}
+
                     {/* Lightweight ATD Correction Toggle */}
                     <div className="pt-2 border-t border-slate-800/80 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
@@ -1205,6 +1271,155 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         </div>
                       )}
                     </div>
+                  </div>
+                )}
+
+                {/* High-Latitude Polar Track NORTH REF Reminder (Only shown when peak |lat| >= 73°) */}
+                {isPolarLeg && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#38BDF8]/10 border border-[#38BDF8]/30 text-[11px] text-sky-200">
+                    <Navigation2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                    <span>{t.dispatch.polarNorthRefAlert}</span>
+                  </div>
+                )}
+
+                {/* Collapsible SimBrief OFP Briefing Drawer (Default Collapsed, Only When Present) */}
+                {ofpBriefing && (
+                  <div className="rounded-xl bg-[#111827] border border-slate-800 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowOfpBriefing((prev) => !prev)}
+                      className="w-full px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-left text-xs hover:bg-slate-800/60 transition"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        {showOfpBriefing ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        )}
+                        <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="font-semibold text-slate-200">
+                          {t.dispatch.ofpBriefingLabel}
+                        </span>
+                        {ofpSummaryChips.length > 0 && (
+                          <span className="font-mono text-[11px] text-[#38BDF8]">
+                            · {ofpSummaryChips.join(' · ')}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+
+                    {showOfpBriefing && (
+                      <div className="px-3 pb-3 pt-1.5 border-t border-slate-800/80 space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          {(ofpBriefing.originRwy || ofpBriefing.destRwy) && (
+                            <div className="rounded-lg bg-[#0B0F19] border border-slate-800 px-3 py-2">
+                              <div className="text-[10px] text-slate-500">
+                                {t.dispatch.ofpRunways}
+                              </div>
+                              <div className="font-mono text-xs font-bold text-white mt-0.5">
+                                {activeLeg.depIcao} RWY {ofpBriefing.originRwy || '--'} →{' '}
+                                {activeLeg.arrIcao} RWY {ofpBriefing.destRwy || '--'}
+                              </div>
+                            </div>
+                          )}
+
+                          {(ofpBriefing.cruiseFl || ofpBriefing.stepClimbs) && (
+                            <div className="rounded-lg bg-[#0B0F19] border border-slate-800 px-3 py-2">
+                              <div className="text-[10px] text-slate-500">
+                                {t.dispatch.ofpCruiseSteps}
+                              </div>
+                              <div className="font-mono text-xs text-emerald-300 mt-0.5 break-all">
+                                {ofpBriefing.cruiseFl || '--'}
+                                {ofpBriefing.stepClimbs ? ` · ${ofpBriefing.stepClimbs}` : ''}
+                              </div>
+                            </div>
+                          )}
+
+                          {(ofpBriefing.costIndex ||
+                            ofpBriefing.avgWindComp ||
+                            ofpBriefing.airDistNm) && (
+                            <div className="rounded-lg bg-[#0B0F19] border border-slate-800 px-3 py-2">
+                              <div className="text-[10px] text-slate-500">
+                                {t.dispatch.ofpPerfWind}
+                              </div>
+                              <div className="font-mono text-xs text-slate-200 mt-0.5 flex flex-wrap gap-x-2">
+                                {ofpBriefing.costIndex && (
+                                  <span>CI {ofpBriefing.costIndex}</span>
+                                )}
+                                {ofpBriefing.avgWindComp && (
+                                  <span className="text-[#38BDF8]">
+                                    {ofpBriefing.avgWindComp}
+                                  </span>
+                                )}
+                                {ofpBriefing.airDistNm && (
+                                  <span>{ofpBriefing.airDistNm} NM</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {(ofpBriefing.blockFuel || ofpBriefing.zfw || ofpBriefing.tow) && (
+                            <div className="rounded-lg bg-[#0B0F19] border border-slate-800 px-3 py-2">
+                              <div className="text-[10px] text-slate-500">
+                                {t.dispatch.ofpFuelWeights}
+                              </div>
+                              <div className="font-mono text-xs text-amber-200 mt-0.5 flex flex-wrap gap-x-2">
+                                {ofpBriefing.blockFuel && (
+                                  <span>BLK {ofpBriefing.blockFuel}</span>
+                                )}
+                                {ofpBriefing.zfw && <span>ZFW {ofpBriefing.zfw}</span>}
+                                {ofpBriefing.tow && <span>TOW {ofpBriefing.tow}</span>}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {(ofpBriefing.originMetar ||
+                          ofpBriefing.destMetar ||
+                          ofpBriefing.altnMetar) && (
+                          <div className="space-y-1.5">
+                            <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500">
+                              {t.dispatch.ofpMetarTitle}
+                            </div>
+                            {[
+                              { key: 'orig', label: activeLeg.depIcao, text: ofpBriefing.originMetar },
+                              { key: 'dest', label: activeLeg.arrIcao, text: ofpBriefing.destMetar },
+                              {
+                                key: 'altn',
+                                label: activeLeg.altnIcao || 'ALTN',
+                                text: ofpBriefing.altnMetar,
+                              },
+                            ]
+                              .filter((m) => Boolean(m.text))
+                              .map((m) => (
+                                <div
+                                  key={m.key}
+                                  className="rounded-lg bg-[#0B0F19] border border-slate-800 px-2.5 py-1.5 flex items-start justify-between gap-2"
+                                >
+                                  <div className="font-mono text-[11px] leading-relaxed text-slate-300 break-words min-w-0">
+                                    <span className="text-[#38BDF8] font-bold mr-1.5">
+                                      {m.label}
+                                    </span>
+                                    <span>{m.text}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyMetarText(m.key, m.text!)}
+                                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white shrink-0 transition"
+                                    title={t.dispatch.copyRouteBtn}
+                                  >
+                                    {copiedMetarKey === m.key ? (
+                                      <Check className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 

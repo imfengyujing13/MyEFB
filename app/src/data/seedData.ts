@@ -152,6 +152,7 @@ export const SEED_ROUTES: RoutePair[] = [
     estFlightTimeDisplay: '14h30–16h00',
     estMinutes: 915,
     notes: '北极跨洋线，重型机夜间有限制',
+    opsRestriction: '重型机夜间限制',
   },
 
   // 欧洲 (8)
@@ -328,6 +329,7 @@ export const SEED_ROUTES: RoutePair[] = [
     estFlightTimeDisplay: '06h15–06h45',
     estMinutes: 390,
     notes: '昆士兰，22:00-06:00 噪音消减',
+    opsRestriction: '22:00–06:00 噪音消减',
   },
 
   // 日韩 (7)

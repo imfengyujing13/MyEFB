@@ -1,4 +1,4 @@
-import type { RoutePair, TripType } from '../types/efb';
+import type { OfpBriefing, RoutePair, TripType } from '../types/efb';
 
 export interface ParsedFlightPlan {
   format: 'fpl' | 'pln' | 'simbrief';
@@ -21,6 +21,7 @@ export interface ParsedFlightPlan {
   remarksSummary: string;
   waypointCount: number;
   trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence (< 1.5 KB)
+  ofpBriefing?: OfpBriefing; // Optional SimBrief OFP briefing snapshot
 }
 
 export interface RouteMatchResult {
