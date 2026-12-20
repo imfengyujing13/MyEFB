@@ -157,6 +157,11 @@ export const zhCN = {
     conflictLocalDupPrefix: '与本地航线库已有航线',
     conflictLocalDupSuffix: '重号',
     sameRouteInfoLabel: '与现实该航线原号一致',
+    slotLedgerTitle: '3 位数正班号段台账',
+    slotLedgerAllocated: '已分配',
+    slotLedgerPairsUnit: '组',
+    slotLedgerRemaining: '余量',
+    slotLedgerSubtitle: '已扣除 2025–2026 现实国泰客/货黑名单；Tier 1 正班优先使用 3 位数，用满后自动安全溢出至 2xxx。',
   },
   fleet: {
     title: '机队与工时中心',

@@ -10,6 +10,7 @@ import {
   CrewRole,
   DispatchTask,
   FlightLogEntry,
+  FlightNumberTier,
   PilotDivision,
   PilotProfile,
   Region,
@@ -19,7 +20,12 @@ import {
 } from '../types/efb';
 import {
   checkFlightNumberConflicts,
+  classifyFlightNumberTier,
+  extractFlightNumericPart,
   FlightNumberGuardResult,
+  inferTierFromFlightNumber,
+  isFlightNumberInExpectedTierBand,
+  normalizeFlightNumber,
   suggestSafeFlightPair,
 } from './flightNumberGuard';
 import { isPolarRoute } from './flightOpsUtils';
@@ -178,6 +184,9 @@ export interface OccMissionProposal {
   blockMinutes: number;
   outboundFlightNo: string;
   inboundFlightNo: string;
+  flightTier: FlightNumberTier;
+  tierEconLabelZh: string;
+  tierEconLabelEn: string;
   demandTag: DemandTag;
   isCargo: boolean;
   dutyMode: OccMissionDutyMode;
@@ -701,6 +710,44 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'Southern-cone fifth-freedom via NZAA',
   },
 ];
+
+export function getTierEconomicMeta(tier: FlightNumberTier): {
+  shortZh: string;
+  shortEn: string;
+  econZh: string;
+  econEn: string;
+} {
+  switch (tier) {
+    case 'TIER1_FLAGSHIP':
+      return {
+        shortZh: 'T1 正班',
+        shortEn: 'T1 Flagship',
+        econZh: 'Tier 1 旗舰正班 · 高收益',
+        econEn: 'Tier 1 Flagship · High Yield',
+      };
+    case 'TIER2_EXTRA':
+      return {
+        shortZh: 'T2 加班',
+        shortEn: 'T2 Extra',
+        econZh: 'Tier 2 干线加密 · 高峰满载',
+        econEn: 'Tier 2 Trunk Boost · Peak Load',
+      };
+    case 'TIER3_REGIONAL':
+      return {
+        shortZh: 'T3 支线',
+        shortEn: 'T3 Regional',
+        econZh: 'Tier 3 区域支线 · 刚需保底',
+        econEn: 'Tier 3 Regional · Steady Demand',
+      };
+    case 'TIER4_CARGO':
+      return {
+        shortZh: 'T4 货机',
+        shortEn: 'T4 Cargo',
+        econZh: 'Tier 4 全货机 · 货运刚需',
+        econEn: 'Tier 4 Freighter · Cargo Demand',
+      };
+  }
+}
 
 export function isFreighterType(typeCode: string): boolean {
   const clean = (typeCode || '').trim().toUpperCase();
@@ -1591,8 +1638,50 @@ export function generateOccMissions(
     usedDests.add(c.destIcao);
   }
 
+  // Hard Dispatch Gate: reserve all currently active/pending dispatch flight numbers
   const batchUsedFlightNos = new Set<string>();
+  for (const d of dispatches) {
+    if (d.status === 'COMPLETED') continue;
+    if (d.outbound?.flightNo) batchUsedFlightNos.add(normalizeFlightNumber(d.outbound.flightNo));
+    if (d.inbound?.flightNo) batchUsedFlightNos.add(normalizeFlightNumber(d.inbound.flightNo));
+  }
   const batchUsedRegs = new Set<string>();
+
+  const passesHardDispatchGate = (
+    outNo: string,
+    inNo: string,
+    destIcao: string,
+    occRegion: OccRegion,
+    tier: FlightNumberTier,
+    checkTierBand: boolean
+  ): boolean => {
+    const outNorm = normalizeFlightNumber(outNo);
+    const inNorm = normalizeFlightNumber(inNo);
+    if (!outNorm || !inNorm || outNorm === inNorm) return false;
+    if (batchUsedFlightNos.has(outNorm) || batchUsedFlightNos.has(inNorm)) return false;
+
+    const outNum = extractFlightNumericPart(outNorm);
+    const inNum = extractFlightNumericPart(inNorm);
+    if (outNum === null || inNum === null) return false;
+    if (outNum % 2 !== 1 || inNum % 2 !== 0) return false;
+
+    // Cross-destination real-world blacklist check (same-route seasonal like YBCS CX147/146 is allowed)
+    const outConflicts = checkFlightNumberConflicts(outNorm, [], undefined, destIcao);
+    const inConflicts = checkFlightNumberConflicts(inNorm, [], undefined, destIcao);
+    if (
+      outConflicts.some((c) => c.severity === 'conflict') ||
+      inConflicts.some((c) => c.severity === 'conflict')
+    ) {
+      return false;
+    }
+
+    if (checkTierBand && outNorm.startsWith('CX')) {
+      if (!isFlightNumberInExpectedTierBand(outNorm, occRegion, tier, destIcao)) return false;
+      if (!isFlightNumberInExpectedTierBand(inNorm, occRegion, tier, destIcao)) return false;
+    }
+
+    return true;
+  };
 
   const proposals: OccMissionProposal[] = [];
 
@@ -1639,24 +1728,87 @@ export function generateOccMissions(
     }
 
     const { outboundCrewRole, inboundCrewRole } = resolveDutyRoles(dutyMode);
+    const isCargoMission = cand.isCargo || isFreighterType(recommendedAc.type);
 
+    // 1. One-City-One-Number Lock + 4-Tier Classification
+    let flightTier: FlightNumberTier;
     let outboundFlightNo: string;
     let inboundFlightNo: string;
-    if (cand.existingRoute) {
+    let lockedCatalogPair = false;
+
+    if (cand.existingRoute && !isCargoMission) {
       outboundFlightNo = cand.existingRoute.outboundFlightNo;
       inboundFlightNo = cand.existingRoute.inboundFlightNo;
+      flightTier =
+        cand.existingRoute.flightTier || inferTierFromFlightNumber(cand.existingRoute.outboundFlightNo);
+      lockedCatalogPair = true;
     } else {
+      flightTier = classifyFlightNumberTier({
+        destIcao: cand.destIcao,
+        region: cand.occRegion,
+        distanceNm: cand.distanceNm,
+        eteMinutes: cand.eteMinutes,
+        source: cand.source,
+        demandTag: cand.demandTag,
+        isCargo: isCargoMission,
+        aircraftType: recommendedAc.type,
+        fifthFreedomStop: cand.fifthFreedomStop,
+      });
       const safePair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
-        isCargo: cand.isCargo || isFreighterType(recommendedAc.type),
+        tier: flightTier,
+        isCargo: isCargoMission,
         seedKey: `${cand.destIcao}-${cand.source}-${options.seedOffset}`,
         destIcao: cand.destIcao,
-        extraUsed: batchUsedFlightNos,
+        excludeNumbers: batchUsedFlightNos,
       });
       outboundFlightNo = safePair.outboundFlightNo;
       inboundFlightNo = safePair.inboundFlightNo;
     }
-    batchUsedFlightNos.add(outboundFlightNo);
-    batchUsedFlightNos.add(inboundFlightNo);
+
+    // 2. Mandatory Pre-Dispatch Hard Gate (re-draws automatically if any rule is violated)
+    if (
+      !passesHardDispatchGate(
+        outboundFlightNo,
+        inboundFlightNo,
+        cand.destIcao,
+        cand.occRegion,
+        flightTier,
+        !lockedCatalogPair
+      )
+    ) {
+      // If a locked catalog route is already active in dispatches, issue a Tier 2 extra flight instead
+      if (lockedCatalogPair && !isCargoMission) {
+        flightTier = 'TIER2_EXTRA';
+      }
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        const retryPair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
+          tier: flightTier,
+          isCargo: isCargoMission,
+          seedKey: `${cand.destIcao}-gate-${options.seedOffset}-${attempt}`,
+          destIcao: cand.destIcao,
+          excludeNumbers: batchUsedFlightNos,
+        });
+        outboundFlightNo = retryPair.outboundFlightNo;
+        inboundFlightNo = retryPair.inboundFlightNo;
+        if (
+          passesHardDispatchGate(
+            outboundFlightNo,
+            inboundFlightNo,
+            cand.destIcao,
+            cand.occRegion,
+            flightTier,
+            true
+          )
+        ) {
+          break;
+        }
+      }
+    }
+
+    batchUsedFlightNos.add(normalizeFlightNumber(outboundFlightNo));
+    batchUsedFlightNos.add(normalizeFlightNumber(inboundFlightNo));
+
+    const tierMeta = getTierEconomicMeta(flightTier);
 
     const sched = computeScheduleWithCurfewCheck(
       scheduleBaseIso,
@@ -1694,8 +1846,11 @@ export function generateOccMissions(
       blockMinutes: cand.eteMinutes + 30,
       outboundFlightNo,
       inboundFlightNo,
+      flightTier,
+      tierEconLabelZh: tierMeta.econZh,
+      tierEconLabelEn: tierMeta.econEn,
       demandTag: cand.demandTag,
-      isCargo: cand.isCargo || isFreighterType(recommendedAc.type),
+      isCargo: isCargoMission,
       dutyMode,
       outboundCrewRole,
       inboundCrewRole,
@@ -1782,6 +1937,7 @@ export function buildDispatchFromOccProposal(
         estMinutes: proposal.eteMinutes,
         notes: proposal.notes,
         opsRestriction: proposal.opsRestriction,
+        flightTier: proposal.flightTier,
         isCustom: true,
       }
     : undefined;
@@ -2008,11 +2164,19 @@ export function parseAiMissionJson(
       ? Math.round(Number(parsed.eteMinutes))
       : existingRoute?.estMinutes || estimateFlightMinutesFromNm(gcNm);
 
+  const fallbackTier = classifyFlightNumberTier({
+    destIcao,
+    region: existingRoute?.region || '欧洲',
+    distanceNm: gcNm,
+    eteMinutes,
+    source: existingRoute ? 'CATALOG' : 'TYPE_B',
+  });
+
   const fallbackPair = suggestSafeFlightPair(
     profile.callsignPrefix || 'CX',
     existingRoute?.region || '欧洲',
     routes,
-    { seedKey: destIcao, destIcao }
+    { tier: fallbackTier, seedKey: destIcao, destIcao }
   );
 
   const outboundFlightNo = String(
@@ -2064,6 +2228,11 @@ export function parseAiMissionJson(
   const loadsheet = computeLoadsheetForMission(acType, eteMinutes, demandTag, `ai-${destIcao}-${outboundFlightNo}`);
   const previousLoggedRoute = findLatestLoggedRoute(logs, homeBase, destIcao);
 
+  const aiFlightTier =
+    existingRoute?.flightTier ||
+    (isFreighterType(acType) ? 'TIER4_CARGO' : inferTierFromFlightNumber(outboundFlightNo));
+  const aiTierMeta = getTierEconomicMeta(aiFlightTier);
+
   const proposal: OccMissionProposal = {
     id: `occ-ai-${destIcao}-${Date.now()}`,
     source: existingRoute ? 'CATALOG' : 'TYPE_B',
@@ -2081,6 +2250,9 @@ export function parseAiMissionJson(
     blockMinutes: eteMinutes + 30,
     outboundFlightNo,
     inboundFlightNo,
+    flightTier: aiFlightTier,
+    tierEconLabelZh: aiTierMeta.econZh,
+    tierEconLabelEn: aiTierMeta.econEn,
     demandTag,
     isCargo: isFreighterType(acType),
     dutyMode,

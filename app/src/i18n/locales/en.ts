@@ -159,6 +159,11 @@ export const en: TranslationDict = {
     conflictLocalDupPrefix: 'duplicates existing local route',
     conflictLocalDupSuffix: '',
     sameRouteInfoLabel: 'matches real-world flight no. for this route',
+    slotLedgerTitle: '3-Digit Flagship Slot Ledger',
+    slotLedgerAllocated: 'Allocated',
+    slotLedgerPairsUnit: 'pairs',
+    slotLedgerRemaining: 'Free',
+    slotLedgerSubtitle: 'Net clean 3-digit capacity excluding 2025–2026 real-world CX pax/cargo numbers; Tier 1 overflows safely to 2xxx only when exhausted.',
   },
   fleet: {
     title: 'Fleet & Hours Center',

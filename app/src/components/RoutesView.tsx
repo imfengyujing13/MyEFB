@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Globe2,
   Info,
@@ -17,6 +19,7 @@ import { AirportMeta, PilotProfile, Region, RoutePair, TripType } from '../types
 import {
   checkFlightNumberConflicts,
   FlightNumberGuardResult,
+  getThreeDigitSlotLedger,
 } from '../utils/flightNumberGuard';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
@@ -127,6 +130,15 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [showSlotLedger, setShowSlotLedger] = useState<boolean>(false);
+
+  const slotLedger = useMemo(() => getThreeDigitSlotLedger(routes), [routes]);
+  const showCxLedger = useMemo(
+    () =>
+      (profile.callsignPrefix || '').toUpperCase() === 'CX' ||
+      routes.some((r) => (r.airlineIcao || 'CPA').toUpperCase() === 'CPA'),
+    [profile.callsignPrefix, routes]
+  );
 
   React.useEffect(() => {
     if (externalFilterIcao) {
@@ -420,6 +432,81 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Collapsible 3-Digit Flagship Slot Ledger (Default Collapsed) */}
+      {showCxLedger && (
+        <div className="rounded-xl bg-[#111827] border border-slate-800/90 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowSlotLedger((prev) => !prev)}
+            className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left text-xs hover:bg-slate-800/50 transition"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              {showSlotLedger ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+              )}
+              <span className="font-medium text-slate-200 truncate">
+                {t.routes.slotLedgerTitle}
+              </span>
+              <span className="font-mono text-[11px] text-[#38BDF8] whitespace-nowrap">
+                {isZh ? '（' : ' ('}
+                {t.routes.slotLedgerAllocated} {slotLedger.totalUsedPairs} / {slotLedger.totalCapacity}{' '}
+                {t.routes.slotLedgerPairsUnit}
+                {isZh ? '）' : ')'}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-emerald-300 whitespace-nowrap shrink-0">
+              {t.routes.slotLedgerRemaining} {slotLedger.totalRemainingPairs}
+            </span>
+          </button>
+
+          {showSlotLedger && (
+            <div className="px-3.5 pb-3 pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="text-[11px] text-slate-400">
+                {t.routes.slotLedgerSubtitle}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                {slotLedger.bands.map((b) => {
+                  const pct =
+                    b.totalCapacity > 0
+                      ? Math.min(100, Math.round((b.usedPairs / b.totalCapacity) * 100))
+                      : 0;
+                  return (
+                    <div
+                      key={b.key}
+                      className="rounded-lg bg-[#0B0F19] border border-slate-800 px-2.5 py-2 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[11px] font-medium text-slate-200 truncate">
+                          {isZh ? b.labelZh : b.labelEn}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap">
+                          {b.bandRangeLabel}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between font-mono text-[11px]">
+                        <span className="text-[#38BDF8] font-bold">{b.usedPairs}</span>
+                        <span className="text-slate-400">
+                          {t.routes.slotLedgerRemaining}{' '}
+                          <strong className="text-emerald-300">{b.remainingPairs}</strong>
+                        </span>
+                      </div>
+                      <div className="w-full h-1 rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#38BDF8]"
+                          style={{ width: `${Math.max(pct, b.usedPairs > 0 ? 6 : 0)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Active Map Airport Filter Chip */}
       {externalFilterIcao && (

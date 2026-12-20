@@ -183,12 +183,13 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
       ? parsed.customAirports
       : {};
 
-  // P14.1 v4 idempotent hotfix:
-  // 1) Fix active/pending PHNL CX807/CPA807 -> CX809 (outbound) & CX808 (inbound)
-  // 2) Fix PHNL route CX807 -> CX809/CX808
-  // 3) Upgrade unmodified legacy built-in CPA seed routes to P14.1 zero-conflict 2100–2999 pairs
-  // NEVER touches user-customized routes or archived Logbook entries.
-  if (prevCatalogVersion < 4) {
+  // P14.1 v4 & P14.2 v5 idempotent migrations:
+  // - v4 (< 4): fix active/pending PHNL CX807/CPA807 -> CX809/CX808
+  // - v5 (< 5): smoothly upgrade unmodified CPA seed routes (matching v1–v4 defaults)
+  //   to the 4-Tier Flight Numbering Charter (Tier 1 3-digit / Tier 3 1xxx) and attach flightTier.
+  // NEVER modifies PHNL CX809/808, YBCS CX147/146, user-customized routes, active tasks (on v4->v5),
+  // or ANY archived Logbook entries.
+  if (prevCatalogVersion < 5) {
     const seedRouteByDest = new Map<string, RoutePair>();
     for (const sr of SEED_ROUTES) {
       seedRouteByDest.set(sr.destIcao.toUpperCase(), sr);
@@ -198,73 +199,98 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
       const destUpper = (r.destIcao || '').toUpperCase();
       const outNorm = normalizeFlightNumber(r.outboundFlightNo || '');
       const inNorm = normalizeFlightNumber(r.inboundFlightNo || '');
+      const latestSeed = seedRouteByDest.get(destUpper);
 
-      // Explicit PHNL CX807 hotfix
+      // Explicit PHNL CX807 hotfix (for snapshots < v4)
       if (destUpper === 'PHNL' && outNorm === 'CX807') {
         return {
           ...r,
           outboundFlightNo: 'CX809',
           inboundFlightNo: 'CX808',
+          flightTier: 'TIER1_FLAGSHIP',
         };
       }
 
-      // Silently upgrade unmodified legacy built-in CPA seed routes
+      // Preserve PHNL CX809/808 & YBCS CX147/146 while attaching flightTier
+      if (
+        (destUpper === 'PHNL' && outNorm === 'CX809' && inNorm === 'CX808') ||
+        (destUpper === 'YBCS' && outNorm === 'CX147' && inNorm === 'CX146')
+      ) {
+        return {
+          ...r,
+          flightTier: r.flightTier || latestSeed?.flightTier || 'TIER1_FLAGSHIP',
+        };
+      }
+
+      // Smoothly upgrade unmodified legacy (v1–v4) built-in CPA seed routes
       const isCpaRoute = (r.airlineIcao || 'CPA').toUpperCase() === 'CPA';
       const legacyPairs = LEGACY_CPA_SEED_FLIGHT_PAIRS[destUpper];
-      const latestSeed = seedRouteByDest.get(destUpper);
-      if (isCpaRoute && legacyPairs && latestSeed) {
-        const matchesLegacyDefault = legacyPairs.some(
-          ([legOut, legIn]) => outNorm === legOut && inNorm === legIn
-        );
+      if (isCpaRoute && latestSeed) {
+        const matchesLegacyDefault =
+          legacyPairs?.some(([legOut, legIn]) => outNorm === legOut && inNorm === legIn) ?? false;
         if (matchesLegacyDefault) {
           return {
             ...r,
             outboundFlightNo: latestSeed.outboundFlightNo,
             inboundFlightNo: latestSeed.inboundFlightNo,
+            flightTier: latestSeed.flightTier,
+          };
+        }
+        // Already on v5 seed numbers -> ensure flightTier is attached
+        if (
+          outNorm === normalizeFlightNumber(latestSeed.outboundFlightNo) &&
+          inNorm === normalizeFlightNumber(latestSeed.inboundFlightNo) &&
+          !r.flightTier
+        ) {
+          return {
+            ...r,
+            flightTier: latestSeed.flightTier,
           };
         }
       }
       return r;
     });
 
-    dispatches = dispatches.map((task) => {
-      if (task.status === 'COMPLETED') return task;
-      const outDep = (task.outbound?.depIcao || '').toUpperCase();
-      const outArr = (task.outbound?.arrIcao || '').toUpperCase();
-      const inDep = (task.inbound?.depIcao || '').toUpperCase();
-      const inArr = (task.inbound?.arrIcao || '').toUpperCase();
-      const involvesPhnl =
-        outDep === 'PHNL' || outArr === 'PHNL' || inDep === 'PHNL' || inArr === 'PHNL';
-      if (!involvesPhnl) return task;
+    if (prevCatalogVersion < 4) {
+      dispatches = dispatches.map((task) => {
+        if (task.status === 'COMPLETED') return task;
+        const outDep = (task.outbound?.depIcao || '').toUpperCase();
+        const outArr = (task.outbound?.arrIcao || '').toUpperCase();
+        const inDep = (task.inbound?.depIcao || '').toUpperCase();
+        const inArr = (task.inbound?.arrIcao || '').toUpperCase();
+        const involvesPhnl =
+          outDep === 'PHNL' || outArr === 'PHNL' || inDep === 'PHNL' || inArr === 'PHNL';
+        if (!involvesPhnl) return task;
 
-      let changed = false;
-      let nextOutbound = task.outbound;
-      let nextInbound = task.inbound;
+        let changed = false;
+        let nextOutbound = task.outbound;
+        let nextInbound = task.inbound;
 
-      if (nextOutbound) {
-        const outNorm = normalizeFlightNumber(nextOutbound.flightNo || '');
-        if (outNorm === 'CX807') {
-          nextOutbound = { ...nextOutbound, flightNo: 'CX809' };
-          changed = true;
+        if (nextOutbound) {
+          const outNorm = normalizeFlightNumber(nextOutbound.flightNo || '');
+          if (outNorm === 'CX807') {
+            nextOutbound = { ...nextOutbound, flightNo: 'CX809' };
+            changed = true;
+          }
         }
-      }
 
-      if (nextInbound) {
-        const inNorm = normalizeFlightNumber(nextInbound.flightNo || '');
-        if (!inNorm || inNorm === 'CX807') {
-          nextInbound = { ...nextInbound, flightNo: 'CX808' };
-          changed = true;
+        if (nextInbound) {
+          const inNorm = normalizeFlightNumber(nextInbound.flightNo || '');
+          if (!inNorm || inNorm === 'CX807') {
+            nextInbound = { ...nextInbound, flightNo: 'CX808' };
+            changed = true;
+          }
         }
-      }
 
-      if (!changed) return task;
-      return {
-        ...task,
-        outbound: nextOutbound,
-        inbound: nextInbound,
-        updatedAtUtc: new Date().toISOString(),
-      };
-    });
+        if (!changed) return task;
+        return {
+          ...task,
+          outbound: nextOutbound,
+          inbound: nextInbound,
+          updatedAtUtc: new Date().toISOString(),
+        };
+      });
+    }
   }
 
   const syncedSeedCatalogVersion = Math.max(prevCatalogVersion, SEED_CATALOG_VERSION);

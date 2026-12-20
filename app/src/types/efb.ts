@@ -27,6 +27,11 @@ export type ClockMode = 'SIM' | 'REAL';
 export type CrewRole = 'PIC' | 'DEADHEAD';
 export type PilotDivision = 'PAX' | 'CARGO' | 'ALL';
 export type SimbriefUnits = 'KGS' | 'LBS';
+export type FlightNumberTier =
+  | 'TIER1_FLAGSHIP'
+  | 'TIER2_EXTRA'
+  | 'TIER3_REGIONAL'
+  | 'TIER4_CARGO';
 
 export interface PilotProfile {
   homeBase: string;        // e.g., 'VHHH'
@@ -84,6 +89,7 @@ export interface RoutePair {
   estMinutes: number; // Typical single-leg duration in minutes
   notes: string;
   opsRestriction?: string; // Optional concise curfew / noise / operational restriction tag
+  flightTier?: FlightNumberTier; // 4-Tier CX Flight Numbering Charter (DEC-011)
   airlineIcao?: string;
   isCustom?: boolean;
 }

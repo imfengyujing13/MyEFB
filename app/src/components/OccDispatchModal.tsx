@@ -25,6 +25,7 @@ import {
   AirportMeta,
   DispatchTask,
   FlightLogEntry,
+  FlightNumberTier,
   PilotProfile,
   RoutePair,
   SimbriefUnits,
@@ -40,6 +41,7 @@ import {
   formatLoadsheetSummary,
   FtlStandard,
   generateOccMissions,
+  getTierEconomicMeta,
   getQualifiedFleetPool,
   OCC_DURATION_BUCKETS,
   OCC_REGIONS,
@@ -263,6 +265,38 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       local: `${local.dateStr} ${local.timeShort} LT`,
       offset: local.offsetLabel,
     };
+  };
+
+  const getTierBadgeStyle = (tier: FlightNumberTier) => {
+    const meta = getTierEconomicMeta(tier);
+    const label = isZh ? meta.shortZh : meta.shortEn;
+    const tooltip = isZh ? meta.econZh : meta.econEn;
+    switch (tier) {
+      case 'TIER1_FLAGSHIP':
+        return {
+          label,
+          tooltip,
+          cls: 'bg-[#006564]/35 text-emerald-200 border-[#008987]/60',
+        };
+      case 'TIER2_EXTRA':
+        return {
+          label,
+          tooltip,
+          cls: 'bg-[#38BDF8]/15 text-sky-200 border-[#38BDF8]/40',
+        };
+      case 'TIER3_REGIONAL':
+        return {
+          label,
+          tooltip,
+          cls: 'bg-slate-800 text-slate-300 border-slate-700',
+        };
+      case 'TIER4_CARGO':
+        return {
+          label,
+          tooltip,
+          cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+        };
+    }
   };
 
   const getSourceBadge = (src: OccMissionProposal['source']) => {
@@ -818,6 +852,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                     : p.loadsheet;
 
                 const srcBadge = getSourceBadge(p.source);
+                const tierBadge = getTierBadgeStyle(p.flightTier);
                 const outEtdFmt = formatShort24hTime(p.outboundEtdUtc, p.originIcao);
                 const outEtaFmt = formatShort24hTime(p.outboundEtaUtc, p.destIcao);
                 const inEtdFmt = formatShort24hTime(p.inboundEtdUtc, p.destIcao);
@@ -897,11 +932,19 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         </div>
 
                         <div className="text-right shrink-0">
-                          <div className="font-mono text-xs font-bold text-[#38BDF8]">
-                            {p.outboundFlightNo}
-                            {isRoundTrip && (
-                              <span className="text-slate-400"> / {p.inboundFlightNo}</span>
-                            )}
+                          <div className="flex items-center justify-end gap-1.5">
+                            <span
+                              title={tierBadge.tooltip}
+                              className={`text-[10px] font-sans font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${tierBadge.cls}`}
+                            >
+                              {tierBadge.label}
+                            </span>
+                            <span className="font-mono text-xs font-bold text-[#38BDF8] whitespace-nowrap">
+                              {p.outboundFlightNo}
+                              {isRoundTrip && (
+                                <span className="text-slate-400"> / {p.inboundFlightNo}</span>
+                              )}
+                            </span>
                           </div>
                           <div className="font-mono text-[10px] text-slate-500 mt-0.5">
                             {effectiveType} · {effectiveReg}

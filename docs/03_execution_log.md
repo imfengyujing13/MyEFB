@@ -4,6 +4,51 @@
 
 ---
 
+## [P14.2 国泰运控「四级航班号编制宪章」、3 位数余量台账与 OCC 零出错监理门禁完成] 2026-12-20 20:18 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档、架构决策与 UX 原则升级**：
+     - 归档本轮任务指令至 `docs/prompts/P14_2_four_tier_flight_numbering_and_occ_audit.md`。
+     - 在 `docs/04_review_and_decisions.md` 追加 `DEC-011`（确立四级航班号编制宪章、3 位数余量台账与 OCC 发派硬门禁）。
+     - 升级 `docs/06_ux_design_principles.md` 原则 15 补充四级分级与 OCC 强制硬门禁规范。
+  2. **升级 `flightNumberGuard.ts` 为「四级动态发号器 + 客/货双黑名单 + 3 位数余量台账」**：
+     - 补全现实国泰全货机主干黑名单（`CX002/004/006/007/011/017/025/037/038/043–046/067/068/080/081/084–086/088/096/098`）及客运补漏号（`237–239`/`412`/`415`/`423`/`424`/`449`/`509`/`601`–`792`/`820`–`899`/`966`–`998`），并将 `001–099` 统一规范为 3 位补零格式（如 `CX015/CX016`）。
+     - 定义 `FlightNumberTier`（`TIER1_FLAGSHIP` / `TIER2_EXTRA` / `TIER3_REGIONAL` / `TIER4_CARGO`）与确定性评级引擎 `classifyFlightNumberTier`，升级 `suggestSafeFlightPair` 严格按四级号段与奇偶规律发号（Tier 1 优先干净 3 位数，仅用满后安全溢出 `2xxx`；Tier 4 优先 `001–098` 补零，溢出 `2001–2098`/`3001–3298`）。
+     - 新增可审计余量台账函数 `getThreeDigitSlotLedger(routes)`，精确统计 7 大地理号段（北美/欧洲/大洋洲/日本/台韩/东南亚中东非/菲律宾）扣除黑名单后的已用组数、剩余组数与总容量。
+  3. **36 组国泰内置航线四级重构与 `SEED_CATALOG_VERSION = 5` 平滑迁移**：
+     - 同步更新 `app/src/data/seedData.ts`、`app/src/types/efb.ts`（`RoutePair.flightTier`）与 `docs/01_data_catalog.md`：27 组 Tier 1 旗舰正班回归各大区干净 3 位数（北美 7 组 `8xx`、欧洲 9 组 `2xx`、非洲 1 组 `7xx`、大洋洲 2 组 `1xx`、东亚/东南亚一级枢纽 8 组 `4xx/5xx/6xx/9xx`），9 组次级旅游/海岛支线归入 Tier 3 `1xxx`（`15xx/16xx/19xx`）。
+     - `app/src/services/storageService.ts` 升级至 `SEED_CATALOG_VERSION = 5`，仅平滑升级未自定义的 v1–v4 默认 CPA 航线并附带 `flightTier`，100% 保护 `PHNL CX809/808`、`YBCS CX147/146`、自定义航线、所有活跃任务与全部 `Logbook`/机队工时；云端拉取 v4 旧快照后自动触发回写。
+  4. **严谨加固 OCC 智能发派引擎（`occScheduler.ts` 零出错硬门禁）**：
+     - 实现一城一号落库锁死、动态拓线精准四级定级与发派前强制硬门禁（`passesHardDispatchGate`）：自动锁定当前活跃任务的航班号并维护批次级 `batchUsedFlightNos`，逐卡二次校验零黑名单跨站冲突 + 零活跃任务冲突 + 零同批重号 + 严格奇偶 + 区域号段匹配，不合规自动重抽（若锁定的航线库正班正处于执飞中，自动切换为 Tier 2 加班号）。
+     - 为每张 `OccMissionProposal` 附加 `flightTier` 与简洁经济效益标签（如 `Tier 1 旗舰正班 · 高收益`），并在接单新建航线时自动持久化 `flightTier`。
+  5. **克制前端可视化（`OccDispatchModal.tsx` & `RoutesView.tsx`）**：
+     - OCC 方案卡航班号旁新增柔和紧凑 Tier 徽章（`T1 正班` / `T2 加班` / `T3 支线` / `T4 货机`，悬浮显示完整经济效益评级），零增加卡片高度。
+     - `RoutesView.tsx` 筛选栏下方新增默认折叠的单行「3 位数正班号段台账（已分配 27 / 159 组）」，点击展开以 7 大区紧凑仪表卡片展示已用与余量，中英双语全覆盖。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步与 ETA/ATA 边界：主页与 OCC 弹窗层级保持极简，v5 迁移完成后同步写入本地并自动回写云端。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：OCC Tier 徽章为 `10px` 紧凑胶囊与航班号同行；3 位数台账在 `RoutesView` 默认折叠为单行，展开采用 `grid-cols-2 sm:grid-cols-4 lg:grid-cols-7` 完美适配 390px 与 1440px。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：Tier 徽章、航班号与号段区间均带 `whitespace-nowrap`，完整接入 `zh-CN.ts` 与 `en.ts` 单语词典。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：v4→v5 零触碰 `Logbook` 与机队统计，无任何个人化硬编码。
+  - ✅ #15 航班号现实零冲突与四级分级原则：经 990 份全矩阵高压测试，0 跨站冲突、0 同批重号、0 奇偶违例、100% 四级号段合规。
+- **新增/修改文件列表**：
+  - `docs/prompts/P14_2_four_tier_flight_numbering_and_occ_audit.md`, `docs/04_review_and_decisions.md`, `docs/06_ux_design_principles.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/types/efb.ts`, `app/src/utils/flightNumberGuard.ts`, `app/src/data/seedData.ts`, `app/src/services/storageService.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/OccDispatchModal.tsx`, `app/src/components/RoutesView.tsx`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p14_2.mjs` 6 项全矩阵铁证全部通过：
+    1. 36 组国泰内置航线（72 航段：27 组 Tier 1 3 位数 + 9 组 Tier 3 `1xxx`）：0 重号、0 跨站黑名单冲突、100% 奇偶与号段合规；
+    2. v4→v5 迁移准确升级未自定义默认号，完好保护 `PHNL CX809/808`、`YBCS CX147/146`、自定义航线 `CX9991/9992`、活跃任务与全部 4 条 `Logbook`/机队工时；
+    3. OCC 全矩阵高压压测（6 档时长 × 2 口径 × 8 大区 × 3 来源 × 3 分部 × 3 种子 = **990 份生成方案**，含 `T1=362 / T2=142 / T3=132 / T4=354`）：0 黑名单冲突、0 同批重号、0 奇偶违例、100% 四级号段归属准确，且活跃任务 `CX809/808` 硬门禁防撞通过；
+    4. 3 位数号段耗尽溢出测试安全无缝溢出至 `CX2285/CX2286`；
+    5. 3 位数正班台账数学准确（27 已用 / 159 净容量 / 132 余量，覆盖 7 大区）；
+    6. 3 份真实 `.fpl`/`.pln` 样本与 SimBrief URL 拼装零回退。
+  - `git grep --cached` 安全检查确认零真实 Supabase URL/Key 或个人 SimBrief 凭据。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.15s）。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接刷新查看航线库 27 组 3 位数正班 + 9 组 `1xxx` 支线、默认折叠的 3 位数正班台账与 OCC 卡片上的 `T1/T2/T3/T4` 徽章。
+
+---
+
 ## [P14.1 真实国泰航班号全量冲突审计、2100–2999 官方加班号段、PHNL CX807 热修与 OCC 修复完成] 2026-12-20 19:35 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：
