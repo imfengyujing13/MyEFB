@@ -76,7 +76,8 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     initialRoute?.id || routes[0]?.id || ''
   );
   const [tripType, setTripType] = useState<TripType>(initialTripType);
-  const [crewRole, setCrewRole] = useState<CrewRole>('PIC');
+  const [outboundCrewRole, setOutboundCrewRole] = useState<CrewRole>('PIC');
+  const [inboundCrewRole, setInboundCrewRole] = useState<CrewRole>('PIC');
 
   const defaultReg = useMemo(() => {
     if (initialAircraftReg) return initialAircraftReg;
@@ -239,7 +240,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             arrIcao: selectedRoute.destIcao,
             aircraftReg: selectedAircraft.registration,
             aircraftType: selectedAircraft.type,
-            crewRole,
+            crewRole: outboundCrewRole,
             altnIcao: altnIcao.trim().toUpperCase() || undefined,
             airacCycle: airacCycle.trim() || DEFAULT_AIRAC_CYCLE,
             routeString: outboundRouteStr.trim(),
@@ -266,7 +267,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             arrIcao: selectedRoute.hubIcao,
             aircraftReg: selectedAircraft.registration,
             aircraftType: selectedAircraft.type,
-            crewRole,
+            crewRole: inboundCrewRole,
             altnIcao:
               tripType === 'ONE_WAY_IN'
                 ? altnIcao.trim().toUpperCase() || undefined
@@ -290,6 +291,8 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
       tripType,
       aircraftReg: selectedAircraft.registration,
       aircraftType: selectedAircraft.type,
+      outboundCrewRole: tripType !== 'ONE_WAY_IN' ? outboundCrewRole : undefined,
+      inboundCrewRole: tripType !== 'ONE_WAY_OUT' ? inboundCrewRole : undefined,
       status: 'SCHEDULED',
       turnaroundMinutes,
       outbound: outboundPlan,
@@ -429,15 +432,35 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
               <label className="block text-xs font-medium text-slate-300">
                 任务类型 (Dispatch Mode)
               </label>
-              <div className="flex items-center gap-2">
-                <select
-                  value={crewRole}
-                  onChange={(e) => setCrewRole(e.target.value as CrewRole)}
-                  className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1 text-[11px] text-white"
-                >
-                  <option value="PIC">执飞角色: PIC 主驾 (计入工时)</option>
-                  <option value="DEADHEAD">执飞角色: DEADHEAD 乘机 (不计工时)</option>
-                </select>
+              <div className="flex flex-wrap items-center gap-2">
+                {tripType !== 'ONE_WAY_IN' && (
+                  <select
+                    value={outboundCrewRole}
+                    onChange={(e) => setOutboundCrewRole(e.target.value as CrewRole)}
+                    className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1 text-[11px] text-white"
+                  >
+                    <option value="PIC">
+                      {tripType === 'ROUND_TRIP' ? '去程: PIC 主驾' : '执飞角色: PIC 主驾 (计入工时)'}
+                    </option>
+                    <option value="DEADHEAD">
+                      {tripType === 'ROUND_TRIP' ? '去程: DEADHEAD 置位' : '执飞角色: DEADHEAD 乘机 (不计工时)'}
+                    </option>
+                  </select>
+                )}
+                {tripType !== 'ONE_WAY_OUT' && (
+                  <select
+                    value={inboundCrewRole}
+                    onChange={(e) => setInboundCrewRole(e.target.value as CrewRole)}
+                    className="rounded-lg bg-[#0B0F19] border border-slate-700 px-2 py-1 text-[11px] text-white"
+                  >
+                    <option value="PIC">
+                      {tripType === 'ROUND_TRIP' ? '回程: PIC 主驾' : '执飞角色: PIC 主驾 (计入工时)'}
+                    </option>
+                    <option value="DEADHEAD">
+                      {tripType === 'ROUND_TRIP' ? '回程: DEADHEAD 置位' : '执飞角色: DEADHEAD 乘机 (不计工时)'}
+                    </option>
+                  </select>
+                )}
                 {(tripType === 'ONE_WAY_OUT' || tripType === 'ONE_WAY_IN') && (
                   <button
                     type="button"

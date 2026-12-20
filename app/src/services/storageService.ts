@@ -82,7 +82,7 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (!Number.isFinite(profile.simRate) || profile.simRate <= 0) profile.simRate = 1;
   if (typeof profile.simPaused !== 'boolean') profile.simPaused = false;
 
-  const fleet =
+  const fleetBase =
     Array.isArray(parsed.fleet) && parsed.fleet.length > 0
       ? parsed.fleet.map((ac) => ({
           ...ac,
@@ -105,7 +105,7 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
         }))
       : createInitialSnapshot().routes;
 
-  // Idempotent incremental sync of newly added CPA built-in seed routes
+  // Idempotent incremental sync of newly added CPA built-in seed routes & aircraft
   const prevCatalogVersion =
     typeof parsed.syncedSeedCatalogVersion === 'number' &&
     Number.isFinite(parsed.syncedSeedCatalogVersion)
@@ -113,10 +113,11 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
       : 0;
 
   let routes = routesBase;
+  let fleet = fleetBase;
   const hasCpaLoaded =
     (profile.airlineIcao || '').toUpperCase() === 'CPA' ||
     profile.activeAirlineId === 'cpa' ||
-    fleet.some((a) => (a.airlineIcao || '').toUpperCase() === 'CPA') ||
+    fleetBase.some((a) => (a.airlineIcao || '').toUpperCase() === 'CPA') ||
     routesBase.some((r) => (r.airlineIcao || '').toUpperCase() === 'CPA');
 
   if (prevCatalogVersion < SEED_CATALOG_VERSION && hasCpaLoaded) {
@@ -125,19 +126,39 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
         (r) => `${(r.hubIcao || '').toUpperCase()}->${(r.destIcao || '').toUpperCase()}`
       )
     );
-    const additions: RoutePair[] = [];
+    const routeAdditions: RoutePair[] = [];
     for (const seedRoute of SEED_ROUTES) {
       const key = `${seedRoute.hubIcao.toUpperCase()}->${seedRoute.destIcao.toUpperCase()}`;
       if (!existingPairs.has(key)) {
-        additions.push({
+        routeAdditions.push({
           ...structuredClone(seedRoute),
           airlineIcao: 'CPA',
         });
         existingPairs.add(key);
       }
     }
-    if (additions.length > 0) {
-      routes = [...routesBase, ...additions];
+    if (routeAdditions.length > 0) {
+      routes = [...routesBase, ...routeAdditions];
+    }
+
+    // Incremental CPA fleet sync (deduplicated by registration, preserving all existing hours/locations)
+    const existingRegs = new Set(
+      fleetBase.map((a) => (a.registration || '').toUpperCase())
+    );
+    const fleetAdditions: Aircraft[] = [];
+    for (const seedAc of SEED_FLEET) {
+      const regKey = seedAc.registration.toUpperCase();
+      if (!existingRegs.has(regKey)) {
+        fleetAdditions.push({
+          ...structuredClone(seedAc),
+          airlineIcao: 'CPA',
+          airlineName: 'Cathay Pacific',
+        });
+        existingRegs.add(regKey);
+      }
+    }
+    if (fleetAdditions.length > 0) {
+      fleet = [...fleetBase, ...fleetAdditions];
     }
   }
 

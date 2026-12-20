@@ -50,6 +50,8 @@ const REQUIRED_AIRPORTS = {
   ZGGG: { iata: 'CAN', city: 'Guangzhou', tz: 'Asia/Shanghai' },
   ZBAA: { iata: 'PEK', city: 'Beijing', tz: 'Asia/Shanghai' },
   ZBAD: { iata: 'PKX', city: 'Beijing', tz: 'Asia/Shanghai', lat: 39.5092, lon: 116.4105 },
+  ZUTF: { iata: 'TFU', city: 'Chengdu', tz: 'Asia/Shanghai', lat: 30.3125, lon: 104.4414 },
+  ZSQD: { iata: 'TAO', city: 'Qingdao', tz: 'Asia/Shanghai', lat: 36.3661, lon: 120.0978 },
   ZSPD: { iata: 'PVG', city: 'Shanghai', tz: 'Asia/Shanghai' },
   ZSSS: { iata: 'SHA', city: 'Shanghai', tz: 'Asia/Shanghai' },
   RCTP: { iata: 'TPE', city: 'Taipei', tz: 'Asia/Taipei' },

@@ -6,6 +6,7 @@ import { DispatchView } from './components/DispatchView';
 import { FleetView } from './components/FleetView';
 import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
+import { OccDispatchModal } from './components/OccDispatchModal';
 import { RoutesView } from './components/RoutesView';
 import { CloudSyncStatus, SyncConflictState, SyncModal } from './components/SyncModal';
 import { AIRLINE_PRESETS, AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
@@ -61,6 +62,7 @@ export const App: React.FC = () => {
   // Modals & Cross-Tab Map Filter State
   const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
+  const [occModalOpen, setOccModalOpen] = useState<boolean>(false);
   const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
   const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
   const [routesMapFilterIcao, setRoutesMapFilterIcao] = useState<string | null>(null);
@@ -502,6 +504,37 @@ export const App: React.FC = () => {
     );
   };
 
+  const handleAcceptOccMission = (
+    newTask: DispatchTask,
+    newRoute?: RoutePair,
+    destAirportMeta?: AirportMeta
+  ) => {
+    if (newRoute) {
+      const exists = routes.some(
+        (r) =>
+          r.hubIcao.toUpperCase() === newRoute.hubIcao.toUpperCase() &&
+          r.destIcao.toUpperCase() === newRoute.destIcao.toUpperCase()
+      );
+      if (!exists) {
+        updateRoutes([newRoute, ...routes]);
+      }
+    }
+    if (destAirportMeta) {
+      const nextAirports = { ...customAirports, [destAirportMeta.icao]: destAirportMeta };
+      setCustomAirports(nextAirports);
+      void storageService.saveCustomAirports(nextAirports);
+    }
+    const next = [newTask, ...dispatches];
+    updateDispatches(next);
+    setOccModalOpen(false);
+    handleSelectTab('dispatch');
+    showToast(
+      locale === 'zh-CN'
+        ? `已接取 OCC 任务：${newTask.outbound?.flightNo || ''} · ${newTask.aircraftReg} (${newTask.city})`
+        : `Accepted OCC mission: ${newTask.outbound?.flightNo || ''} · ${newTask.aircraftReg} (${newTask.city})`
+    );
+  };
+
   const handleDepartOutbound = (
     taskId: string,
     atdIso: string,
@@ -523,6 +556,7 @@ export const App: React.FC = () => {
       return {
         ...t,
         status: 'OUTBOUND' as const,
+        outboundCrewRole: crewRole,
         updatedAtUtc: new Date().toISOString(),
         outbound: {
           ...t.outbound,
@@ -613,6 +647,7 @@ export const App: React.FC = () => {
       return {
         ...t,
         status: isRoundTrip ? ('TURNAROUND' as const) : ('COMPLETED' as const),
+        outboundCrewRole: crewRole,
         currentParkedIcao: isRoundTrip ? outstationIcao : undefined,
         updatedAtUtc: new Date().toISOString(),
         outbound: {
@@ -667,7 +702,15 @@ export const App: React.FC = () => {
       return {
         ...t,
         updatedAtUtc: new Date().toISOString(),
-        ...(legSide === 'inbound' ? { inbound: mergedLeg } : { outbound: mergedLeg }),
+        ...(legSide === 'inbound'
+          ? {
+              inbound: mergedLeg,
+              ...(patch.crewRole ? { inboundCrewRole: patch.crewRole } : {}),
+            }
+          : {
+              outbound: mergedLeg,
+              ...(patch.crewRole ? { outboundCrewRole: patch.crewRole } : {}),
+            }),
       };
     });
     updateDispatches(next);
@@ -696,6 +739,7 @@ export const App: React.FC = () => {
       return {
         ...t,
         turnaroundMinutes,
+        inboundCrewRole: inboundCrewRole || t.inbound?.crewRole || t.inboundCrewRole,
         updatedAtUtc: new Date().toISOString(),
         inbound: t.inbound
           ? {
@@ -736,6 +780,7 @@ export const App: React.FC = () => {
       return {
         ...t,
         status: 'INBOUND' as const,
+        inboundCrewRole: inboundCrewRole || t.inbound.crewRole || t.inboundCrewRole || 'PIC',
         currentParkedIcao: undefined,
         updatedAtUtc: new Date().toISOString(),
         inbound: {
@@ -822,6 +867,7 @@ export const App: React.FC = () => {
       return {
         ...t,
         status: 'COMPLETED' as const,
+        inboundCrewRole: role,
         currentParkedIcao: undefined,
         updatedAtUtc: new Date().toISOString(),
         inbound: {
@@ -1072,6 +1118,7 @@ export const App: React.FC = () => {
               setModalAircraftReg(undefined);
               setDispatchModalOpen(true);
             }}
+            onOpenOccModal={() => setOccModalOpen(true)}
             onScheduleReturnLeg={handleScheduleReturnLeg}
             onGoToRoutes={() => handleSelectTab('routes')}
             onSaveSimbriefUsername={handleSaveSimbriefUsername}
@@ -1311,6 +1358,20 @@ export const App: React.FC = () => {
             showToast(locale === 'zh-CN' ? '已用本地数据覆盖云端' : 'Uploaded local snapshot to cloud');
           }}
           onExportBackup={handleExportBackup}
+        />
+      )}
+
+      {/* OCC Smart Mission Dispatcher Modal */}
+      {occModalOpen && (
+        <OccDispatchModal
+          profile={profile}
+          routes={routes}
+          fleet={fleet}
+          dispatches={dispatches}
+          logs={logs}
+          customAirports={customAirports}
+          onClose={() => setOccModalOpen(false)}
+          onAcceptMission={handleAcceptOccMission}
         />
       )}
 

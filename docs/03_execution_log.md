@@ -4,6 +4,46 @@
 
 ---
 
+## [P13B OCC 智能排班引擎、独立去/回程 Deadhead 执勤、零付费 AI 桥接与国泰 81 架全主力机库完成] 2026-12-20 16:28 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P13B_occ_mission_dispatcher_and_full_cpa_fleet.md`。
+     - 在 `docs/04_review_and_decisions.md` 追加 `DEC-008`（确立“三层混合 OCC 排班引擎 + 6 档时长筛选 + 去/回程独立 Deadhead 执勤 + 国泰全主力机库按需配机”架构）。
+  2. **补齐新建机场与扩编国泰 81 架全主力机库（`SEED_CATALOG_VERSION = 3` 幂等迁移）**：
+     - 补齐 `app/src/data/globalAirports.json`（总计 5,203 机场）与 `app/scripts/buildAirports.mjs` 中缺失的成都天府 `ZUTF`（`30.3125, 104.4414`, `Asia/Shanghai`），并校准北京大兴 `ZBAD` 与青岛胶东 `ZSQD`（`36.3661, 120.0978`）；全量核验 34 个拓展枢纽机场 100% 覆盖。
+     - 更新 `docs/01_data_catalog.md`、`AGENT.md`、`seedData.ts` 与 `airlinePresets.ts`：完整保留 49 架 A350，增量增补 32 架国泰主力注册号（`A21N` 8 架、`A333` 10 架、`B77W` 10 架、`B748F` 4 架，合计 81 架，默认停场 `VHHH`、零个人化硬编码备注）。
+     - 在 `storageService.ts` 升级 `SEED_CATALOG_VERSION = 3`：对已加载 CPA 的存量用户按 `registration` 去重增量追加新机型，绝不破坏既有工时、停场位置、活跃任务与历史日志，并在加载后继续运行 `reconcileFleetFromLogs`。
+  3. **独立去/回程 `crewRole` 与现实航班号护栏升级**：
+     - 在 `efb.ts`、`DispatchModal.tsx`、`DispatchView.tsx` 与 `App.tsx` 中支持 `outboundCrewRole` / `inboundCrewRole` 独立配置（向下兼容既有 `crewRole`），无缝支持 `DH → PIC` 与 `PIC → DH` 往返流转且严格仅 `PIC` 航段计入机长与单机工时。
+     - 升级 `flightNumberGuard.ts`：扩充国泰现实主干正班黑名单至 98 个（覆盖中国大陆京沪/干线、港台日韩与欧美澳新，并清晰标注雅典 `CX367/368` 等既定映射），新增 `suggestSafeFlightPair(airlinePrefix, region, existingRoutes)` 按区域号段自动分配严格奇数出港/偶数回港、零黑名单冲突且零本地重号的航班号对。
+  4. **核心纯前端「OCC 智能排班引擎」（`app/src/utils/occScheduler.ts`，100% 免费离线）**：
+     - 实现 FTL 疲劳合规核算（`严格 CAD 371 · 36h` vs `模拟灵活 · 24h/12h`）、近 7/28 天滚动 PIC 工时占 100h 上限统计，以及外站滞留飞机自动检测与优先接机建议单。
+     - 提供 6 档精确时长（`1–6h`、`6–8h`、`8–10h`、`10–12h`、`12–14h`、`14–16h` 及 `全部`）+ 空中/轮挡口径切换 + 8 大区域多选 + 航线来源（航线库 / A类加密 / B类开拓与第五航权）+ 执勤模式筛选 + 盲盒换一批。
+     - 内置动态 A/B 类拓线池、商业需求标签、优先启封 `00h00m`/最久未飞飞机的智能配机逻辑、24 小时制完整时刻表（报到 / 去程 / 外站停靠 / 回程 / FDP / 夜间宵禁自动避让）以及免费公开 SimBrief 预填 URL 构造器。
+  5. **界面 1 集成「查看 / 接取任务」与零付费 AI 桥接（`OccDispatchModal.tsx` & `DispatchView.tsx`）**：
+     - 界面 1 标题升级为「运行与签派看板 / Operations & Dispatch」，顶部新增「查看 / 接取任务 / OCC Missions」主按钮，空态卡片新增当前休息时长、28 天工时进度条与「向 OCC 申请下一班任务」引导按钮。
+     - 新建 `OccDispatchModal.tsx`（桌面居中模态 / 手机 92dvh 抽屉），支持单卡切换执勤模式与机号、勾选同步收入航线库、一键接单签派、新窗口跳转免费 SimBrief 配载，并在底部默认折叠提供「复制 OCC 态势给 AI」与「粘贴 AI 派单 JSON 导入（自动过 `flightNumberGuard` 校验）」。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步与 ETA/ATA 边界：主界面继续保持 4 Tab 与 Hero 极简聚焦，OCC 排班收于独立模态抽屉；一键接单后立即写入任务/航线库并触发云同步。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：`OccDispatchModal` 采用紧凑比例字体与 `h-8` 下拉框，底部 AI 桥接区默认折叠，零高危操作混放。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：FTL 休息时长、28 天滚动工时与时刻表全部读取 `Sim Clock`；城市名与 `(UTC±X)` 均加 `whitespace-nowrap`；标题遵循单语洁癖（中文纯中文、英文纯英文）。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：全站严格 24 小时制（无 AM/PM），`DEADHEAD` 严禁计入工时，81 架国泰全机库零个人化硬编码备注。
+  - ✅ #15 航班号现实零冲突原则：6 档时长（Flight/Block）全部生成方案经脚本断言 0 命中 98 条现实黑名单、严格奇数出港/偶数回港；AI JSON 导入自动过 `flightNumberGuard` 冲突告警。
+- **新增/修改文件列表**：
+  - `docs/prompts/P13B_occ_mission_dispatcher_and_full_cpa_fleet.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/04_review_and_decisions.md`, `docs/prompts/HANDOFF.md`, `AGENT.md`
+  - `app/src/utils/occScheduler.ts`, `app/src/components/OccDispatchModal.tsx`
+  - `app/src/types/efb.ts`, `app/src/data/seedData.ts`, `app/src/data/airlinePresets.ts`, `app/src/data/globalAirports.json`, `app/scripts/buildAirports.mjs`, `app/src/services/storageService.ts`, `app/src/utils/flightNumberGuard.ts`
+  - `app/src/components/DispatchModal.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/RoutesView.tsx`, `app/src/App.tsx`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 自动化校验脚本全部通过：81 架国泰机队 0 重号与 v3 幂等增量迁移无损（保留已有工时与停场、删后不复活）；37 个核心/拓展机场 100% 覆盖；12 组时长×口径（6 档 × Flight/Block）全部稳定产出 3–4 条零冲突方案；FTL 不足 36h 自动推荐 `DH→PIC`、外站滞留接机置顶、AI JSON 导入触发 `CX807` 冲突警告；`DH→PIC` / `PIC→DH` 仅 `PIC` 计入工时；3 份 `.fpl`/`.pln` 样本解析零回退。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.09s）。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 自动更新，机长可在 `my-efb.vercel.app` 实机验收「查看 / 接取任务」OCC 排班抽屉、6 档时长筛选、独立去/回程 Deadhead 执勤、81 架全主力机库配机与零付费 AI 协同桥接。
+
+---
+
 ## [P13A 航线库扩充至 36 组、航班号现实零冲突第一原则与防呆护栏完成] 2026-12-20 16:05 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

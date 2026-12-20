@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowRight,
+  Briefcase,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -21,6 +22,7 @@ import {
   Plus,
   Radio,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -42,6 +44,7 @@ import {
   formatUtcHhMmZ,
   isPolarRoute,
 } from '../utils/flightOpsUtils';
+import { computeFtlSummary } from '../utils/occScheduler';
 import {
   addMinutesUtc,
   diffMinutesUtc,
@@ -68,6 +71,7 @@ interface DispatchViewProps {
   routes: RoutePair[];
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
+  onOpenOccModal: () => void;
   onScheduleReturnLeg: (completedTask: DispatchTask) => void;
   onGoToRoutes: () => void;
   onSaveSimbriefUsername: (username: string) => void;
@@ -339,7 +343,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [legAircraftReg, setLegAircraftReg] = useState<string>(
     activeLeg?.aircraftReg || task.aircraftReg
   );
-  const [crewRole, setCrewRole] = useState<CrewRole>(activeLeg?.crewRole || 'PIC');
+  const [crewRole, setCrewRole] = useState<CrewRole>(
+    activeLeg?.crewRole ||
+      (isReturnPhase ? task.inboundCrewRole : task.outboundCrewRole) ||
+      'PIC'
+  );
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
 
   // Instant refresh when Sim Clock changes
@@ -368,7 +376,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setAirac(leg?.airacCycle || '2612');
     setRemarks(leg?.remarks || '');
     setLegAircraftReg(leg?.aircraftReg || task.aircraftReg);
-    setCrewRole(leg?.crewRole || 'PIC');
+    setCrewRole(
+      leg?.crewRole ||
+        (isReturnPhase ? task.inboundCrewRole : task.outboundCrewRole) ||
+        'PIC'
+    );
     if (leg?.etaUtc) setEtaInputUtc(isoToUtcInput(leg.etaUtc));
     if (leg?.atdUtc || leg?.etdUtc) {
       setAtdInputUtc(isoToUtcInput(leg.atdUtc || leg.etdUtc));
@@ -2117,6 +2129,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   routes,
   customAirports,
   onOpenNewDispatch,
+  onOpenOccModal,
   onScheduleReturnLeg,
   onGoToRoutes,
   onSaveSimbriefUsername,
@@ -2148,6 +2161,10 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   const scheduledCount = activeTasks.filter((d) => d.status === 'SCHEDULED').length;
 
   const displayedTasks = filterMode === 'ACTIVE' ? activeTasks : completedTasks;
+  const ftlOverview = React.useMemo(
+    () => computeFtlSummary(logs, fleet, dispatches, profile, 'STRICT'),
+    [logs, fleet, dispatches, profile]
+  );
 
   const getEstMinutes = (task: DispatchTask) => {
     const found = routes.find((r) => r.id === task.routeId);
@@ -2186,17 +2203,24 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={onGoToRoutes}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
+            className="hidden lg:flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition"
           >
             <Compass className="w-4 h-4 text-[#38BDF8]" />
             <span>{t.dispatch.pickFromRoutes}</span>
           </button>
           <button
+            onClick={onOpenOccModal}
+            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/50 text-xs font-semibold text-[#38BDF8] shadow-lg shadow-[#38BDF8]/10 transition"
+          >
+            <Briefcase className="w-4 h-4" />
+            <span>{t.dispatch.occMissionsBtn}</span>
+          </button>
+          <button
             onClick={onOpenNewDispatch}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
+            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
           >
             <Plus className="w-4 h-4" />
             <span>{t.dispatch.newDispatch}</span>
@@ -2247,21 +2271,66 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
             </p>
           </div>
           {filterMode === 'ACTIVE' && (
-            <div className="flex items-center justify-center gap-2.5 pt-1">
-              <button
-                onClick={onOpenNewDispatch}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{t.dispatch.dispatchNowBtn}</span>
-              </button>
-              <button
-                onClick={onGoToRoutes}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
-              >
-                <Compass className="w-4 h-4 text-[#38BDF8]" />
-                <span>{t.dispatch.browseRoutesBtn}</span>
-              </button>
+            <div className="space-y-3 pt-1">
+              {/* Compact Pilot FTL Readiness Strip */}
+              <div className="max-w-lg mx-auto rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 text-left space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                  <span className="inline-flex items-center gap-1.5 text-slate-300">
+                    <ShieldCheck
+                      className={`w-3.5 h-3.5 ${
+                        ftlOverview.isRestedForLongHaul ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    />
+                    <span>{t.occ.restElapsedLabel}:</span>
+                    <strong
+                      className={
+                        ftlOverview.isRestedForLongHaul ? 'text-emerald-300' : 'text-amber-300'
+                      }
+                    >
+                      {ftlOverview.restMinutes !== null
+                        ? formatDurationMinutes(ftlOverview.restMinutes)
+                        : t.occ.fullRest}
+                    </strong>
+                  </span>
+                  <span className="text-slate-400">
+                    {t.occ.rolling28d}:{' '}
+                    <strong className="text-[#38BDF8]">
+                      {formatDurationMinutes(ftlOverview.rolling28dMinutes)}
+                    </strong>{' '}
+                    / 100h ({ftlOverview.monthlyQuotaPct}%)
+                  </span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#38BDF8]"
+                    style={{ width: `${Math.max(2, ftlOverview.monthlyQuotaPct)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  onClick={onOpenOccModal}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 text-xs font-semibold text-[#38BDF8] border border-[#38BDF8]/50 transition"
+                >
+                  <Briefcase className="w-4 h-4" />
+                  <span>{t.dispatch.occRequestEmptyBtn}</span>
+                </button>
+                <button
+                  onClick={onOpenNewDispatch}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white border border-[#38BDF8]/30 transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{t.dispatch.dispatchNowBtn}</span>
+                </button>
+                <button
+                  onClick={onGoToRoutes}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition"
+                >
+                  <Compass className="w-4 h-4 text-[#38BDF8]" />
+                  <span>{t.dispatch.browseRoutesBtn}</span>
+                </button>
+              </div>
             </div>
           )}
         </div>

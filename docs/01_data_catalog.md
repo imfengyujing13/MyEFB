@@ -1,13 +1,25 @@
 # 01 — 初始业务数据字典（机队与航线库）
 
-## 1. 国泰航空（CPA / CX）A350 预置机队库
-> 注：包含国泰航空现实全套 A350 机队注册号（共 49 架），并特别保留常用涂装注册号 `B-LXS`。支持后续在网页端自由新增 B787 / B748 或其他注册号。
+## 1. 国泰航空（CPA / CX）全主力预置机队库（共 81 架）
+> 注：完整保留国泰航空全套现实 A350 机队（49 架），并增量扩编 32 架国泰真实主力机型（`A21N` / `A333` / `B77W` / `B748F`），初始停场均为 `VHHH`。支持在网页端自由扩展或按需启封执飞。
 
 ### A350-1000 (`A35K`) — 共 19 架
 `B-LXA`, `B-LXB`, `B-LXC`, `B-LXD`, `B-LXE`, `B-LXF`, `B-LXG`, `B-LXH`, `B-LXI`, `B-LXJ`, `B-LXK`, `B-LXL`, `B-LXM`, `B-LXN`, `B-LXO`, `B-LXP`, `B-LXQ`, `B-LXR`, `B-LXS`
 
 ### A350-900 (`A359`) — 共 30 架
 `B-LRA`, `B-LRB`, `B-LRC`, `B-LRD`, `B-LRE`, `B-LRF`, `B-LRG`, `B-LRH`, `B-LRI`, `B-LRJ`, `B-LRK`, `B-LRL`, `B-LRM`, `B-LRN`, `B-LRO`, `B-LRP`, `B-LRQ`, `B-LRR`, `B-LRS`, `B-LRT`, `B-LRU`, `B-LRV`, `B-LRW`, `B-LRX`, `B-LQA`, `B-LQB`, `B-LQC`, `B-LQD`, `B-LQE`, `B-LQF`
+
+### A321neo (`A21N`) — 共 8 架
+`B-HPA`, `B-HPB`, `B-HPC`, `B-HPD`, `B-HPE`, `B-HPF`, `B-HPG`, `B-HPH`
+
+### A330-300 (`A333`) — 共 10 架
+`B-LAA`, `B-LAB`, `B-LAC`, `B-LAD`, `B-LAE`, `B-HLO`, `B-HLP`, `B-HLQ`, `B-HLR`, `B-HLS`
+
+### Boeing 777-300ER (`B77W`) — 共 10 架
+`B-KPA`, `B-KPB`, `B-KPC`, `B-KPF`, `B-KPM`, `B-KPO`, `B-KQA`, `B-KQB`, `B-KQE`, `B-KQM`
+
+### Boeing 747-8F Freighter (`B748F`) — 共 4 架
+`B-LJA`, `B-LJB`, `B-LJC`, `B-LJD`
 
 ---
 

@@ -692,7 +692,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                       required
                       value={outboundNo}
                       onChange={(e) => setOutboundNo(e.target.value.toUpperCase())}
-                      placeholder="CX347"
+                      placeholder="CX351"
                       className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
                         outboundConflicts.length > 0
                           ? 'border-amber-500/70 focus:border-amber-400'
@@ -711,7 +711,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                       required
                       value={inboundNo}
                       onChange={(e) => setInboundNo(e.target.value.toUpperCase())}
-                      placeholder="CX348"
+                      placeholder="CX352"
                       className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
                         inboundConflicts.length > 0
                           ? 'border-amber-500/70 focus:border-amber-400'

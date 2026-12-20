@@ -3,14 +3,14 @@ import { Aircraft, AirportMeta, Region, RoutePair } from '../types/efb';
 export const DEFAULT_AIRAC_CYCLE = '2612';
 export const BASE_HUB_ICAO = 'VHHH';
 export const BASE_HUB_IATA = 'HKG';
-/** Increment whenever new built-in CPA seed routes are added for idempotent incremental sync */
-export const SEED_CATALOG_VERSION = 2;
+/** Increment whenever new built-in CPA seed routes or aircraft are added for idempotent incremental sync */
+export const SEED_CATALOG_VERSION = 3;
 
 export const REGIONS: Region[] = ['北美', '欧洲', '非洲', '大洋洲', '日韩', '东南亚'];
 
 /**
- * 国泰航空（CPA / CX）A350 预置机队库 — 共 49 架
- * 19 架 A350-1000 (A35K) + 30 架 A350-900 (A359)
+ * 国泰航空（CPA / CX）全主力预置机队库 — 共 81 架
+ * 19 架 A35K + 30 架 A359 + 8 架 A21N + 10 架 A333 + 10 架 B77W + 4 架 B748F
  * 严格遵循 docs/01_data_catalog.md，初始位置全部为 VHHH
  */
 const A35K_REGISTRATIONS = [
@@ -28,6 +28,24 @@ const A359_REGISTRATIONS = [
   'B-LQA', 'B-LQB', 'B-LQC', 'B-LQD', 'B-LQE', 'B-LQF',
 ] as const;
 
+const A21N_REGISTRATIONS = [
+  'B-HPA', 'B-HPB', 'B-HPC', 'B-HPD', 'B-HPE', 'B-HPF', 'B-HPG', 'B-HPH',
+] as const;
+
+const A333_REGISTRATIONS = [
+  'B-LAA', 'B-LAB', 'B-LAC', 'B-LAD', 'B-LAE',
+  'B-HLO', 'B-HLP', 'B-HLQ', 'B-HLR', 'B-HLS',
+] as const;
+
+const B77W_REGISTRATIONS = [
+  'B-KPA', 'B-KPB', 'B-KPC', 'B-KPF', 'B-KPM',
+  'B-KPO', 'B-KQA', 'B-KQB', 'B-KQE', 'B-KQM',
+] as const;
+
+const B748F_REGISTRATIONS = [
+  'B-LJA', 'B-LJB', 'B-LJC', 'B-LJD',
+] as const;
+
 export const SEED_FLEET: Aircraft[] = [
   ...A35K_REGISTRATIONS.map((registration): Aircraft => ({
     registration,
@@ -41,6 +59,38 @@ export const SEED_FLEET: Aircraft[] = [
     registration,
     type: 'A359',
     typeName: 'Airbus A350-900',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
+  ...A21N_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'A21N',
+    typeName: 'Airbus A321neo',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
+  ...A333_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'A333',
+    typeName: 'Airbus A330-300',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
+  ...B77W_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'B77W',
+    typeName: 'Boeing 777-300ER',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
+  ...B748F_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'B748F',
+    typeName: 'Boeing 747-8F Freighter',
     currentLocation: BASE_HUB_ICAO,
     totalMinutes: 0,
     totalCycles: 0,

@@ -138,6 +138,8 @@ export interface DispatchTask {
   tripType: TripType;
   aircraftReg: string;
   aircraftType: string;
+  outboundCrewRole?: CrewRole; // Independent outbound crew role ('PIC' | 'DEADHEAD'), mirrored with outbound.crewRole
+  inboundCrewRole?: CrewRole; // Independent inbound crew role ('PIC' | 'DEADHEAD'), mirrored with inbound.crewRole
   status: DispatchStatus;
   turnaroundMinutes: number;
   currentParkedIcao?: string;
