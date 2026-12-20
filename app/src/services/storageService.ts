@@ -1,10 +1,12 @@
 import { DEFAULT_PILOT_PROFILE } from '../data/airlinePresets';
 import {
   BUILTIN_AIRPORTS,
+  LEGACY_CPA_SEED_FLIGHT_PAIRS,
   SEED_CATALOG_VERSION,
   SEED_FLEET,
   SEED_ROUTES,
 } from '../data/seedData';
+import { normalizeFlightNumber } from '../utils/flightNumberGuard';
 import {
   Aircraft,
   AirportMeta,
@@ -174,14 +176,98 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
     }
   }
 
-  const syncedSeedCatalogVersion = Math.max(prevCatalogVersion, SEED_CATALOG_VERSION);
-
-  const dispatches = Array.isArray(parsed.dispatches) ? parsed.dispatches : [];
+  let dispatches = Array.isArray(parsed.dispatches) ? parsed.dispatches : [];
   const logs = Array.isArray(parsed.logs) ? parsed.logs : [];
   const customAirports =
     parsed.customAirports && typeof parsed.customAirports === 'object'
       ? parsed.customAirports
       : {};
+
+  // P14.1 v4 idempotent hotfix:
+  // 1) Fix active/pending PHNL CX807/CPA807 -> CX809 (outbound) & CX808 (inbound)
+  // 2) Fix PHNL route CX807 -> CX809/CX808
+  // 3) Upgrade unmodified legacy built-in CPA seed routes to P14.1 zero-conflict 2100–2999 pairs
+  // NEVER touches user-customized routes or archived Logbook entries.
+  if (prevCatalogVersion < 4) {
+    const seedRouteByDest = new Map<string, RoutePair>();
+    for (const sr of SEED_ROUTES) {
+      seedRouteByDest.set(sr.destIcao.toUpperCase(), sr);
+    }
+
+    routes = routes.map((r) => {
+      const destUpper = (r.destIcao || '').toUpperCase();
+      const outNorm = normalizeFlightNumber(r.outboundFlightNo || '');
+      const inNorm = normalizeFlightNumber(r.inboundFlightNo || '');
+
+      // Explicit PHNL CX807 hotfix
+      if (destUpper === 'PHNL' && outNorm === 'CX807') {
+        return {
+          ...r,
+          outboundFlightNo: 'CX809',
+          inboundFlightNo: 'CX808',
+        };
+      }
+
+      // Silently upgrade unmodified legacy built-in CPA seed routes
+      const isCpaRoute = (r.airlineIcao || 'CPA').toUpperCase() === 'CPA';
+      const legacyPairs = LEGACY_CPA_SEED_FLIGHT_PAIRS[destUpper];
+      const latestSeed = seedRouteByDest.get(destUpper);
+      if (isCpaRoute && legacyPairs && latestSeed) {
+        const matchesLegacyDefault = legacyPairs.some(
+          ([legOut, legIn]) => outNorm === legOut && inNorm === legIn
+        );
+        if (matchesLegacyDefault) {
+          return {
+            ...r,
+            outboundFlightNo: latestSeed.outboundFlightNo,
+            inboundFlightNo: latestSeed.inboundFlightNo,
+          };
+        }
+      }
+      return r;
+    });
+
+    dispatches = dispatches.map((task) => {
+      if (task.status === 'COMPLETED') return task;
+      const outDep = (task.outbound?.depIcao || '').toUpperCase();
+      const outArr = (task.outbound?.arrIcao || '').toUpperCase();
+      const inDep = (task.inbound?.depIcao || '').toUpperCase();
+      const inArr = (task.inbound?.arrIcao || '').toUpperCase();
+      const involvesPhnl =
+        outDep === 'PHNL' || outArr === 'PHNL' || inDep === 'PHNL' || inArr === 'PHNL';
+      if (!involvesPhnl) return task;
+
+      let changed = false;
+      let nextOutbound = task.outbound;
+      let nextInbound = task.inbound;
+
+      if (nextOutbound) {
+        const outNorm = normalizeFlightNumber(nextOutbound.flightNo || '');
+        if (outNorm === 'CX807') {
+          nextOutbound = { ...nextOutbound, flightNo: 'CX809' };
+          changed = true;
+        }
+      }
+
+      if (nextInbound) {
+        const inNorm = normalizeFlightNumber(nextInbound.flightNo || '');
+        if (!inNorm || inNorm === 'CX807') {
+          nextInbound = { ...nextInbound, flightNo: 'CX808' };
+          changed = true;
+        }
+      }
+
+      if (!changed) return task;
+      return {
+        ...task,
+        outbound: nextOutbound,
+        inbound: nextInbound,
+        updatedAtUtc: new Date().toISOString(),
+      };
+    });
+  }
+
+  const syncedSeedCatalogVersion = Math.max(prevCatalogVersion, SEED_CATALOG_VERSION);
 
   // SSOT Reconciliation: always derive fleet hours/cycles/lastFlight from logs on load/import
   const reconciledFleet = reconcileFleetFromLogs(

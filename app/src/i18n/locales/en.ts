@@ -111,6 +111,7 @@ export const en: TranslationDict = {
     useCurrentEtaBtn: 'Use Current ETA',
     togglePlanImport: 'Import / Replace Flight Plan (SimBrief / .fpl / .pln)',
     hidePlanImport: 'Hide Plan Importer',
+    activeFlightNoLabel: 'Active Leg Flight No',
     activeAircraftLabel: 'Active Aircraft Reg',
     copyRouteBtn: 'Copy',
     editRouteBtn: 'Edit',
@@ -157,6 +158,7 @@ export const en: TranslationDict = {
     conflictSuggestAlt: '; consider a non-conflicting number such as',
     conflictLocalDupPrefix: 'duplicates existing local route',
     conflictLocalDupSuffix: '',
+    sameRouteInfoLabel: 'matches real-world flight no. for this route',
   },
   fleet: {
     title: 'Fleet & Hours Center',

@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   Briefcase,
@@ -14,6 +15,7 @@ import {
   Copy,
   FileText,
   FileUp,
+  Info,
   MapPin,
   Navigation2,
   Pencil,
@@ -39,6 +41,10 @@ import {
   RoutePair,
 } from '../types/efb';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
+import {
+  checkFlightNumberConflicts,
+  FlightNumberGuardResult,
+} from '../utils/flightNumberGuard';
 import {
   computeTopOfDescentUtc,
   formatUtcHhMmZ,
@@ -218,6 +224,7 @@ interface TaskCardProps {
   isHero: boolean;
   profile: PilotProfile;
   fleet: Aircraft[];
+  routes: RoutePair[];
   estMinutes: number;
   customAirports: Record<string, AirportMeta>;
   onSaveSimbriefUsername: (username: string) => void;
@@ -238,6 +245,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   isHero,
   profile,
   fleet,
+  routes,
   estMinutes,
   customAirports,
   onSaveSimbriefUsername,
@@ -276,9 +284,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 
   // Soft ~1.2s warm-red/rose pulse feedback on Hero badges
   const [regPulse, setRegPulse] = useState<boolean>(false);
+  const [flightNoPulse, setFlightNoPulse] = useState<boolean>(false);
   const [etaPulse, setEtaPulse] = useState<boolean>(false);
   const [atdPulse, setAtdPulse] = useState<boolean>(false);
   const regPulseTimerRef = useRef<number | null>(null);
+  const flightNoPulseTimerRef = useRef<number | null>(null);
   const etaPulseTimerRef = useRef<number | null>(null);
   const atdPulseTimerRef = useRef<number | null>(null);
 
@@ -294,6 +304,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   React.useEffect(() => {
     return () => {
       if (regPulseTimerRef.current) window.clearTimeout(regPulseTimerRef.current);
+      if (flightNoPulseTimerRef.current) window.clearTimeout(flightNoPulseTimerRef.current);
       if (etaPulseTimerRef.current) window.clearTimeout(etaPulseTimerRef.current);
       if (atdPulseTimerRef.current) window.clearTimeout(atdPulseTimerRef.current);
     };
@@ -337,6 +348,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     return isoToUtcInput(getActiveClockIso(profile));
   });
 
+  const [legFlightNo, setLegFlightNo] = useState<string>(activeLeg?.flightNo || '');
   const [routeStr, setRouteStr] = useState<string>(activeLeg?.routeString || '');
   const [airac, setAirac] = useState<string>(activeLeg?.airacCycle || '2612');
   const [remarks, setRemarks] = useState<string>(activeLeg?.remarks || '');
@@ -372,6 +384,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   // Sync leg text/meta fields when persisted leg changes
   React.useEffect(() => {
     const leg = isReturnPhase ? task.inbound : task.outbound;
+    setLegFlightNo(leg?.flightNo || '');
     setRouteStr(leg?.routeString || '');
     setAirac(leg?.airacCycle || '2612');
     setRemarks(leg?.remarks || '');
@@ -387,6 +400,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     }
   }, [
     task.status,
+    task.outbound?.flightNo,
     task.outbound?.routeString,
     task.outbound?.airacCycle,
     task.outbound?.remarks,
@@ -394,6 +408,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     task.outbound?.crewRole,
     task.outbound?.etaUtc,
     task.outbound?.atdUtc,
+    task.inbound?.flightNo,
     task.inbound?.routeString,
     task.inbound?.airacCycle,
     task.inbound?.remarks,
@@ -496,6 +511,55 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
       onUpdateActiveLeg(task.id, activeLegSide, patch);
       triggerPulse(setRegPulse, regPulseTimerRef);
     }
+  };
+
+  const handleCommitFlightNo = () => {
+    if (!activeLeg) return;
+    const clean = legFlightNo.trim().toUpperCase().replace(/\s+/g, '');
+    if (!clean) {
+      setLegFlightNo(activeLeg.flightNo || '');
+      return;
+    }
+    setLegFlightNo(clean);
+    if (clean !== (activeLeg.flightNo || '').trim().toUpperCase()) {
+      onUpdateActiveLeg(task.id, activeLegSide, { flightNo: clean });
+      triggerPulse(setFlightNoPulse, flightNoPulseTimerRef);
+    }
+  };
+
+  const legGuardDestIcao = React.useMemo(() => {
+    if (!activeLeg) return undefined;
+    const home = (profile.homeBase || 'VHHH').toUpperCase();
+    return activeLeg.depIcao.toUpperCase() === home ? activeLeg.arrIcao : activeLeg.depIcao;
+  }, [activeLeg, profile.homeBase]);
+
+  const activeFlightNoWarnings = React.useMemo(
+    () => checkFlightNumberConflicts(legFlightNo, routes, task.routeId, legGuardDestIcao),
+    [legFlightNo, routes, task.routeId, legGuardDestIcao]
+  );
+
+  const formatActiveGuardText = (w: FlightNumberGuardResult): string => {
+    if (w.kind === 'real_world' && w.realWorld) {
+      const routeLabel = isZh
+        ? `${w.realWorld.airlineZh}${w.realWorld.routeZh}`
+        : `${w.realWorld.airlineEn} ${w.realWorld.routeEn}`;
+      if (w.severity === 'same_route_info') {
+        return isZh
+          ? `${w.flightNo} ${t.routes.sameRouteInfoLabel}（${routeLabel}）`
+          : `${w.flightNo} ${t.routes.sameRouteInfoLabel} (${routeLabel})`;
+      }
+      const base = isZh
+        ? `${w.flightNo} ${t.routes.conflictRealWorldPrefix}${routeLabel}${t.routes.conflictRealWorldSuffix}`
+        : `${w.flightNo} ${t.routes.conflictRealWorldPrefix} ${routeLabel} ${t.routes.conflictRealWorldSuffix}`;
+      return w.suggestedAlt ? `${base}${t.routes.conflictSuggestAlt} ${w.suggestedAlt}` : base;
+    }
+    if (w.kind === 'local_duplicate' && w.duplicateRoute) {
+      const target = isZh
+        ? `（${w.duplicateRoute.city} ${w.duplicateRoute.destIcao}）`
+        : ` (${w.duplicateRoute.destIcao})`;
+      return `${w.flightNo} ${t.routes.conflictLocalDupPrefix}${target}${t.routes.conflictLocalDupSuffix}`;
+    }
+    return w.flightNo;
   };
 
   const handleChangeLegAircraftReg = (nextReg: string) => {
@@ -775,7 +839,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 <button
                   type="button"
                   onClick={() => copyFlightNo(activeLeg.flightNo)}
-                  className="inline-flex items-center gap-1 font-mono text-lg sm:text-xl font-bold text-[#38BDF8] hover:underline whitespace-nowrap"
+                  className={`inline-flex items-center gap-1 font-mono text-lg sm:text-xl font-bold rounded-md px-1.5 py-0.5 -mx-1.5 border transition-all duration-700 hover:underline whitespace-nowrap ${
+                    flightNoPulse
+                      ? 'bg-rose-500/25 text-rose-100 border-rose-400/75 shadow-[0_0_14px_rgba(244,63,94,0.3)]'
+                      : 'text-[#38BDF8] border-transparent'
+                  }`}
                 >
                   <span>{activeLeg.flightNo}</span>
                   {copiedFlight ? (
@@ -1435,42 +1503,95 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </div>
                 )}
 
-                {/* Primary Controls: Compact Proportional Selects (font-sans, 14px, h-9) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      {t.dispatch.activeAircraftLabel}
-                    </label>
-                    <select
-                      value={legAircraftReg}
-                      onChange={(e) => handleChangeLegAircraftReg(e.target.value)}
-                      className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
-                    >
-                      {fleet.map((ac) => (
-                        <option key={ac.registration} value={ac.registration}>
-                          {ac.registration} ({ac.type}) · @{ac.currentLocation}
+                {/* Primary Controls: Compact Flight No + Aircraft Reg + Crew Role */}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        {t.dispatch.activeFlightNoLabel}
+                      </label>
+                      <input
+                        type="text"
+                        value={legFlightNo}
+                        onChange={(e) => setLegFlightNo(e.target.value.toUpperCase())}
+                        onBlur={handleCommitFlightNo}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleCommitFlightNo();
+                            (e.currentTarget as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="CX809"
+                        className={`w-full h-9 rounded-lg bg-[#111827] border px-3 font-mono text-[14px] sm:text-xs font-bold text-white uppercase focus:outline-none ${
+                          activeFlightNoWarnings.some((w) => w.severity === 'conflict')
+                            ? 'border-amber-500/70 focus:border-amber-400'
+                            : 'border-slate-700 focus:border-[#38BDF8]'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        {t.dispatch.activeAircraftLabel}
+                      </label>
+                      <select
+                        value={legAircraftReg}
+                        onChange={(e) => handleChangeLegAircraftReg(e.target.value)}
+                        className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
+                      >
+                        {fleet.map((ac) => (
+                          <option key={ac.registration} value={ac.registration}>
+                            {ac.registration} ({ac.type}) · @{ac.currentLocation}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        {isZh ? '执飞角色 (工时统计)' : 'Crew Role'}
+                      </label>
+                      <select
+                        value={crewRole}
+                        onChange={(e) => handleChangeCrewRole(e.target.value as CrewRole)}
+                        className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
+                      >
+                        <option value="PIC">
+                          {isZh ? 'PIC 主驾执飞 (计入工时)' : 'PIC (Counts Hours)'}
                         </option>
-                      ))}
-                    </select>
+                        <option value="DEADHEAD">
+                          {isZh ? 'DEADHEAD 乘机/备用 (不计工时)' : 'DEADHEAD (No Hours)'}
+                        </option>
+                      </select>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      {isZh ? '执飞角色 (工时统计)' : 'Crew Role'}
-                    </label>
-                    <select
-                      value={crewRole}
-                      onChange={(e) => handleChangeCrewRole(e.target.value as CrewRole)}
-                      className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 font-sans text-[14px] sm:text-xs text-white focus:outline-none focus:border-[#38BDF8]"
-                    >
-                      <option value="PIC">
-                        {isZh ? 'PIC 主驾执飞 (计入工时)' : 'PIC (Counts Hours)'}
-                      </option>
-                      <option value="DEADHEAD">
-                        {isZh ? 'DEADHEAD 乘机/备用 (不计工时)' : 'DEADHEAD (No Hours)'}
-                      </option>
-                    </select>
-                  </div>
+                  {activeFlightNoWarnings.length > 0 && (
+                    <div className="space-y-1">
+                      {activeFlightNoWarnings.map((w) => {
+                        const isInfo = w.severity === 'same_route_info';
+                        return (
+                          <div
+                            key={`${w.flightNo}-${w.kind}-${w.severity}`}
+                            role={isInfo ? 'status' : 'alert'}
+                            className={`rounded-lg px-2.5 py-1.5 flex items-start gap-1.5 text-[11px] leading-snug border ${
+                              isInfo
+                                ? 'bg-[#38BDF8]/10 border-[#38BDF8]/30 text-sky-200'
+                                : 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                            }`}
+                          >
+                            {isInfo ? (
+                              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#38BDF8]" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                            )}
+                            <span>{formatActiveGuardText(w)}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* Route String: Read-First Compact Monospace Box + Edit-on-Demand */}
@@ -2343,6 +2464,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               isHero={idx === 0}
               profile={profile}
               fleet={fleet}
+              routes={routes}
               estMinutes={getEstMinutes(task)}
               customAirports={customAirports}
               onSaveSimbriefUsername={onSaveSimbriefUsername}

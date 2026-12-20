@@ -4,6 +4,43 @@
 
 ---
 
+## [P14.1 真实国泰航班号全量冲突审计、2100–2999 官方加班号段、PHNL CX807 热修与 OCC 修复完成] 2026-12-20 19:35 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P14_1_flightno_audit_and_hotfix.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-010`（记录基于真实国泰 2025–2026 时刻表的全量冲突审计、确立 `2100–2999` 区域加班号段规则与 v4 幂等热修方案）。
+  2. **修复 AI 态势文本 `Duration=ALLh` 瑕疵**：
+     - 在 `app/src/utils/occScheduler.ts` 的 `buildOccContextForAi` 中修正为当 `durationBucket === 'ALL'` 时输出 `Duration=ALL`，仅在具体时长区间（如 `10-12`）时附加 `h` 后缀（`Duration=10-12h`）。
+  3. **全面升级 `flightNumberGuard.ts`（真实目的地感知 + 2100–2999 官方加班配号器）**：
+     - 扩充 2025–2026 国泰航空现实已占用正班及已知加班号清单（覆盖澳新 `100–199`、欧洲 `200–321/382–383`、中国大陆 `300–399/847/894/950–999`、台韩 `400–499`、日本 `500–599/2517`、东南亚/南亚/中东/南非 `600–799/2617`、北美 `800–899`、菲律宾 `900–999`），并为每条规则绑定精确 `destIcaos`。
+     - `checkFlightNumberConflicts` 新增 `destIcao` 参数与 `severity: 'conflict' | 'same_route_info'`：跨目的地撞号触发琥珀色冲突警告并推荐 `2100–2999` 非冲突备选号；同目的地原号（如 `YBCS CX147/146`）仅展示柔和浅蓝信息提示「与现实该航线原号一致」。
+     - 升级 `suggestSafeFlightPair` 全面启用国泰官方 `2100–2999` 区域客运加班号段（`21xx` 澳新、`22xx/23xx` 欧洲、`24xx` 台韩、`25xx` 日本、`26xx` 东南亚、`27xx` 中东非洲、`28xx` 北美拉美、`29xx` 菲律宾/内地；`20xx/00xx` 货运），自动跳过 `CX2617`/`CX2517` 等现实黑名单与本地重号。
+  4. **全量清零 36 组国泰内置航线跨站冲突**：
+     - 同步更新 `app/src/data/seedData.ts`（`SEED_CATALOG_VERSION = 4`）、`app/src/data/airlinePresets.ts`（直接复用 `SEED_ROUTES`）与 `docs/01_data_catalog.md`：除 `PHNL (CX809/CX808)` 与保留同站季节性原号的 `YBCS (CX147/CX146)` 外，其余 34 组国泰内置航线全面迁移至官方 `2100–2999` 零冲突区域号段。
+  5. **v4 幂等热修存量 `PHNL CX807` + 云端自动回写 + 活跃航段航班号编辑**：
+     - `app/src/services/storageService.ts` 升级至 `SEED_CATALOG_VERSION = 4`：加载本地/云端快照时自动将活跃/待飞（`status !== 'COMPLETED'`）的 `PHNL CX807/CPA807` 修正为 `CX809`（回程空值或 `CX807` 修正为 `CX808`），同步修正 `PHNL` 航线及未手动改过的旧版默认 CPA 种子航线；**用户自定义航线与全部 `Logbook` 历史归档记录及机队工时 100% 原样保留不动**。
+     - `app/src/App.tsx` 在 `pullCloudToLocal`、`checkCloudUpdates` 与 `handleSignedIn` 拉取旧版本云快照并完成 v4 热修后，自动执行一次 `pushCurrentLocalToCloud` 回写 Supabase。
+     - `app/src/components/DispatchView.tsx` 活跃航段展开区新增紧凑单行「当前航段航班号」可编辑输入框（失焦/回车即时刷新 Hero 航班号并触发 ~1.2s 柔和暖红脉冲提示、实时挂载 `flightNumberGuard` 冲突/同站提示并触发防抖云同步）。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步与 ETA/ATA 边界：活跃航段航班号编辑位于 Block 1 顶部三列紧凑控制栏，修改即刻同步 Hero 缩略卡（伴随柔和脉冲）、任务状态与 Supabase 云端。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：航班号输入框采用 `h-9 text-[14px] sm:text-xs font-mono`，与注册号/执飞角色等高对齐，零误触破坏操作。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：中英双语词典（`zh-CN.ts` / `en.ts`）完整同步，Hero 航班号胶囊带 `whitespace-nowrap`。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：v4 迁移严格零修改 `Logbook`，机队工时 SSOT 完好无损。
+  - ✅ #15 航班号现实零冲突原则：国泰 36 组（72 航段）内置航线与 OCC 6 档时长全量方案经脚本验证零跨站现实冲突、零内部重号。
+- **新增/修改文件列表**：
+  - `docs/prompts/P14_1_flightno_audit_and_hotfix.md`, `docs/04_review_and_decisions.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/flightNumberGuard.ts`, `app/src/data/seedData.ts`, `app/src/services/storageService.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/DispatchView.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/OccDispatchModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 自动化校验脚本 5/5 项全部通过：36 组国泰航线（72 个单程航班号）0 内部重号、0 跨目的地现实冲突、仅 `YBCS CX147/146` 返回 `same_route_info`；v3→v4 迁移准确热修活跃 `PHNL CPA807`→`CX809/CX808` 及旧版默认种子航线，同时完好保留自定义航线 `CX9991/9992`、已完成任务与全部 4 条 `Logbook`/机队工时；`buildOccContextForAi` 准确输出 `Duration=ALL`（无 `ALLh`）；OCC 6 档时长 × 空中/轮挡 × ALL/TYPE_A/TYPE_B 共 101 条生成方案 0 命中现实黑名单；3 份 `.fpl`/`.pln` 真实样本零回退。
+  - `git grep` 安全检查确认零真实 Supabase URL/Key 或个人 SimBrief 凭据进入跟踪文件。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.23s）。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 后 Vercel 自动更新，机长打开线上的 `my-efb.vercel.app` 即可自动完成 v4 静默热修（界面 1 当前 `PHNL` 任务自动变为 `CX809/CX808` 并回写云端），并在航线库与活跃详情面板中体验全新零冲突号段与实时修正航班号能力。
+
+---
+
 ## [P14 机长资质分部、SimBrief 深度联动、航路三轨协同与地图/OCC 实测 Bug 修复完成] 2026-12-20 18:10 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

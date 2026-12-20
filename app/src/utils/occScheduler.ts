@@ -1649,6 +1649,7 @@ export function generateOccMissions(
       const safePair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
         isCargo: cand.isCargo || isFreighterType(recommendedAc.type),
         seedKey: `${cand.destIcao}-${cand.source}-${options.seedOffset}`,
+        destIcao: cand.destIcao,
         extraUsed: batchUsedFlightNos,
       });
       outboundFlightNo = safePair.outboundFlightNo;
@@ -1929,7 +1930,9 @@ export function buildOccContextForAi(
         ? ftl.strandedAircraft.map((a) => `${a.registration}(${a.type})@${a.currentLocation}`).join(', ')
         : 'None'
     }`,
-    `Requested Filters: Duration=${filters.durationBucket}h (${filters.timeMetric}), Regions=${
+    `Requested Filters: Duration=${
+      filters.durationBucket === 'ALL' ? 'ALL' : `${filters.durationBucket}h`
+    } (${filters.timeMetric}), Regions=${
       filters.regions.length > 0 ? filters.regions.join('/') : 'ALL'
     }, Source=${filters.source}, DutyMode=${filters.dutyMode}, IgnoreQualification=${Boolean(
       filters.ignoreQualification
@@ -2009,7 +2012,7 @@ export function parseAiMissionJson(
     profile.callsignPrefix || 'CX',
     existingRoute?.region || '欧洲',
     routes,
-    { seedKey: destIcao }
+    { seedKey: destIcao, destIcao }
   );
 
   const outboundFlightNo = String(
@@ -2023,8 +2026,8 @@ export function parseAiMissionJson(
     .trim()
     .toUpperCase();
 
-  const outWarnings = checkFlightNumberConflicts(outboundFlightNo, routes, existingRoute?.id);
-  const inWarnings = checkFlightNumberConflicts(inboundFlightNo, routes, existingRoute?.id);
+  const outWarnings = checkFlightNumberConflicts(outboundFlightNo, routes, existingRoute?.id, destIcao);
+  const inWarnings = checkFlightNumberConflicts(inboundFlightNo, routes, existingRoute?.id, destIcao);
   const warnings = [...outWarnings];
   for (const w of inWarnings) {
     if (!warnings.some((x) => x.flightNo === w.flightNo && x.kind === w.kind)) {

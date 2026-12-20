@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Clock,
   Globe2,
+  Info,
   Navigation,
   Plus,
   Search,
@@ -153,19 +154,19 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [parseHint, setParseHint] = useState<string | null>(null);
 
   const outboundConflicts = useMemo(
-    () => checkFlightNumberConflicts(outboundNo, routes),
-    [outboundNo, routes]
+    () => checkFlightNumberConflicts(outboundNo, routes, undefined, destIcao),
+    [outboundNo, routes, destIcao]
   );
   const inboundConflicts = useMemo(
-    () => checkFlightNumberConflicts(inboundNo, routes),
-    [inboundNo, routes]
+    () => checkFlightNumberConflicts(inboundNo, routes, undefined, destIcao),
+    [inboundNo, routes, destIcao]
   );
   const flightNoWarnings = useMemo(() => {
     const merged: FlightNumberGuardResult[] = [...outboundConflicts];
     for (const item of inboundConflicts) {
       if (
         !merged.some(
-          (m) => m.flightNo === item.flightNo && m.kind === item.kind
+          (m) => m.flightNo === item.flightNo && m.kind === item.kind && m.severity === item.severity
         )
       ) {
         merged.push(item);
@@ -179,6 +180,11 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       const routeLabel = isZh
         ? `${w.realWorld.airlineZh}${w.realWorld.routeZh}`
         : `${w.realWorld.airlineEn} ${w.realWorld.routeEn}`;
+      if (w.severity === 'same_route_info') {
+        return isZh
+          ? `${w.flightNo} ${t.routes.sameRouteInfoLabel}（${routeLabel}）`
+          : `${w.flightNo} ${t.routes.sameRouteInfoLabel} (${routeLabel})`;
+      }
       const base = isZh
         ? `${w.flightNo} ${t.routes.conflictRealWorldPrefix}${routeLabel}${t.routes.conflictRealWorldSuffix}`
         : `${w.flightNo} ${t.routes.conflictRealWorldPrefix} ${routeLabel} ${t.routes.conflictRealWorldSuffix}`;
@@ -699,7 +705,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                       onChange={(e) => setOutboundNo(e.target.value.toUpperCase())}
                       placeholder="CX351"
                       className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
-                        outboundConflicts.length > 0
+                        outboundConflicts.some((w) => w.severity === 'conflict')
                           ? 'border-amber-500/70 focus:border-amber-400'
                           : 'border-slate-700'
                       }`}
@@ -718,7 +724,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                       onChange={(e) => setInboundNo(e.target.value.toUpperCase())}
                       placeholder="CX352"
                       className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
-                        inboundConflicts.length > 0
+                        inboundConflicts.some((w) => w.severity === 'conflict')
                           ? 'border-amber-500/70 focus:border-amber-400'
                           : 'border-slate-700'
                       }`}
@@ -727,19 +733,28 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 </div>
 
                 {flightNoWarnings.length > 0 && (
-                  <div
-                    role="alert"
-                    className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-3 py-2 space-y-1"
-                  >
-                    {flightNoWarnings.map((w) => (
-                      <div
-                        key={`${w.flightNo}-${w.kind}`}
-                        className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-300"
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
-                        <span>{formatConflictWarning(w)}</span>
-                      </div>
-                    ))}
+                  <div className="space-y-1">
+                    {flightNoWarnings.map((w) => {
+                      const isInfo = w.severity === 'same_route_info';
+                      return (
+                        <div
+                          key={`${w.flightNo}-${w.kind}-${w.severity}`}
+                          role={isInfo ? 'status' : 'alert'}
+                          className={`rounded-lg px-3 py-2 flex items-start gap-1.5 text-[11px] leading-snug border ${
+                            isInfo
+                              ? 'bg-[#38BDF8]/10 border-[#38BDF8]/30 text-sky-200'
+                              : 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                          }`}
+                        >
+                          {isInfo ? (
+                            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#38BDF8]" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                          )}
+                          <span>{formatConflictWarning(w)}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

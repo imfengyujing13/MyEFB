@@ -10,6 +10,7 @@ import {
   Copy,
   Dices,
   ExternalLink,
+  Info,
   Package,
   Plane,
   Radio,
@@ -604,28 +605,43 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                   </div>
 
                   {aiParsedResult.warnings.length > 0 && (
-                    <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-2.5 py-2 space-y-1">
-                      {aiParsedResult.warnings.map((w) => (
-                        <div
-                          key={`${w.flightNo}-${w.kind}`}
-                          className="flex items-start gap-1.5 text-[11px] text-amber-300"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                          <span>
-                            {w.kind === 'real_world' && w.realWorld
-                              ? isZh
-                                ? `${w.flightNo} 与现实${w.realWorld.airlineZh}${w.realWorld.routeZh}正班冲突${
-                                    w.suggestedAlt ? `，建议改用 ${w.suggestedAlt}` : ''
-                                  }`
-                                : `${w.flightNo} conflicts with real-world ${w.realWorld.airlineEn} ${w.realWorld.routeEn}${
-                                    w.suggestedAlt ? `; consider ${w.suggestedAlt}` : ''
-                                  }`
-                              : isZh
-                              ? `${w.flightNo} 与本地航线库已有航线（${w.duplicateRoute?.destIcao}）重号`
-                              : `${w.flightNo} duplicates local route (${w.duplicateRoute?.destIcao})`}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="space-y-1">
+                      {aiParsedResult.warnings.map((w) => {
+                        const isInfo = w.severity === 'same_route_info';
+                        return (
+                          <div
+                            key={`${w.flightNo}-${w.kind}-${w.severity}`}
+                            className={`rounded-lg px-2.5 py-2 flex items-start gap-1.5 text-[11px] border ${
+                              isInfo
+                                ? 'bg-[#38BDF8]/10 border-[#38BDF8]/30 text-sky-200'
+                                : 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                            }`}
+                          >
+                            {isInfo ? (
+                              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#38BDF8]" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                            )}
+                            <span>
+                              {w.kind === 'real_world' && w.realWorld
+                                ? isInfo
+                                  ? isZh
+                                    ? `${w.flightNo} ${t.routes.sameRouteInfoLabel}（${w.realWorld.airlineZh}${w.realWorld.routeZh}）`
+                                    : `${w.flightNo} ${t.routes.sameRouteInfoLabel} (${w.realWorld.airlineEn} ${w.realWorld.routeEn})`
+                                  : isZh
+                                  ? `${w.flightNo} 与现实${w.realWorld.airlineZh}${w.realWorld.routeZh}正班冲突${
+                                      w.suggestedAlt ? `，建议改用 ${w.suggestedAlt}` : ''
+                                    }`
+                                  : `${w.flightNo} conflicts with real-world ${w.realWorld.airlineEn} ${w.realWorld.routeEn}${
+                                      w.suggestedAlt ? `; consider ${w.suggestedAlt}` : ''
+                                    }`
+                                : isZh
+                                ? `${w.flightNo} 与本地航线库已有航线（${w.duplicateRoute?.destIcao}）重号`
+                                : `${w.flightNo} duplicates local route (${w.duplicateRoute?.destIcao})`}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 

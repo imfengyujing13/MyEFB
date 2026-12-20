@@ -181,10 +181,15 @@ export const App: React.FC = () => {
           }
           return;
         }
+        const prevCloudSeedVer = record.snapshot.syncedSeedCatalogVersion ?? 0;
         const hydrated = await storageService.hydrateFromCloudSnapshot(record.snapshot);
         applyHydratedSnapshot(hydrated);
-        setLastSyncedUtc(record.updatedAt);
-        setSyncStatus('synced');
+        if (prevCloudSeedVer < (hydrated.syncedSeedCatalogVersion ?? 0)) {
+          await pushCurrentLocalToCloud(userId);
+        } else {
+          setLastSyncedUtc(record.updatedAt);
+          setSyncStatus('synced');
+        }
       } catch (err) {
         setSyncStatus('error');
         setSyncError(formatSupabaseError(err, locale));
@@ -263,10 +268,15 @@ export const App: React.FC = () => {
           lastSyncedUtc &&
           new Date(record.updatedAt).getTime() > new Date(lastSyncedUtc).getTime() + 1500
         ) {
+          const prevCloudSeedVer = record.snapshot.syncedSeedCatalogVersion ?? 0;
           const hydrated = await storageService.hydrateFromCloudSnapshot(record.snapshot);
           applyHydratedSnapshot(hydrated);
-          setLastSyncedUtc(record.updatedAt);
-          setSyncStatus('synced');
+          if (prevCloudSeedVer < (hydrated.syncedSeedCatalogVersion ?? 0)) {
+            await pushCurrentLocalToCloud(cloudUser.id);
+          } else {
+            setLastSyncedUtc(record.updatedAt);
+            setSyncStatus('synced');
+          }
           showToast(locale === 'zh-CN' ? '已自动拉取云端最新飞行快照' : 'Synced latest cloud snapshot', 'info');
         }
       } catch {
@@ -315,10 +325,15 @@ export const App: React.FC = () => {
       }
 
       if (cloudHasFlightData || !localHasFlightData) {
+        const prevCloudSeedVer = cloudRecord.snapshot.syncedSeedCatalogVersion ?? 0;
         const hydrated = await storageService.hydrateFromCloudSnapshot(cloudRecord.snapshot);
         applyHydratedSnapshot(hydrated);
-        setLastSyncedUtc(cloudRecord.updatedAt);
-        setSyncStatus('synced');
+        if (prevCloudSeedVer < (hydrated.syncedSeedCatalogVersion ?? 0)) {
+          await pushCurrentLocalToCloud(userId);
+        } else {
+          setLastSyncedUtc(cloudRecord.updatedAt);
+          setSyncStatus('synced');
+        }
         showToast(locale === 'zh-CN' ? '已从云端拉取您的飞行数据' : 'Pulled your flight data from cloud');
       } else {
         await pushCurrentLocalToCloud(userId);

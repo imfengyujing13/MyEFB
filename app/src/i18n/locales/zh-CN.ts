@@ -109,6 +109,7 @@ export const zhCN = {
     useCurrentEtaBtn: '填入当前 ETA',
     togglePlanImport: '导入 / 替换计划（SimBrief / .fpl / .pln）',
     hidePlanImport: '收起计划导入区',
+    activeFlightNoLabel: '当前航段航班号 (可修正)',
     activeAircraftLabel: '执飞注册号 (可换机)',
     copyRouteBtn: '复制',
     editRouteBtn: '编辑',
@@ -155,6 +156,7 @@ export const zhCN = {
     conflictSuggestAlt: '，建议改用非冲突号段如',
     conflictLocalDupPrefix: '与本地航线库已有航线',
     conflictLocalDupSuffix: '重号',
+    sameRouteInfoLabel: '与现实该航线原号一致',
   },
   fleet: {
     title: '机队与工时中心',
