@@ -22,6 +22,9 @@ export interface ParsedFlightPlan {
   waypointCount: number;
   trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence (< 1.5 KB)
   ofpBriefing?: OfpBriefing; // Optional SimBrief OFP briefing snapshot
+  simbriefAirframeId?: string; // Auto-detected custom SimBrief Saved Airframe Internal ID
+  aircraftIcaoType?: string; // e.g. 'A359', 'A35K'
+  aircraftReg?: string; // e.g. 'B-LXS'
 }
 
 export interface RouteMatchResult {

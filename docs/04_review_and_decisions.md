@@ -72,3 +72,11 @@
   2. **去/回程独立 Deadhead 执勤**：`DispatchTask` 支持去程（`outboundCrewRole`）与回程（`inboundCrewRole`）独立配置 `PIC` / `DEADHEAD`，完整支持 `DH→PIC` 置位赴外站满休后主飞回港与 `PIC→DH` 同机乘机返港，且严格仅 `PIC` 航段计入机长与机队工时。
   3. **国泰全主力机库按需配机（81 架）**：保留原有 49 架 A350，幂等增量增补 32 架国泰真实主力注册号（8 架 `A21N`、10 架 `A333`、10 架 `B77W`、4 架 `B748F`），并通过 `SEED_CATALOG_VERSION = 3` 无损迁移存量 CPA 用户。
 - **确认人**：决策者（用户）
+
+## DEC-009：机长资质分部、SimBrief Saved Airframe/商业载荷直传与航路三轨协同（2026-12-20）
+- **背景**：实测中发现自定义/OCC 新增机场覆盖 `customAirports` 导致经纬度丢失使首页地图无法渲染活跃航迹；执飞中打开 OCC 仍误显已休息；同时机长希望 OCC 排班贴合个人客/货分部与持证机型签注，并实现与免费 SimBrief 页面的深度载荷/Airframe 参数联动。
+- **决策**：
+  1. **机长资质分部与机型签注**：在 `PilotProfile` 引入 `pilotDivision`（`PAX` / `CARGO` / `ALL`）与 `typeRatings`（空数组表示不限），OCC 默认严格按资质与机型合理航程配机，并在筛选条提供一键「临时全机型放开」切换。
+  2. **SimBrief Saved Airframe 绑定与商业载荷直传**：引入 `simbriefUnits`（`KGS` / `LBS`）、按机型映射 `simbriefAirframesByType` 及单机覆盖 `aircraft.simbriefAirframeId`（三级降级优先级 + OFP JSON 自动学习）；OCC 按机型布局与商业需求生成确定性载荷与燃油政策（`PAX` / `Cargo` / `CI` / `Extra Fuel`），严格按 SimBrief 公开 URL 规范（`cargo` 为吨或千磅、`cruise=CI&civalue=...`、`addedfuel_units=min`）无损传参。
+  3. **航路三轨协同策略**：跳转 SimBrief 默认不传 `route=`，交由 SimBrief 按实时 AIRAC 与高空风自动算路；OCC 提供 1 行实用走廊放行建议；仅当 `Logbook` 存在同起降历史记录时提供默认不勾选的「带入上次已飞航路」可选复选框。
+- **确认人**：决策者（用户）

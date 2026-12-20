@@ -25,6 +25,8 @@ export interface AirportMeta {
 
 export type ClockMode = 'SIM' | 'REAL';
 export type CrewRole = 'PIC' | 'DEADHEAD';
+export type PilotDivision = 'PAX' | 'CARGO' | 'ALL';
+export type SimbriefUnits = 'KGS' | 'LBS';
 
 export interface PilotProfile {
   homeBase: string;        // e.g., 'VHHH'
@@ -40,8 +42,13 @@ export interface PilotProfile {
   realAnchorMs: number;
   simRate: number;
   simPaused: boolean;
-  // SimBrief Live Fetch (P07)
+  // SimBrief Live Fetch & Deep Sync (P07 / P14)
   simbriefUsername?: string;
+  simbriefUnits?: SimbriefUnits; // 'KGS' | 'LBS' (default 'KGS')
+  simbriefAirframesByType?: Record<string, string>; // ICAO type -> SimBrief Saved Airframe Internal ID
+  // Pilot Qualification (P14)
+  pilotDivision?: PilotDivision; // 'PAX' | 'CARGO' | 'ALL' (default 'ALL')
+  typeRatings?: string[]; // Qualified ICAO types; empty = unrestricted
 }
 
 export interface Aircraft {
@@ -55,6 +62,7 @@ export interface Aircraft {
   totalCycles: number; // Completed flight legs (SSOT derived from Logbook)
   lastFlightNumber?: string; // Most recent logged flight number (SSOT derived from Logbook)
   lastFlownAt?: string; // ISO UTC timestamp of most recent logged flight
+  simbriefAirframeId?: string; // Optional per-tail SimBrief Saved Airframe override (highest priority)
   isCustom?: boolean;
   notes?: string;
 }

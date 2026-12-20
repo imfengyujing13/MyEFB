@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Building2,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Globe2,
+  Plane,
   Plus,
   RotateCcw,
   Sparkles,
@@ -14,7 +17,14 @@ import {
 } from 'lucide-react';
 import { AIRLINE_PRESETS, AirlinePreset } from '../data/airlinePresets';
 import { useI18n } from '../i18n/I18nContext';
-import { Aircraft, AirportMeta, PilotProfile, RoutePair } from '../types/efb';
+import {
+  Aircraft,
+  AirportMeta,
+  PilotDivision,
+  PilotProfile,
+  RoutePair,
+  SimbriefUnits,
+} from '../types/efb';
 import { resolveAirportMeta } from '../utils/timeUtils';
 
 interface AirlineHubModalProps {
@@ -43,6 +53,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
   const [showDangerZone, setShowDangerZone] = useState<boolean>(false);
+  const [showAirframeDrawer, setShowAirframeDrawer] = useState<boolean>(false);
 
   // Editable current base & profile fields
   const [homeBase, setHomeBase] = useState<string>(profile.homeBase);
@@ -52,6 +63,27 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const [simbriefUsername, setSimbriefUsername] = useState<string>(
     profile.simbriefUsername || ''
   );
+  const [simbriefUnits, setSimbriefUnits] = useState<SimbriefUnits>(
+    profile.simbriefUnits === 'LBS' ? 'LBS' : 'KGS'
+  );
+  const [pilotDivision, setPilotDivision] = useState<PilotDivision>(
+    profile.pilotDivision || 'ALL'
+  );
+  const [typeRatings, setTypeRatings] = useState<string[]>(profile.typeRatings || []);
+  const [airframesByType, setAirframesByType] = useState<Record<string, string>>(
+    profile.simbriefAirframesByType || {}
+  );
+
+  const fleetTypes = useMemo(
+    () => Array.from(new Set(fleet.map((a) => a.type.toUpperCase()))).sort(),
+    [fleet]
+  );
+
+  const toggleTypeRating = (code: string) => {
+    setTypeRatings((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
 
   const resolvedBase = resolveAirportMeta(homeBase || 'VHHH', customAirports);
 
@@ -74,6 +106,11 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const handleSaveProfileOnly = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanBase = homeBase.trim().toUpperCase() || 'VHHH';
+    const cleanedAirframes: Record<string, string> = {};
+    for (const [k, v] of Object.entries(airframesByType)) {
+      const trimmed = v.trim();
+      if (trimmed) cleanedAirframes[k.toUpperCase()] = trimmed;
+    }
     onUpdateProfile({
       ...profile,
       homeBase: cleanBase,
@@ -82,6 +119,10 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
       airlineIcao: airlineIcao.trim().toUpperCase() || 'MYE',
       callsignPrefix: callsignPrefix.trim().toUpperCase() || 'MY',
       simbriefUsername: simbriefUsername.trim(),
+      simbriefUnits,
+      simbriefAirframesByType: cleanedAirframes,
+      pilotDivision,
+      typeRatings,
       activeAirlineId:
         airlineIcao.trim().toUpperCase() === profile.airlineIcao
           ? profile.activeAirlineId
@@ -180,21 +221,168 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {isZh
-                  ? 'SimBrief Pilot ID / Username（用于一键在线拉取最新 OFP 计划）'
-                  : 'SimBrief Pilot ID / Username (for one-click online OFP fetch)'}
-              </label>
-              <input
-                type="text"
-                value={simbriefUsername}
-                onChange={(e) => setSimbriefUsername(e.target.value)}
-                placeholder={
-                  isZh ? '如: 123456 或 your_simbrief_username' : 'e.g. 123456 or your_username'
-                }
-                className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+              <div className="sm:col-span-3">
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {isZh
+                    ? 'SimBrief Pilot ID / Username（用于一键在线拉取最新 OFP 计划）'
+                    : 'SimBrief Pilot ID / Username (for one-click online OFP fetch)'}
+                </label>
+                <input
+                  type="text"
+                  value={simbriefUsername}
+                  onChange={(e) => setSimbriefUsername(e.target.value)}
+                  placeholder={
+                    isZh ? '如: 123456 或 your_simbrief_username' : 'e.g. 123456 or your_username'
+                  }
+                  className="w-full h-9 rounded-lg bg-[#111827] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {t.hubModal.simbriefUnitsLabel}
+                </label>
+                <div className="grid grid-cols-2 h-9 rounded-lg bg-[#111827] border border-slate-700 p-0.5 text-xs font-mono">
+                  <button
+                    type="button"
+                    onClick={() => setSimbriefUnits('KGS')}
+                    className={`rounded-md font-semibold transition ${
+                      simbriefUnits === 'KGS'
+                        ? 'bg-[#006564] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    KG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSimbriefUnits('LBS')}
+                    className={`rounded-md font-semibold transition ${
+                      simbriefUnits === 'LBS'
+                        ? 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    LB
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Pilot Qualification Profile (Division + Type Ratings) */}
+            <div className="rounded-xl bg-[#111827]/90 border border-slate-800 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>{t.hubModal.qualificationTitle}</span>
+                </div>
+                <div className="inline-flex rounded-lg bg-[#0B0F19] border border-slate-700/80 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: 'PAX' as PilotDivision, label: t.hubModal.divisionPax },
+                      { id: 'CARGO' as PilotDivision, label: t.hubModal.divisionCargo },
+                      { id: 'ALL' as PilotDivision, label: t.hubModal.divisionAll },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPilotDivision(opt.id)}
+                      className={`px-2 py-1 rounded-md font-medium transition ${
+                        pilotDivision === opt.id
+                          ? 'bg-[#006564] text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>{t.hubModal.typeRatingsLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTypeRatings([])}
+                    className={`text-[11px] px-2 py-0.5 rounded border transition ${
+                      typeRatings.length === 0
+                        ? 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/40 font-medium'
+                        : 'bg-[#0B0F19] text-slate-400 border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {t.hubModal.typeRatingsUnrestricted}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {fleetTypes.map((code) => {
+                    const selected = typeRatings.includes(code);
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => toggleTypeRating(code)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition ${
+                          selected
+                            ? 'bg-[#38BDF8]/20 text-[#38BDF8] border-[#38BDF8]/50 font-semibold'
+                            : 'bg-[#0B0F19] text-slate-400 border-slate-800 hover:border-slate-700 hover:text-slate-200'
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Collapsible SimBrief Saved Airframe Bindings (By Aircraft Type) */}
+            <div className="rounded-xl bg-[#111827]/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAirframeDrawer((v) => !v)}
+                className="w-full px-3 py-2 flex items-center justify-between text-xs text-slate-300 hover:bg-slate-800/40 transition"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  {showAirframeDrawer ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <Plane className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>{t.hubModal.airframeBindingToggle}</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-500">
+                  {Object.values(airframesByType).filter((v) => v.trim()).length}/{fleetTypes.length}
+                </span>
+              </button>
+              {showAirframeDrawer && (
+                <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2">
+                  <p className="text-[11px] text-slate-400">{t.hubModal.airframeBindingHint}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {fleetTypes.map((code) => (
+                      <div key={code} className="flex items-center gap-2">
+                        <span className="w-14 shrink-0 font-mono text-[11px] font-bold text-[#38BDF8]">
+                          {code}
+                        </span>
+                        <input
+                          type="text"
+                          value={airframesByType[code] || ''}
+                          onChange={(e) =>
+                            setAirframesByType((prev) => ({
+                              ...prev,
+                              [code]: e.target.value,
+                            }))
+                          }
+                          placeholder={isZh ? '留空回退通用机型' : 'Leave blank for generic'}
+                          className="flex-1 h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-[11px] font-mono text-white placeholder:font-sans placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">

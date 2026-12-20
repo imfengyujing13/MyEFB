@@ -306,10 +306,15 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       isCustom: true,
     };
 
+    const resolvedDestMeta = resolveAirportMeta(cleanIcao, customAirports);
     onAddRoute(newRoute, {
       icao: cleanIcao,
       iata: cleanIata,
       city: cleanCity,
+      country: resolvedDestMeta.country,
+      name: resolvedDestMeta.name,
+      lat: resolvedDestMeta.lat,
+      lon: resolvedDestMeta.lon,
       timezone: destTimezone,
     });
 

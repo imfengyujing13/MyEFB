@@ -2162,8 +2162,8 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
 
   const displayedTasks = filterMode === 'ACTIVE' ? activeTasks : completedTasks;
   const ftlOverview = React.useMemo(
-    () => computeFtlSummary(logs, fleet, dispatches, profile, 'STRICT'),
-    [logs, fleet, dispatches, profile]
+    () => computeFtlSummary(logs, fleet, dispatches, profile, 'STRICT', routes),
+    [logs, fleet, dispatches, profile, routes]
   );
 
   const getEstMinutes = (task: DispatchTask) => {

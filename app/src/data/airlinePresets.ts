@@ -90,6 +90,10 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   simRate: 1,
   simPaused: false,
   simbriefUsername: '',
+  simbriefUnits: 'KGS',
+  simbriefAirframesByType: {},
+  pilotDivision: 'ALL',
+  typeRatings: [],
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [

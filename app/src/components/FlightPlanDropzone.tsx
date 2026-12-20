@@ -75,6 +75,17 @@ export const FlightPlanDropzone: React.FC<FlightPlanDropzoneProps> = ({
       if (onSaveSimbriefUsername && clean && clean !== simbriefUsername) {
         onSaveSimbriefUsername(clean);
       }
+      if (parsed.simbriefAirframeId && parsed.aircraftIcaoType) {
+        window.dispatchEvent(
+          new CustomEvent('myefb:simbrief-airframe-learned', {
+            detail: {
+              aircraftType: parsed.aircraftIcaoType,
+              airframeId: parsed.simbriefAirframeId,
+              aircraftReg: parsed.aircraftReg,
+            },
+          })
+        );
+      }
       onParsed(parsed);
       setStatus({
         type: 'success',

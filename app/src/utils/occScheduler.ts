@@ -1,13 +1,20 @@
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
+  buildSimbriefDispatchUrl,
+  type SimbriefDispatchUrlParams,
+  type SimbriefDispatchUrlResult,
+} from '../services/simbriefService';
+import {
   Aircraft,
   AirportMeta,
   CrewRole,
   DispatchTask,
   FlightLogEntry,
+  PilotDivision,
   PilotProfile,
   Region,
   RoutePair,
+  SimbriefUnits,
   TripType,
 } from '../types/efb';
 import {
@@ -15,14 +22,18 @@ import {
   FlightNumberGuardResult,
   suggestSafeFlightPair,
 } from './flightNumberGuard';
+import { isPolarRoute } from './flightOpsUtils';
 import {
   addMinutesUtc,
   calculateGreatCircleNm,
+  diffMinutesUtc,
   formatDurationMinutes,
   getActiveClockIso,
   getAirportLocalParts,
   resolveAirportMeta,
 } from './timeUtils';
+
+export { buildSimbriefDispatchUrl, type SimbriefDispatchUrlParams, type SimbriefDispatchUrlResult };
 
 export type FtlStandard = 'STRICT' | 'FLEXIBLE';
 
@@ -97,11 +108,30 @@ export interface OccFilterOptions {
   source: RouteSourceFilter;
   dutyMode: DutyModeFilter;
   seedOffset: number;
+  /** Temporary override to relax pilotDivision & typeRatings for exploratory flying */
+  ignoreQualification?: boolean;
+}
+
+export interface ActiveDutyStatus {
+  taskId: string;
+  status: 'OUTBOUND' | 'INBOUND' | 'TURNAROUND';
+  flightNo: string;
+  depIcao: string;
+  arrIcao: string;
+  parkedIcao?: string;
+  aircraftReg: string;
+  crewRole: CrewRole;
+  progressPct?: number;
+  etaUtc?: string;
+  finalEtaUtc: string;
+  isDeadheadOutbound?: boolean;
 }
 
 export interface FtlSummary {
   nowIso: string;
   standard: FtlStandard;
+  inDuty: boolean;
+  activeDuty?: ActiveDutyStatus;
   lastPicLog?: FlightLogEntry;
   restMinutes: number | null;
   longHaulRequiredRestMin: number;
@@ -113,6 +143,22 @@ export interface FtlSummary {
   monthlyLimitMinutes: number;
   monthlyQuotaPct: number;
   strandedAircraft: Aircraft[];
+}
+
+export interface OccLoadsheet {
+  paxCount: number;
+  maxPax: number;
+  cargoKg: number;
+  costIndex: number;
+  extraFuelMin: number;
+  extraFuelReason?: string; // e.g. 'WX/ATC' | 'TANKERING' | 'PEAK'
+  extraFuelSimbriefLabel?: string; // e.g. 'WX' | 'ATC' | 'TANKERING'
+}
+
+export interface PreviousLoggedRouteInfo {
+  routeString: string;
+  flightNo: string;
+  airacCycle: string;
 }
 
 export interface OccMissionProposal {
@@ -150,6 +196,10 @@ export interface OccMissionProposal {
   curfewAdjusted: boolean;
   opsRestriction?: string;
   fifthFreedomStop?: string;
+  corridorGuidanceZh: string;
+  corridorGuidanceEn: string;
+  loadsheet: OccLoadsheet;
+  previousLoggedRoute?: PreviousLoggedRouteInfo;
   notes: string;
   existingRouteId?: string;
   isNewRoute: boolean;
@@ -166,7 +216,6 @@ interface ExpansionDestination {
   isCargo?: boolean;
   opsRestriction?: string;
   fifthFreedomStop?: string;
-  /** Realistic single-leg ETE from VHHH in minutes (dynamically recalculated if homeBase !== VHHH) */
   vhhhEteMin?: number;
   notesZh: string;
   notesEn: string;
@@ -382,7 +431,7 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'HKG–TPE golden corridor boost',
   },
 
-  // === 中东 / 非洲 (覆盖 6-8h 与 8-12h 档位) ===
+  // === 中东 / 非洲 ===
   {
     icao: 'OMDB',
     cityZh: '迪拜',
@@ -444,7 +493,7 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'Casablanca long-haul expansion',
   },
 
-  // === 大洋洲 (覆盖 6-8h 与 8-10h 档位) ===
+  // === 大洋洲 ===
   {
     icao: 'YPPH',
     cityZh: '珀斯',
@@ -483,7 +532,7 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'Melbourne peak season frequency boost',
   },
 
-  // === 欧洲 (覆盖 10-12h 与 12-14h 档位) ===
+  // === 欧洲 ===
   {
     icao: 'EDDF',
     cityZh: '法兰克福',
@@ -547,7 +596,7 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'Iberian hub & gateway to Latin America',
   },
 
-  // === 北美 / 货运 (覆盖 12-14h 与 14-16h 档位) ===
+  // === 北美 / 货运 ===
   {
     icao: 'KLAX',
     cityZh: '洛杉矶',
@@ -599,7 +648,7 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     notesEn: 'Americas cargo gateway ultra-long-haul',
   },
 
-  // === 拉美 / 南美 (B类新航点 & 第五航权经停) ===
+  // === 拉美 / 南美 ===
   {
     icao: 'MMMX',
     cityZh: '墨西哥城',
@@ -653,6 +702,262 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
   },
 ];
 
+export function isFreighterType(typeCode: string): boolean {
+  const clean = (typeCode || '').trim().toUpperCase();
+  return clean.endsWith('F') && clean !== 'A35F_NONE';
+}
+
+export function getAircraftMaxEteMinutes(typeCode: string): number {
+  const clean = (typeCode || '').trim().toUpperCase();
+  if (['A21N', 'A321', 'A320', 'A319', 'B738', 'B739', 'B38M', 'C919'].includes(clean)) {
+    return 390; // ~6.5h max realistic narrowbody range
+  }
+  if (['A333', 'A332', 'A339', 'B788', 'B763'].includes(clean)) {
+    return 660; // ~11h medium widebody range
+  }
+  return 1140; // Long-haul / ultra-long-haul / heavy freighters
+}
+
+interface AircraftCapacitySpec {
+  maxPax: number;
+  maxCargoKg: number;
+  isFreighter: boolean;
+}
+
+export function getAircraftCapacitySpec(typeCode: string): AircraftCapacitySpec {
+  const t = (typeCode || '').trim().toUpperCase();
+  if (t === 'A35K') return { maxPax: 334, maxCargoKg: 22000, isFreighter: false };
+  if (t === 'A359') return { maxPax: 280, maxCargoKg: 18000, isFreighter: false };
+  if (t === 'B77W') return { maxPax: 340, maxCargoKg: 24000, isFreighter: false };
+  if (t === 'B77L') return { maxPax: 300, maxCargoKg: 20000, isFreighter: false };
+  if (t === 'A333') return { maxPax: 294, maxCargoKg: 16000, isFreighter: false };
+  if (t === 'A332' || t === 'A339') return { maxPax: 262, maxCargoKg: 15000, isFreighter: false };
+  if (t === 'A21N' || t === 'A321') return { maxPax: 202, maxCargoKg: 4500, isFreighter: false };
+  if (t === 'B748F' || isFreighterType(t)) return { maxPax: 0, maxCargoKg: 120000, isFreighter: true };
+  if (t === 'A388') return { maxPax: 484, maxCargoKg: 20000, isFreighter: false };
+  if (t === 'B748' || t === 'B744') return { maxPax: 364, maxCargoKg: 22000, isFreighter: false };
+  if (t === 'B78X') return { maxPax: 330, maxCargoKg: 18000, isFreighter: false };
+  if (t === 'B789') return { maxPax: 290, maxCargoKg: 17000, isFreighter: false };
+  if (t === 'B788') return { maxPax: 242, maxCargoKg: 14000, isFreighter: false };
+  return { maxPax: 260, maxCargoKg: 14000, isFreighter: false };
+}
+
+function deterministicUnitFloat(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (Math.abs(h) % 10000) / 10000;
+}
+
+/**
+ * Generates deterministic, realistic commercial loadsheet & fuel policy without exceeding cabin seats or MTOW.
+ */
+export function computeLoadsheetForMission(
+  aircraftType: string,
+  eteMinutes: number,
+  demandTag: DemandTag,
+  seedKey: string
+): OccLoadsheet {
+  const spec = getAircraftCapacitySpec(aircraftType);
+  const r1 = deterministicUnitFloat(`${seedKey}-pax`);
+  const r2 = deterministicUnitFloat(`${seedKey}-cargo`);
+  const r3 = deterministicUnitFloat(`${seedKey}-ci`);
+
+  // 1. PAX count
+  let paxCount = 0;
+  if (!spec.isFreighter && spec.maxPax > 0) {
+    let minLoad = 0.74;
+    let maxLoad = 0.84;
+    if (demandTag === '干线高峰加密' || demandTag === '旅游旺季加班') {
+      minLoad = 0.88;
+      maxLoad = 0.96;
+    } else if (demandTag === '商旅会议加密') {
+      minLoad = 0.8;
+      maxLoad = 0.9;
+    } else if (demandTag === '外站滞留接机') {
+      minLoad = 0.72;
+      maxLoad = 0.82;
+    }
+    const factor = minLoad + r1 * (maxLoad - minLoad);
+    paxCount = Math.min(spec.maxPax, Math.max(1, Math.round(spec.maxPax * factor)));
+  }
+
+  // 2. Cargo (KG, range-adjusted to avoid MTOW exceedance)
+  let cargoKg = 0;
+  if (spec.isFreighter) {
+    // Dynamic freighter payload by sector length so ultra-long legs stay within MTOW
+    const minKg = eteMinutes > 660 ? 68000 : eteMinutes > 360 ? 82000 : 95000;
+    const maxKg = eteMinutes > 660 ? 88000 : eteMinutes > 360 ? 102000 : 118000;
+    cargoKg = Math.round((minKg + r2 * (maxKg - minKg)) / 100) * 100;
+  } else {
+    const rangeScale = eteMinutes > 780 ? 0.62 : eteMinutes > 480 ? 0.78 : 0.9;
+    const cappedMax = spec.maxCargoKg * rangeScale;
+    const minShare = demandTag === '干线高峰加密' || demandTag === '商旅会议加密' ? 0.45 : 0.28;
+    const maxShare = 0.78;
+    cargoKg = Math.round((cappedMax * (minShare + r2 * (maxShare - minShare))) / 100) * 100;
+  }
+
+  // 3. Cost Index
+  let ciMin = 25;
+  let ciMax = 35;
+  if (demandTag === '商旅会议加密') {
+    ciMin = 50;
+    ciMax = 65;
+  } else if (demandTag === '干线高峰加密' || demandTag === '旅游旺季加班') {
+    ciMin = 35;
+    ciMax = 45;
+  } else if (spec.isFreighter || demandTag === '货运刚需') {
+    ciMin = 30;
+    ciMax = 40;
+  } else if (eteMinutes < 240) {
+    ciMin = 20;
+    ciMax = 30;
+  }
+  const costIndex = Math.round(ciMin + r3 * (ciMax - ciMin));
+
+  // 4. Extra fuel policy
+  let extraFuelMin = 0;
+  let extraFuelReason: string | undefined;
+  let extraFuelSimbriefLabel: string | undefined;
+
+  if (eteMinutes < 240 && r2 > 0.58) {
+    extraFuelMin = 25;
+    extraFuelReason = 'TANKERING 带回程油';
+    extraFuelSimbriefLabel = 'TANKERING';
+  } else if (demandTag === '干线高峰加密' || demandTag === '商旅会议加密') {
+    extraFuelMin = 15;
+    extraFuelReason = 'ATC 流控';
+    extraFuelSimbriefLabel = 'ATC';
+  } else if (demandTag === '旅游旺季加班' || eteMinutes >= 720) {
+    extraFuelMin = 20;
+    extraFuelReason = 'WX/ATC';
+    extraFuelSimbriefLabel = 'WX';
+  }
+
+  return {
+    paxCount,
+    maxPax: spec.maxPax,
+    cargoKg,
+    costIndex,
+    extraFuelMin,
+    extraFuelReason,
+    extraFuelSimbriefLabel,
+  };
+}
+
+export function formatLoadsheetSummary(
+  loadsheet: OccLoadsheet,
+  units: SimbriefUnits,
+  isZh: boolean
+): string {
+  const cargoStr =
+    units === 'LBS'
+      ? `${((loadsheet.cargoKg * 2.20462262) / 1000).toFixed(1)}K LB`
+      : `${(loadsheet.cargoKg / 1000).toFixed(1)}T`;
+  const parts: string[] = [];
+  if (loadsheet.maxPax > 0) {
+    parts.push(`${loadsheet.paxCount} PAX`);
+  } else {
+    parts.push(isZh ? '全货机' : 'FREIGHTER');
+  }
+  parts.push(isZh ? `${cargoStr} 货` : `${cargoStr} Cargo`);
+  parts.push(`CI ${loadsheet.costIndex}`);
+  if (loadsheet.extraFuelMin > 0) {
+    parts.push(
+      isZh
+        ? `+${loadsheet.extraFuelMin}m 额外油 (${loadsheet.extraFuelReason || 'WX'})`
+        : `+${loadsheet.extraFuelMin}m Extra (${loadsheet.extraFuelSimbriefLabel || 'WX'})`
+    );
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Generates a concise 1-line dispatcher corridor advisory based on spherical geometry & region.
+ */
+export function generateCorridorGuidance(
+  originIcao: string,
+  destIcao: string,
+  occRegion: OccRegion,
+  customAirports: Record<string, AirportMeta>
+): { zh: string; en: string } {
+  const orig = resolveAirportMeta(originIcao, customAirports);
+  const dest = resolveAirportMeta(destIcao, customAirports);
+  const polar = isPolarRoute(
+    orig.lon !== undefined && orig.lat !== undefined ? [orig.lon, orig.lat] : null,
+    dest.lon !== undefined && dest.lat !== undefined ? [dest.lon, dest.lat] : null,
+    undefined
+  );
+
+  if (polar) {
+    return {
+      zh: '极区高纬走廊 · 巡航留意 NORTH REF (TRUE/MAG) 与极地备降场天气',
+      en: 'Polar high-latitude corridor · Monitor NORTH REF (TRUE/MAG) & polar alternates',
+    };
+  }
+  if (occRegion === '北美' || occRegion === '拉美/南美') {
+    return {
+      zh: '跨太平洋走廊 · 建议由 SimBrief 按高空急流自动匹配 NOPAC/PACOTS 航迹',
+      en: 'Transpacific corridor · Let SimBrief optimize NOPAC/PACOTS track with jetstream',
+    };
+  }
+  if (occRegion === '欧洲') {
+    return {
+      zh: '欧亚走廊 · 留意中亚/黑海偏南航路绕飞及高空切变，由 SimBrief 动态算路',
+      en: 'Eurasian corridor · Expect southern Central Asia/Black Sea routing via SimBrief',
+    };
+  }
+  if (occRegion === '中国大陆') {
+    return {
+      zh: '中国大陆走廊 · 留意大湾区离场流控与米制高度层（RVSM）转换',
+      en: 'Mainland China corridor · Watch GBA departure flow control & metric RVSM levels',
+    };
+  }
+  if (occRegion === '东南亚' || occRegion === '大洋洲') {
+    return {
+      zh: '亚太热带走廊 · 留意南海/赤道对流雷暴绕飞余油与 ETOPS 备降场',
+      en: 'Asia-Pacific tropical corridor · Monitor ITCZ convective weather & ETOPS alternates',
+    };
+  }
+  if (occRegion === '日韩港台') {
+    return {
+      zh: '东亚高频走廊 · 留意西风急流时差与进场高峰等待余油',
+      en: 'East Asia trunk corridor · Watch strong westerly jetstream & arrival holding fuel',
+    };
+  }
+  return {
+    zh: '跨洋干线走廊 · 推荐由 SimBrief 按当前 AIRAC 与高空风自动计算最优航路',
+    en: 'Long-haul corridor · Let SimBrief compute current-AIRAC wind-optimal route',
+  };
+}
+
+export function findLatestLoggedRoute(
+  logs: FlightLogEntry[],
+  originIcao: string,
+  destIcao: string
+): PreviousLoggedRouteInfo | undefined {
+  const orig = originIcao.toUpperCase();
+  const dest = destIcao.toUpperCase();
+  const matched = [...logs]
+    .filter(
+      (l) =>
+        l.routeString &&
+        l.routeString.trim().length > 0 &&
+        l.depIcao.toUpperCase() === orig &&
+        l.arrIcao.toUpperCase() === dest
+    )
+    .sort((a, b) => new Date(b.ataUtc || b.atdUtc).getTime() - new Date(a.ataUtc || a.atdUtc).getTime())[0];
+
+  if (!matched) return undefined;
+  return {
+    routeString: matched.routeString.trim(),
+    flightNo: matched.flightNo,
+    airacCycle: matched.airacCycle || DEFAULT_AIRAC_CYCLE,
+  };
+}
+
 export function mapCatalogRegionToOccRegion(region: Region, destIcao?: string): OccRegion {
   const icao = (destIcao || '').toUpperCase();
   if (region === '大中华') {
@@ -671,7 +976,6 @@ export function mapCatalogRegionToOccRegion(region: Region, destIcao?: string): 
 
 export function estimateFlightMinutesFromNm(distanceNm: number): number {
   if (!Number.isFinite(distanceNm) || distanceNm <= 0) return 180;
-  // Realistic cruise groundspeed ~455 kt + 25 min climb/descent/SID/STAR overhead
   return Math.max(70, Math.round((distanceNm / 455) * 60 + 25));
 }
 
@@ -680,10 +984,80 @@ export function computeFtlSummary(
   fleet: Aircraft[],
   dispatches: DispatchTask[],
   profile: PilotProfile,
-  standard: FtlStandard
+  standard: FtlStandard,
+  routes: RoutePair[] = []
 ): FtlSummary {
   const nowIso = getActiveClockIso(profile);
   const nowMs = new Date(nowIso).getTime();
+
+  // Detect active in-duty task (OUTBOUND / INBOUND / TURNAROUND) so OCC never falsely shows "Rested"
+  const activeTask = dispatches.find(
+    (d) => d.status === 'OUTBOUND' || d.status === 'INBOUND' || d.status === 'TURNAROUND'
+  );
+  let activeDuty: ActiveDutyStatus | undefined;
+
+  if (activeTask) {
+    const isReturn = activeTask.status === 'INBOUND' || activeTask.status === 'TURNAROUND';
+    const leg = isReturn ? activeTask.inbound || activeTask.outbound : activeTask.outbound || activeTask.inbound;
+    const matchedRoute = routes.find((r) => r.id === activeTask.routeId);
+    const fallbackDur = matchedRoute?.estMinutes || 360;
+
+    if (leg) {
+      const role: CrewRole =
+        leg.crewRole || (isReturn ? activeTask.inboundCrewRole : activeTask.outboundCrewRole) || 'PIC';
+      const activeReg = leg.aircraftReg || activeTask.aircraftReg;
+      const atdIso = leg.atdUtc || leg.etdUtc || nowIso;
+      const etaIso = leg.etaUtc || addMinutesUtc(atdIso, fallbackDur);
+
+      let progressPct: number | undefined;
+      if (activeTask.status === 'OUTBOUND' || activeTask.status === 'INBOUND') {
+        const atdMs = new Date(atdIso).getTime();
+        const etaMs = new Date(etaIso).getTime();
+        const totalMs =
+          Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+            ? etaMs - atdMs
+            : Math.max(1, diffMinutesUtc(atdIso, etaIso) || fallbackDur) * 60_000;
+        const elapsedMs = Number.isFinite(atdMs) ? Math.max(0, nowMs - atdMs) : 0;
+        progressPct = Math.min(100, Math.max(0, Math.round((elapsedMs / totalMs) * 100)));
+      }
+
+      // Compute final ETA of the whole active trip so pre-scheduled OCC missions never overlap
+      let finalEtaUtc = etaIso;
+      if (activeTask.status === 'OUTBOUND' && activeTask.tripType === 'ROUND_TRIP' && activeTask.inbound) {
+        const inboundEtd =
+          activeTask.inbound.etdUtc ||
+          addMinutesUtc(etaIso, activeTask.turnaroundMinutes || 120);
+        const inboundEta =
+          activeTask.inbound.etaUtc || addMinutesUtc(inboundEtd, fallbackDur);
+        if (new Date(inboundEta).getTime() > new Date(finalEtaUtc).getTime()) {
+          finalEtaUtc = inboundEta;
+        }
+      } else if (activeTask.status === 'TURNAROUND') {
+        const inEtd = activeTask.inbound?.etdUtc || addMinutesUtc(nowIso, 60);
+        finalEtaUtc = activeTask.inbound?.etaUtc || addMinutesUtc(inEtd, fallbackDur);
+      }
+
+      // Ensure finalEtaUtc is never in the past relative to SimNow
+      if (new Date(finalEtaUtc).getTime() < nowMs) {
+        finalEtaUtc = addMinutesUtc(nowIso, 60);
+      }
+
+      activeDuty = {
+        taskId: activeTask.id,
+        status: activeTask.status as 'OUTBOUND' | 'INBOUND' | 'TURNAROUND',
+        flightNo: leg.flightNo,
+        depIcao: leg.depIcao,
+        arrIcao: leg.arrIcao,
+        parkedIcao: activeTask.currentParkedIcao || (activeTask.status === 'TURNAROUND' ? leg.depIcao : undefined),
+        aircraftReg: activeReg,
+        crewRole: role,
+        progressPct,
+        etaUtc: activeTask.status === 'TURNAROUND' ? activeTask.inbound?.etdUtc : etaIso,
+        finalEtaUtc,
+        isDeadheadOutbound: activeTask.status === 'OUTBOUND' && role === 'DEADHEAD',
+      };
+    }
+  }
 
   const picLogs = logs
     .filter((l) => l.crewRole !== 'DEADHEAD')
@@ -691,7 +1065,7 @@ export function computeFtlSummary(
 
   const lastPicLog = picLogs[0];
   let restMinutes: number | null = null;
-  if (lastPicLog) {
+  if (lastPicLog && !activeDuty) {
     const lastEndIso = lastPicLog.ataUtc || lastPicLog.atdUtc;
     const diff = Math.round((nowMs - new Date(lastEndIso).getTime()) / 60000);
     restMinutes = Math.max(0, diff);
@@ -721,10 +1095,9 @@ export function computeFtlSummary(
   const longHaulRequiredRestMin = standard === 'STRICT' ? 36 * 60 : 24 * 60;
   const shortHaulRequiredRestMin = standard === 'STRICT' ? 14 * 60 : 12 * 60;
 
-  const isRestedForLongHaul = restMinutes === null || restMinutes >= longHaulRequiredRestMin;
-  const isRestedForShortHaul = restMinutes === null || restMinutes >= shortHaulRequiredRestMin;
+  const isRestedForLongHaul = !activeDuty && (restMinutes === null || restMinutes >= longHaulRequiredRestMin);
+  const isRestedForShortHaul = !activeDuty && (restMinutes === null || restMinutes >= shortHaulRequiredRestMin);
 
-  // Detect outstation-stranded aircraft (parked away from homeBase with no active task)
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
   const activeRegs = new Set<string>();
   for (const d of dispatches) {
@@ -744,6 +1117,8 @@ export function computeFtlSummary(
   return {
     nowIso,
     standard,
+    inDuty: Boolean(activeDuty),
+    activeDuty,
     lastPicLog,
     restMinutes,
     longHaulRequiredRestMin,
@@ -778,6 +1153,32 @@ function getPreferredTypesForMission(
   return ['A35K', 'A359', 'B77W'];
 }
 
+export function getQualifiedFleetPool(
+  fleet: Aircraft[],
+  profile: PilotProfile,
+  ignoreQualification = false
+): Aircraft[] {
+  if (ignoreQualification) return fleet;
+
+  const division: PilotDivision = profile.pilotDivision || 'ALL';
+  const ratings = (profile.typeRatings || []).map((t) => t.toUpperCase()).filter(Boolean);
+
+  let pool = fleet;
+  if (division === 'PAX') {
+    pool = pool.filter((a) => !isFreighterType(a.type));
+  } else if (division === 'CARGO') {
+    const freighters = pool.filter((a) => isFreighterType(a.type));
+    if (freighters.length > 0) pool = freighters;
+  }
+
+  if (ratings.length > 0) {
+    const rated = pool.filter((a) => ratings.includes(a.type.toUpperCase()));
+    pool = rated;
+  }
+
+  return pool;
+}
+
 export function pickRecommendedAircraft(
   fleet: Aircraft[],
   dispatches: DispatchTask[],
@@ -785,8 +1186,12 @@ export function pickRecommendedAircraft(
   eteMinutes: number,
   demandTag: DemandTag,
   isCargo: boolean,
-  excludeRegs: Set<string>
+  excludeRegs: Set<string>,
+  ignoreQualification = false
 ): Aircraft | undefined {
+  const qualifiedFleet = getQualifiedFleetPool(fleet, profile, ignoreQualification);
+  if (qualifiedFleet.length === 0) return undefined;
+
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
   const airlineIcao = (profile.airlineIcao || 'CPA').toUpperCase();
   const busyRegs = new Set<string>();
@@ -797,7 +1202,13 @@ export function pickRecommendedAircraft(
     if (d.inbound?.aircraftReg) busyRegs.add(d.inbound.aircraftReg.toUpperCase());
   }
 
-  const idleBase = fleet.filter(
+  // Filter by aircraft range capability
+  const rangeCapable = qualifiedFleet.filter(
+    (a) => getAircraftMaxEteMinutes(a.type) >= eteMinutes
+  );
+  const baseEligible = rangeCapable.length > 0 ? rangeCapable : qualifiedFleet;
+
+  const idleBase = baseEligible.filter(
     (a) =>
       a.currentLocation.toUpperCase() === homeBase &&
       !busyRegs.has(a.registration.toUpperCase()) &&
@@ -809,21 +1220,18 @@ export function pickRecommendedAircraft(
       ? idleBase.filter((a) => (a.airlineIcao || '').toUpperCase() === airlineIcao)
       : idleBase.length > 0
       ? idleBase
-      : fleet;
+      : baseEligible;
 
   if (pool.length === 0) return undefined;
 
   const sortUnflownFirst = (list: Aircraft[]) =>
     [...list].sort((a, b) => {
-      // 1. Prioritize 00h 00m unflown airframes
       const aZero = a.totalMinutes === 0 ? 0 : 1;
       const bZero = b.totalMinutes === 0 ? 0 : 1;
       if (aZero !== bZero) return aZero - bZero;
-      // 2. Oldest lastFlownAt first
       const aMs = a.lastFlownAt ? new Date(a.lastFlownAt).getTime() : 0;
       const bMs = b.lastFlownAt ? new Date(b.lastFlownAt).getTime() : 0;
       if (aMs !== bMs) return aMs - bMs;
-      // 3. Lowest total hours
       if (a.totalMinutes !== b.totalMinutes) return a.totalMinutes - b.totalMinutes;
       return a.registration.localeCompare(b.registration);
     });
@@ -854,7 +1262,7 @@ function getLocalHour24(isoUtc: string, icao: string, customAirports: Record<str
 }
 
 function computeScheduleWithCurfewCheck(
-  nowIso: string,
+  scheduleBaseIso: string,
   destIcao: string,
   eteMinutes: number,
   dutyMode: OccMissionDutyMode,
@@ -871,7 +1279,7 @@ function computeScheduleWithCurfewCheck(
   fdpMinutes: number;
   curfewAdjusted: boolean;
 } {
-  let outboundEtdUtc = roundUpToNext15MinUtc(nowIso, 90 + staggerMinutes);
+  let outboundEtdUtc = roundUpToNext15MinUtc(scheduleBaseIso, 90 + staggerMinutes);
   let outboundEtaUtc = addMinutesUtc(outboundEtdUtc, eteMinutes);
   let curfewAdjusted = false;
 
@@ -880,7 +1288,6 @@ function computeScheduleWithCurfewCheck(
       /(宵禁|夜间|噪音|22:00|23:00|00:00|curfew|night|noise)/i.test(opsRestriction)
   );
 
-  // If destination has night curfew/noise restriction and ETA lands in 22:00–05:59 local, shift ETD so arrival >= 06:30 LT
   if (hasNightRestriction) {
     const arrHour = getLocalHour24(outboundEtaUtc, destIcao, customAirports);
     if (arrHour >= 22 || arrHour < 6) {
@@ -894,9 +1301,9 @@ function computeScheduleWithCurfewCheck(
   const isLongHaul = eteMinutes >= 360;
   let turnaroundMinutes = isLongHaul
     ? dutyMode === 'DH_PIC'
-      ? 26 * 60 // Full 26h hotel rest before PIC return
+      ? 26 * 60
       : 24 * 60
-    : 105; // 1h45m standard regional turnaround
+    : 105;
 
   let inboundEtdUtc = addMinutesUtc(outboundEtaUtc, turnaroundMinutes);
   if (hasNightRestriction) {
@@ -913,8 +1320,8 @@ function computeScheduleWithCurfewCheck(
   const reportUtc = addMinutesUtc(outboundEtdUtc, -75);
   const blockMinutes = eteMinutes + 30;
   const fdpMinutes = isLongHaul
-    ? 75 + blockMinutes // Single sector FDP with hotel rest
-    : 75 + blockMinutes * 2 + turnaroundMinutes; // Same-day 2-sector FDP
+    ? 75 + blockMinutes
+    : 75 + blockMinutes * 2 + turnaroundMinutes;
 
   return {
     reportUtc,
@@ -965,15 +1372,27 @@ export function generateOccMissions(
   options: OccFilterOptions,
   count = 4
 ): { ftl: FtlSummary; proposals: OccMissionProposal[] } {
-  const ftl = computeFtlSummary(logs, fleet, dispatches, profile, options.standard);
+  const ftl = computeFtlSummary(logs, fleet, dispatches, profile, options.standard, routes);
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
   const originMeta = resolveAirportMeta(homeBase, customAirports);
   const airlinePrefix = profile.callsignPrefix || 'CX';
+  const ignoreQual = Boolean(options.ignoreQualification);
+  const division: PilotDivision = ignoreQual ? 'ALL' : profile.pilotDivision || 'ALL';
+
+  const qualifiedFleet = getQualifiedFleetPool(fleet, profile, ignoreQual);
+  const maxQualifiedEte =
+    qualifiedFleet.length > 0
+      ? Math.max(...qualifiedFleet.map((a) => getAircraftMaxEteMinutes(a.type)))
+      : 1140;
+
+  // If currently in-duty, shift next pre-scheduled ETD window strictly after active task's final ETA
+  const scheduleBaseIso = ftl.activeDuty ? ftl.activeDuty.finalEtaUtc : ftl.nowIso;
 
   const bucketDef =
     OCC_DURATION_BUCKETS.find((b) => b.id === options.durationBucket) || OCC_DURATION_BUCKETS[0];
 
   const matchesBucket = (eteMinutes: number): boolean => {
+    if (eteMinutes > maxQualifiedEte) return false;
     if (options.durationBucket === 'ALL') return true;
     const metricVal = options.timeMetric === 'BLOCK' ? eteMinutes + 30 : eteMinutes;
     return metricVal >= bucketDef.minMinutes && metricVal <= bucketDef.maxMinutes;
@@ -1012,8 +1431,9 @@ export function generateOccMissions(
     }
   }
 
-  // Priority 0: Stranded outstation aircraft recovery (DH -> PIC return to homeBase)
+  // Priority 0: Stranded outstation aircraft recovery (only if aircraft matches qualification)
   for (const ac of ftl.strandedAircraft) {
+    if (!qualifiedFleet.some((q) => q.registration === ac.registration)) continue;
     const outstation = ac.currentLocation.toUpperCase();
     const meta = resolveAirportMeta(outstation, customAirports);
     const catalogMatch = catalogByDest.get(outstation);
@@ -1038,7 +1458,7 @@ export function generateOccMissions(
         distanceNm: gcNm,
         eteMinutes: eteMin,
         demandTag: '外站滞留接机',
-        isCargo: ac.type.toUpperCase().endsWith('F'),
+        isCargo: isFreighterType(ac.type),
         opsRestriction: catalogMatch?.opsRestriction,
         notes: `${ac.registration} (${ac.type}) 当前滞留外站 ${outstation}，建议置位接机飞返 ${homeBase}`,
         existingRoute: catalogMatch,
@@ -1054,12 +1474,14 @@ export function generateOccMissions(
       const occReg = mapCatalogRegionToOccRegion(r.region, r.destIcao);
       if (!matchesBucket(r.estMinutes) || !matchesRegion(occReg)) continue;
       const destMeta = resolveAirportMeta(r.destIcao, customAirports);
-      const demandTag: DemandTag =
-        r.estMinutes >= 660
-          ? '日常客运刚需'
-          : r.region === '日韩' || r.region === '东南亚'
-          ? '旅游旺季加班'
-          : '商旅会议加密';
+      const isCargoMode = division === 'CARGO';
+      const demandTag: DemandTag = isCargoMode
+        ? '货运刚需'
+        : r.estMinutes >= 660
+        ? '日常客运刚需'
+        : r.region === '日韩' || r.region === '东南亚'
+        ? '旅游旺季加班'
+        : '商旅会议加密';
       candidates.push({
         key: `cat-${r.id}`,
         source: 'CATALOG',
@@ -1072,10 +1494,10 @@ export function generateOccMissions(
         distanceNm: r.distanceNm,
         eteMinutes: r.estMinutes,
         demandTag,
-        isCargo: false,
+        isCargo: isCargoMode,
         opsRestriction: r.opsRestriction,
-        notes: r.notes || '航线库标准班次',
-        existingRoute: r,
+        notes: isCargoMode ? `全货机洲际/区域货运包机 · ${r.city}` : r.notes || '航线库标准班次',
+        existingRoute: isCargoMode ? undefined : r,
       });
     }
   }
@@ -1085,9 +1507,11 @@ export function generateOccMissions(
     for (const exp of OCC_EXPANSION_POOL) {
       if (options.source !== 'ALL' && exp.source !== options.source) continue;
       if (exp.icao === homeBase) continue;
-      // Avoid duplicating if already in catalog when source === ALL (still allow if user explicitly filters TYPE_A/TYPE_B)
+      // Enforce PAX division excluding pure cargo-only missions
+      if (division === 'PAX' && (exp.isCargo || exp.demandTag === '货运刚需')) continue;
+
       const catalogDup = catalogByDest.get(exp.icao);
-      if (catalogDup && options.source === 'ALL') continue;
+      if (catalogDup && options.source === 'ALL' && division !== 'CARGO') continue;
 
       const destMeta = resolveAirportMeta(exp.icao, customAirports);
       const gcNm = calculateGreatCircleNm(homeBase, exp.icao, customAirports) || 3200;
@@ -1098,6 +1522,7 @@ export function generateOccMissions(
 
       if (!matchesBucket(eteMin) || !matchesRegion(exp.occRegion)) continue;
 
+      const forceCargo = division === 'CARGO';
       candidates.push({
         key: `exp-${exp.source}-${exp.icao}`,
         source: exp.source,
@@ -1109,24 +1534,34 @@ export function generateOccMissions(
         destTimezone: destMeta.timezone || 'UTC',
         distanceNm: gcNm,
         eteMinutes: eteMin,
-        demandTag: exp.demandTag,
-        isCargo: Boolean(exp.isCargo),
+        demandTag: forceCargo ? '货运刚需' : exp.demandTag,
+        isCargo: forceCargo || Boolean(exp.isCargo),
         opsRestriction: exp.opsRestriction,
         fifthFreedomStop: exp.fifthFreedomStop,
-        notes: exp.notesZh,
-        existingRoute: catalogDup,
+        notes: forceCargo && !exp.isCargo ? `航空货运干线/旺季包机 · ${exp.cityZh}` : exp.notesZh,
+        existingRoute: forceCargo ? undefined : catalogDup,
       });
     }
   }
 
-  // Separate priority stranded proposals from shuffled regular candidates
+  // Separate priority stranded & (for CARGO division) dedicated cargo hubs first
   const strandedCandidates = candidates.filter((c) => c.source === 'STRANDED');
-  const regularCandidates = deterministicShuffle(
-    candidates.filter((c) => c.source !== 'STRANDED'),
-    options.seedOffset + 17
-  );
+  let regularPool = candidates.filter((c) => c.source !== 'STRANDED');
+  if (division === 'CARGO') {
+    const dedicatedCargo = regularPool.filter((c) =>
+      ['EDDF', 'KIAH', 'KMIA', 'KLAX', 'KJFK', 'ZSPD', 'ZBAA', 'OMDB', 'YSSY', 'EGLL'].includes(
+        c.destIcao
+      )
+    );
+    const otherCargo = regularPool.filter((c) => !dedicatedCargo.includes(c));
+    regularPool = [
+      ...deterministicShuffle(dedicatedCargo, options.seedOffset + 19),
+      ...deterministicShuffle(otherCargo, options.seedOffset + 31),
+    ];
+  } else {
+    regularPool = deterministicShuffle(regularPool, options.seedOffset + 17);
+  }
 
-  // Build diverse batch (prefer varied sources & regions when possible)
   const picked: RawCandidate[] = [];
   const usedDests = new Set<string>();
 
@@ -1138,9 +1573,8 @@ export function generateOccMissions(
     }
   }
 
-  // First pass: diversify by source & occRegion
   const seenBuckets = new Set<string>();
-  for (const c of regularCandidates) {
+  for (const c of regularPool) {
     if (picked.length >= count) break;
     if (usedDests.has(c.destIcao)) continue;
     const divKey = `${c.source}-${c.occRegion}`;
@@ -1150,8 +1584,7 @@ export function generateOccMissions(
       seenBuckets.add(divKey);
     }
   }
-  // Second pass: fill remaining slots up to `count`
-  for (const c of regularCandidates) {
+  for (const c of regularPool) {
     if (picked.length >= count) break;
     if (usedDests.has(c.destIcao)) continue;
     picked.push(c);
@@ -1161,10 +1594,27 @@ export function generateOccMissions(
   const batchUsedFlightNos = new Set<string>();
   const batchUsedRegs = new Set<string>();
 
-  const proposals: OccMissionProposal[] = picked.map((cand, idx) => {
+  const proposals: OccMissionProposal[] = [];
+
+  for (let idx = 0; idx < picked.length; idx += 1) {
+    const cand = picked[idx];
     const destMeta = resolveAirportMeta(cand.destIcao, customAirports);
 
-    // Determine duty mode
+    const recommendedAc =
+      cand.strandedAircraft ||
+      pickRecommendedAircraft(
+        fleet,
+        dispatches,
+        profile,
+        cand.eteMinutes,
+        cand.demandTag,
+        cand.isCargo,
+        batchUsedRegs,
+        ignoreQual
+      );
+    if (!recommendedAc) continue;
+    batchUsedRegs.add(recommendedAc.registration.toUpperCase());
+
     let dutyMode: OccMissionDutyMode;
     let ftlRecommendedDhReason: string | undefined;
 
@@ -1173,7 +1623,7 @@ export function generateOccMissions(
       ftlRecommendedDhReason = `外站 ${cand.destIcao} 滞留飞机接机：去程置位赴外站，休整后主飞返港`;
     } else if (options.dutyMode === 'SMART') {
       const isLongHaul = cand.eteMinutes >= 480;
-      if (isLongHaul && !ftl.isRestedForLongHaul) {
+      if (isLongHaul && !ftl.inDuty && !ftl.isRestedForLongHaul) {
         dutyMode = 'DH_PIC';
         const restStr = ftl.restMinutes !== null ? formatDurationMinutes(ftl.restMinutes) : '0h';
         ftlRecommendedDhReason = `当前已休 ${restStr}（未满 ${Math.round(
@@ -1190,7 +1640,6 @@ export function generateOccMissions(
 
     const { outboundCrewRole, inboundCrewRole } = resolveDutyRoles(dutyMode);
 
-    // Allocate conflict-free flight numbers (Principle 15)
     let outboundFlightNo: string;
     let inboundFlightNo: string;
     if (cand.existingRoute) {
@@ -1198,7 +1647,7 @@ export function generateOccMissions(
       inboundFlightNo = cand.existingRoute.inboundFlightNo;
     } else {
       const safePair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
-        isCargo: cand.isCargo,
+        isCargo: cand.isCargo || isFreighterType(recommendedAc.type),
         seedKey: `${cand.destIcao}-${cand.source}-${options.seedOffset}`,
         extraUsed: batchUsedFlightNos,
       });
@@ -1208,24 +1657,8 @@ export function generateOccMissions(
     batchUsedFlightNos.add(outboundFlightNo);
     batchUsedFlightNos.add(inboundFlightNo);
 
-    // Pick aircraft
-    const recommendedAc =
-      cand.strandedAircraft ||
-      pickRecommendedAircraft(
-        fleet,
-        dispatches,
-        profile,
-        cand.eteMinutes,
-        cand.demandTag,
-        cand.isCargo,
-        batchUsedRegs
-      );
-    if (recommendedAc) {
-      batchUsedRegs.add(recommendedAc.registration.toUpperCase());
-    }
-
     const sched = computeScheduleWithCurfewCheck(
-      ftl.nowIso,
+      scheduleBaseIso,
       cand.destIcao,
       cand.eteMinutes,
       dutyMode,
@@ -1234,7 +1667,16 @@ export function generateOccMissions(
       idx * 45
     );
 
-    return {
+    const corridor = generateCorridorGuidance(homeBase, cand.destIcao, cand.occRegion, customAirports);
+    const loadsheet = computeLoadsheetForMission(
+      recommendedAc.type,
+      cand.eteMinutes,
+      cand.demandTag,
+      `${cand.destIcao}-${outboundFlightNo}-${options.seedOffset}`
+    );
+    const previousLoggedRoute = findLatestLoggedRoute(logs, homeBase, cand.destIcao);
+
+    proposals.push({
       id: `occ-${cand.key}-${options.seedOffset}-${idx}`,
       source: cand.source,
       originIcao: homeBase,
@@ -1252,13 +1694,13 @@ export function generateOccMissions(
       outboundFlightNo,
       inboundFlightNo,
       demandTag: cand.demandTag,
-      isCargo: cand.isCargo,
+      isCargo: cand.isCargo || isFreighterType(recommendedAc.type),
       dutyMode,
       outboundCrewRole,
       inboundCrewRole,
       ftlRecommendedDhReason,
-      recommendedAircraftReg: recommendedAc?.registration || fleet[0]?.registration || 'B-LXS',
-      recommendedAircraftType: recommendedAc?.type || fleet[0]?.type || 'A35K',
+      recommendedAircraftReg: recommendedAc.registration,
+      recommendedAircraftType: recommendedAc.type,
       reportUtc: sched.reportUtc,
       outboundEtdUtc: sched.outboundEtdUtc,
       outboundEtaUtc: sched.outboundEtaUtc,
@@ -1269,18 +1711,22 @@ export function generateOccMissions(
       curfewAdjusted: sched.curfewAdjusted,
       opsRestriction: cand.opsRestriction,
       fifthFreedomStop: cand.fifthFreedomStop,
+      corridorGuidanceZh: corridor.zh,
+      corridorGuidanceEn: corridor.en,
+      loadsheet,
+      previousLoggedRoute,
       notes: cand.notes,
       existingRouteId: cand.existingRoute?.id,
       isNewRoute: !cand.existingRoute,
-    };
-  });
+    });
+  }
 
   return { ftl, proposals };
 }
 
 /**
- * Converts an OCC Mission Proposal into a standard RoutePair (when adding new routes to catalog)
- * and a standard DispatchTask ready for immediate execution.
+ * Converts an OCC Mission Proposal into a standard RoutePair (preserving airport coordinates!)
+ * and a standard DispatchTask with embedded loadsheet, fuel policy & corridor guidance.
  */
 export function buildDispatchFromOccProposal(
   proposal: OccMissionProposal,
@@ -1289,6 +1735,9 @@ export function buildDispatchFromOccProposal(
     aircraftReg: string;
     fleet: Aircraft[];
     airlineIcao?: string;
+    units?: SimbriefUnits;
+    customAirports?: Record<string, AirportMeta>;
+    loadsheet?: OccLoadsheet;
   }
 ): { task: DispatchTask; newRoute?: RoutePair; destAirportMeta?: AirportMeta } {
   const { outboundCrewRole, inboundCrewRole, tripType } = resolveDutyRoles(overrides.dutyMode);
@@ -1298,6 +1747,8 @@ export function buildDispatchFromOccProposal(
   const reg = ac?.registration || overrides.aircraftReg || proposal.recommendedAircraftReg;
   const acType = ac?.type || proposal.recommendedAircraftType;
   const nowIso = new Date().toISOString();
+  const units: SimbriefUnits = overrides.units === 'LBS' ? 'LBS' : 'KGS';
+  const loadsheet = overrides.loadsheet || proposal.loadsheet;
 
   const routeId =
     proposal.existingRouteId ||
@@ -1308,6 +1759,8 @@ export function buildDispatchFromOccProposal(
   const hHigh = Math.floor((proposal.eteMinutes + 15) / 60);
   const mHigh = Math.floor(((proposal.eteMinutes + 15) % 60) / 5) * 5;
   const estFlightTimeDisplay = `${String(hLow).padStart(2, '0')}h${String(mLow).padStart(2, '0')}–${String(hHigh).padStart(2, '0')}h${String(mHigh).padStart(2, '0')}`;
+
+  const resolvedDest = resolveAirportMeta(proposal.destIcao, overrides.customAirports);
 
   const newRoute: RoutePair | undefined = proposal.isNewRoute
     ? {
@@ -1336,15 +1789,21 @@ export function buildDispatchFromOccProposal(
     ? {
         icao: proposal.destIcao,
         iata: proposal.destIata,
+        name: resolvedDest.name,
         city: proposal.cityZh,
+        country: resolvedDest.country,
+        lat: resolvedDest.lat,
+        lon: resolvedDest.lon,
         timezone: proposal.destTimezone,
       }
     : undefined;
 
+  const loadSummary = formatLoadsheetSummary(loadsheet, units, true);
   const remarkLine = [
     `[OCC ${proposal.demandTag}]`,
-    proposal.fifthFreedomStop ? `5th Freedom via ${proposal.fifthFreedomStop}` : '',
-    proposal.notes,
+    loadSummary,
+    proposal.corridorGuidanceZh,
+    proposal.fifthFreedomStop ? `第五航权经停 ${proposal.fifthFreedomStop}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1404,30 +1863,7 @@ export function buildDispatchFromOccProposal(
 }
 
 /**
- * Generates a free public SimBrief OFP pre-fill URL (zero API key required).
- */
-export function buildSimbriefDispatchUrl(params: {
-  airlineIcao: string;
-  flightNo: string;
-  origIcao: string;
-  destIcao: string;
-  aircraftType: string;
-  aircraftReg: string;
-}): string {
-  const fltDigits = params.flightNo.replace(/^[A-Z]+/i, '').trim() || '101';
-  const qs = new URLSearchParams({
-    airline: (params.airlineIcao || 'CPA').toUpperCase(),
-    fltnum: fltDigits,
-    orig: params.origIcao.toUpperCase(),
-    dest: params.destIcao.toUpperCase(),
-    type: params.aircraftType.toUpperCase(),
-    reg: params.aircraftReg.toUpperCase(),
-  });
-  return `https://dispatch.simbrief.com/options/custom?${qs.toString()}`;
-}
-
-/**
- * Zero-cost AI Bridge: exports structured OCC state & filters for pasting into any external AI chat.
+ * Zero-cost AI Bridge: exports structured OCC state, pilot qualifications & filters for pasting into any external AI chat.
  */
 export function buildOccContextForAi(
   profile: PilotProfile,
@@ -1455,17 +1891,30 @@ export function buildOccContextForAi(
     }
   }
 
+  const dutyLine = ftl.activeDuty
+    ? `ACTIVE DUTY: ${ftl.activeDuty.status} ${ftl.activeDuty.flightNo} (${ftl.activeDuty.crewRole}) ${ftl.activeDuty.depIcao}->${ftl.activeDuty.arrIcao} ${
+        ftl.activeDuty.progressPct !== undefined ? `${ftl.activeDuty.progressPct}%` : ''
+      } | Next available after ${ftl.activeDuty.finalEtaUtc}`
+    : `Rest Since Last PIC: ${
+        ftl.restMinutes !== null ? formatDurationMinutes(ftl.restMinutes) : 'Full Rest'
+      }`;
+
+  const qualLine = `Pilot Qualification: Division=${profile.pilotDivision || 'ALL'}, TypeRatings=${
+    profile.typeRatings && profile.typeRatings.length > 0 ? profile.typeRatings.join('/') : 'ALL'
+  }, Units=${profile.simbriefUnits || 'KGS'}`;
+
+  const baseForExample = ftl.activeDuty ? ftl.activeDuty.finalEtaUtc : ftl.nowIso;
+
   const lines = [
     `[MyEFB OCC Dispatch Context]`,
     `SimNow (UTC): ${ftl.nowIso}`,
     `Airline / Hub: ${profile.airlineName} (${profile.airlineIcao} / ${profile.callsignPrefix}) @ ${homeBase}`,
+    qualLine,
+    dutyLine,
     `Last PIC Flight: ${
       ftl.lastPicLog
         ? `${ftl.lastPicLog.flightNo} ${ftl.lastPicLog.depIcao}->${ftl.lastPicLog.arrIcao} (${ftl.lastPicLog.aircraftReg}, ATA ${ftl.lastPicLog.ataUtc})`
-        : 'None (fully rested)'
-    }`,
-    `Rest Since Last PIC: ${
-      ftl.restMinutes !== null ? formatDurationMinutes(ftl.restMinutes) : 'Full Rest'
+        : 'None'
     } | FTL Standard: ${ftl.standard}`,
     `Rolling PIC Hours: 7d ${formatDurationMinutes(ftl.rolling7dMinutes)} | 28d ${formatDurationMinutes(
       ftl.rolling28dMinutes
@@ -1482,10 +1931,12 @@ export function buildOccContextForAi(
     }`,
     `Requested Filters: Duration=${filters.durationBucket}h (${filters.timeMetric}), Regions=${
       filters.regions.length > 0 ? filters.regions.join('/') : 'ALL'
-    }, Source=${filters.source}, DutyMode=${filters.dutyMode}`,
+    }, Source=${filters.source}, DutyMode=${filters.dutyMode}, IgnoreQualification=${Boolean(
+      filters.ignoreQualification
+    )}`,
     `Rule: Flight numbers MUST follow odd-outbound/even-inbound regional rules and MUST NOT conflict with real-world ${profile.callsignPrefix} mainline flight numbers.`,
     `Reply with JSON for MyEFB import: {"destIcao":"PHNL","city":"檀香山","outboundFlightNo":"CX809","inboundFlightNo":"CX808","aircraftReg":"B-LXS","dutyMode":"PIC_PIC","etdUtc":"${roundUpToNext15MinUtc(
-      ftl.nowIso,
+      baseForExample,
       90
     )}","turnaroundMinutes":1440,"demandTag":"旅游旺季加班","notes":"太平洋休闲线"}`,
   ];
@@ -1499,16 +1950,13 @@ export interface ParsedAiMissionResult {
   error?: string;
 }
 
-/**
- * Parses a compact JSON dispatch mission pasted from an external AI chat and validates it
- * against `flightNumberGuard` (UX Principle 15).
- */
 export function parseAiMissionJson(
   rawText: string,
   profile: PilotProfile,
   routes: RoutePair[],
   fleet: Aircraft[],
   dispatches: DispatchTask[],
+  logs: FlightLogEntry[],
   customAirports: Record<string, AirportMeta>
 ): ParsedAiMissionResult {
   const cleaned = rawText
@@ -1575,7 +2023,6 @@ export function parseAiMissionJson(
     .trim()
     .toUpperCase();
 
-  // Validate against real-world flight number guard (ignore local duplicate if it matches this exact existingRoute)
   const outWarnings = checkFlightNumberConflicts(outboundFlightNo, routes, existingRoute?.id);
   const inWarnings = checkFlightNumberConflicts(inboundFlightNo, routes, existingRoute?.id);
   const warnings = [...outWarnings];
@@ -1588,12 +2035,13 @@ export function parseAiMissionJson(
   const requestedReg = String(parsed.aircraftReg || '').trim().toUpperCase();
   const matchedAc =
     fleet.find((a) => a.registration.toUpperCase() === requestedReg) ||
-    pickRecommendedAircraft(fleet, dispatches, profile, eteMinutes, '日常客运刚需', false, new Set());
+    pickRecommendedAircraft(fleet, dispatches, profile, eteMinutes, '日常客运刚需', false, new Set(), true);
 
   const nowIso = getActiveClockIso(profile);
-  const etdRaw = typeof parsed.etdUtc === 'string' && !Number.isNaN(new Date(parsed.etdUtc).getTime())
-    ? new Date(parsed.etdUtc).toISOString()
-    : roundUpToNext15MinUtc(nowIso, 90);
+  const etdRaw =
+    typeof parsed.etdUtc === 'string' && !Number.isNaN(new Date(parsed.etdUtc).getTime())
+      ? new Date(parsed.etdUtc).toISOString()
+      : roundUpToNext15MinUtc(nowIso, 90);
   const outboundEtaUtc = addMinutesUtc(etdRaw, eteMinutes);
   const turnaroundMinutes =
     Number(parsed.turnaroundMinutes) >= 45
@@ -1607,6 +2055,11 @@ export function parseAiMissionJson(
   const cityZh = String(parsed.city || existingRoute?.city || destMeta.city || destIcao).trim();
   const catalogRegion: Region = existingRoute?.region || '自定义';
   const occRegion = mapCatalogRegionToOccRegion(catalogRegion, destIcao);
+  const demandTag = (String(parsed.demandTag || '商旅会议加密') as DemandTag);
+  const acType = matchedAc?.type || String(parsed.aircraftType || 'A35K');
+  const corridor = generateCorridorGuidance(homeBase, destIcao, occRegion, customAirports);
+  const loadsheet = computeLoadsheetForMission(acType, eteMinutes, demandTag, `ai-${destIcao}-${outboundFlightNo}`);
+  const previousLoggedRoute = findLatestLoggedRoute(logs, homeBase, destIcao);
 
   const proposal: OccMissionProposal = {
     id: `occ-ai-${destIcao}-${Date.now()}`,
@@ -1625,13 +2078,13 @@ export function parseAiMissionJson(
     blockMinutes: eteMinutes + 30,
     outboundFlightNo,
     inboundFlightNo,
-    demandTag: (String(parsed.demandTag || '商旅会议加密') as DemandTag),
-    isCargo: (matchedAc?.type || '').toUpperCase().endsWith('F'),
+    demandTag,
+    isCargo: isFreighterType(acType),
     dutyMode,
     outboundCrewRole,
     inboundCrewRole,
     recommendedAircraftReg: matchedAc?.registration || requestedReg || 'B-LXS',
-    recommendedAircraftType: matchedAc?.type || String(parsed.aircraftType || 'A35K'),
+    recommendedAircraftType: acType,
     reportUtc: addMinutesUtc(etdRaw, -75),
     outboundEtdUtc: etdRaw,
     outboundEtaUtc,
@@ -1641,6 +2094,10 @@ export function parseAiMissionJson(
     fdpMinutes: eteMinutes >= 360 ? 75 + eteMinutes + 30 : 75 + (eteMinutes + 30) * 2 + turnaroundMinutes,
     curfewAdjusted: false,
     opsRestriction: typeof parsed.opsRestriction === 'string' ? parsed.opsRestriction : existingRoute?.opsRestriction,
+    corridorGuidanceZh: corridor.zh,
+    corridorGuidanceEn: corridor.en,
+    loadsheet,
+    previousLoggedRoute,
     notes: String(parsed.notes || 'AI 协同排班导入任务').trim(),
     existingRouteId: existingRoute?.id,
     isNewRoute: !existingRoute,

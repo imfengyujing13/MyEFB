@@ -19,26 +19,33 @@ export function lookupGlobalAirport(
   customAirports?: Record<string, AirportMeta>
 ): AirportMeta {
   const key = icao.trim().toUpperCase();
-  if (customAirports?.[key]) return customAirports[key];
-
+  const customHit = customAirports?.[key];
   const globalHit = GLOBAL_MAP[key];
   const builtinHit = BUILTIN_AIRPORTS[key];
 
-  if (globalHit) {
+  if (customHit || globalHit || builtinHit) {
+    // Always preserve lat/lon/country/name from globalAirports.json even if a customAirport entry omitted coords
+    const customLat =
+      typeof customHit?.lat === 'number' && Number.isFinite(customHit.lat)
+        ? customHit.lat
+        : undefined;
+    const customLon =
+      typeof customHit?.lon === 'number' && Number.isFinite(customHit.lon)
+        ? customHit.lon
+        : undefined;
+
     return {
       icao: key,
-      iata: globalHit.iata || builtinHit?.iata || key.slice(1),
-      name: globalHit.name,
-      // Prefer Chinese city name from BUILTIN_AIRPORTS if available, else English city
-      city: builtinHit?.city || globalHit.city || key,
-      country: globalHit.country,
-      lat: globalHit.lat,
-      lon: globalHit.lon,
-      timezone: builtinHit?.timezone || globalHit.tz || 'UTC',
+      iata: customHit?.iata || globalHit?.iata || builtinHit?.iata || key.slice(1),
+      name: customHit?.name || globalHit?.name || builtinHit?.name,
+      // Prefer custom city, then Chinese city name from BUILTIN_AIRPORTS, else English city
+      city: customHit?.city || builtinHit?.city || globalHit?.city || key,
+      country: customHit?.country || globalHit?.country || builtinHit?.country,
+      lat: customLat ?? globalHit?.lat ?? builtinHit?.lat,
+      lon: customLon ?? globalHit?.lon ?? builtinHit?.lon,
+      timezone: customHit?.timezone || builtinHit?.timezone || globalHit?.tz || 'UTC',
     };
   }
-
-  if (builtinHit) return builtinHit;
 
   return {
     icao: key,

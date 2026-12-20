@@ -1,16 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Bot,
   Briefcase,
   Check,
-  ChevronDown,
-  ChevronRight,
   Clock,
+  Compass,
   Copy,
   Dices,
   ExternalLink,
+  Package,
   Plane,
+  Radio,
   Send,
   ShieldCheck,
   Sparkles,
@@ -24,17 +26,23 @@ import {
   FlightLogEntry,
   PilotProfile,
   RoutePair,
+  SimbriefUnits,
 } from '../types/efb';
+import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
 import {
   buildDispatchFromOccProposal,
   buildOccContextForAi,
   buildSimbriefDispatchUrl,
+  computeLoadsheetForMission,
   DurationBucket,
   DutyModeFilter,
+  formatLoadsheetSummary,
   FtlStandard,
   generateOccMissions,
+  getQualifiedFleetPool,
   OCC_DURATION_BUCKETS,
   OCC_REGIONS,
+  OccLoadsheet,
   OccMissionDutyMode,
   OccMissionProposal,
   OccRegion,
@@ -99,6 +107,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
+  const simbriefUnits: SimbriefUnits = profile.simbriefUnits === 'LBS' ? 'LBS' : 'KGS';
 
   // Filters
   const [standard, setStandard] = useState<FtlStandard>('STRICT');
@@ -107,15 +116,17 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [selectedRegions, setSelectedRegions] = useState<OccRegion[]>([]);
   const [sourceFilter, setSourceFilter] = useState<RouteSourceFilter>('ALL');
   const [dutyFilter, setDutyFilter] = useState<DutyModeFilter>('SMART');
+  const [ignoreQualification, setIgnoreQualification] = useState<boolean>(false);
   const [seedOffset, setSeedOffset] = useState<number>(0);
 
   // Per-card user overrides
   const [cardDutyOverrides, setCardDutyOverrides] = useState<Record<string, OccMissionDutyMode>>({});
   const [cardRegOverrides, setCardRegOverrides] = useState<Record<string, string>>({});
   const [cardSaveRoute, setCardSaveRoute] = useState<Record<string, boolean>>({});
+  const [cardIncludePrevRoute, setCardIncludePrevRoute] = useState<Record<string, boolean>>({});
 
-  // Zero-cost AI bridge states (default collapsed per UX Principle 14)
-  const [aiBridgeOpen, setAiBridgeOpen] = useState<boolean>(false);
+  // Elevated Zero-cost AI bridge states (top toolbar 1-click access, paste panel toggled cleanly inline)
+  const [aiPasteOpen, setAiPasteOpen] = useState<boolean>(false);
   const [copiedAiCtx, setCopiedAiCtx] = useState<boolean>(false);
   const [aiJsonInput, setAiJsonInput] = useState<string>('');
   const [aiParsedResult, setAiParsedResult] = useState<ParsedAiMissionResult | null>(null);
@@ -130,8 +141,18 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       source: sourceFilter,
       dutyMode: dutyFilter,
       seedOffset,
+      ignoreQualification,
     }),
-    [standard, durationBucket, timeMetric, selectedRegions, sourceFilter, dutyFilter, seedOffset]
+    [
+      standard,
+      durationBucket,
+      timeMetric,
+      selectedRegions,
+      sourceFilter,
+      dutyFilter,
+      seedOffset,
+      ignoreQualification,
+    ]
   );
 
   const { ftl, proposals } = useMemo(
@@ -149,16 +170,28 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     [profile, routes, fleet, dispatches, logs, customAirports, filterOptions]
   );
 
-  const sortedFleetForSelect = useMemo(() => {
+  const selectableFleet = useMemo(() => {
+    const basePool = getQualifiedFleetPool(fleet, profile, ignoreQualification);
+    const pool = basePool.length > 0 ? basePool : fleet;
     const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
-    return [...fleet].sort((a, b) => {
+    return [...pool].sort((a, b) => {
       const aHome = a.currentLocation.toUpperCase() === homeBase ? 0 : 1;
       const bHome = b.currentLocation.toUpperCase() === homeBase ? 0 : 1;
       if (aHome !== bHome) return aHome - bHome;
       if (a.type !== b.type) return a.type.localeCompare(b.type);
       return a.registration.localeCompare(b.registration);
     });
-  }, [fleet, profile.homeBase]);
+  }, [fleet, profile, ignoreQualification]);
+
+  const qualificationSummaryTag = useMemo(() => {
+    const div = profile.pilotDivision || 'ALL';
+    const ratings = profile.typeRatings || [];
+    if (div === 'ALL' && ratings.length === 0) return null;
+    const parts: string[] = [];
+    if (div !== 'ALL') parts.push(div);
+    if (ratings.length > 0) parts.push(ratings.slice(0, 3).join('/'));
+    return parts.join(' · ');
+  }, [profile.pilotDivision, profile.typeRatings]);
 
   const toggleRegion = (reg: OccRegion) => {
     setSelectedRegions((prev) =>
@@ -173,7 +206,6 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       setCopiedAiCtx(true);
       window.setTimeout(() => setCopiedAiCtx(false), 2000);
     } catch {
-      // Fallback copy
       const ta = document.createElement('textarea');
       ta.value = text;
       document.body.appendChild(ta);
@@ -192,6 +224,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       routes,
       fleet,
       dispatches,
+      logs,
       customAirports
     );
     setAiParsedResult(res);
@@ -201,13 +234,17 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     proposal: OccMissionProposal,
     dutyMode: OccMissionDutyMode,
     aircraftReg: string,
-    shouldSaveNewRoute: boolean
+    shouldSaveNewRoute: boolean,
+    loadsheetOverride?: OccLoadsheet
   ) => {
     const built = buildDispatchFromOccProposal(proposal, {
       dutyMode,
       aircraftReg,
       fleet,
       airlineIcao: profile.airlineIcao,
+      units: simbriefUnits,
+      customAirports,
+      loadsheet: loadsheetOverride,
     });
     onAcceptMission(
       built.task,
@@ -218,7 +255,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   };
 
   const formatShort24hTime = (iso: string, icao: string) => {
-    const utcStr = formatUtcZulu(iso); // DD MMM HH:MMZ
+    const utcStr = formatUtcZulu(iso);
     const local = getAirportLocalParts(new Date(iso), icao, customAirports);
     return {
       utc: utcStr,
@@ -281,36 +318,72 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {/* 1. Compact FTL Status Strip */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5">
+          {/* 1. Compact Active Duty / FTL Status Strip */}
           <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3 sm:p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-                <div className="flex items-center gap-1.5">
-                  <ShieldCheck
-                    className={`w-4 h-4 ${
-                      ftl.isRestedForLongHaul ? 'text-emerald-400' : 'text-amber-400'
-                    }`}
-                  />
-                  <span className="text-slate-400">{t.occ.restElapsedLabel}:</span>
-                  <span
-                    className={`font-mono font-bold ${
-                      ftl.isRestedForLongHaul ? 'text-emerald-300' : 'text-amber-300'
-                    }`}
-                  >
-                    {ftl.restMinutes !== null
-                      ? formatDurationMinutes(ftl.restMinutes)
-                      : t.occ.fullRest}
-                  </span>
-                </div>
-
-                {ftl.lastPicLog && (
-                  <div className="text-[11px] text-slate-400 font-mono">
-                    {t.occ.lastPicLabel}:{' '}
-                    <span className="text-slate-200">
-                      {ftl.lastPicLog.flightNo} ({ftl.lastPicLog.depIcao}→{ftl.lastPicLog.arrIcao})
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-xs">
+                {ftl.inDuty && ftl.activeDuty ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg font-mono font-bold border ${
+                        ftl.activeDuty.status === 'TURNAROUND'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                          : ftl.activeDuty.crewRole === 'DEADHEAD'
+                          ? 'bg-violet-500/15 text-violet-300 border-violet-500/40'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      }`}
+                    >
+                      <Radio className="w-3.5 h-3.5 animate-pulse" />
+                      {ftl.activeDuty.status === 'TURNAROUND' ? (
+                        <span>
+                          {t.occ.inDutyTurnaround}: @{ftl.activeDuty.parkedIcao || ftl.activeDuty.depIcao} ·{' '}
+                          {ftl.activeDuty.flightNo}
+                        </span>
+                      ) : (
+                        <span>
+                          {t.occ.inDutyAirborne}: {ftl.activeDuty.flightNo}
+                          {ftl.activeDuty.crewRole === 'DEADHEAD' ? ' (DH)' : ''}{' '}
+                          {ftl.activeDuty.depIcao}→{ftl.activeDuty.arrIcao}
+                          {ftl.activeDuty.progressPct !== undefined
+                            ? ` · ${ftl.activeDuty.progressPct}%`
+                            : ''}
+                          {ftl.activeDuty.etaUtc
+                            ? ` · ${t.occ.inDutyEtaSuffix} ${formatUtcHhMmZ(ftl.activeDuty.etaUtc)}`
+                            : ''}
+                        </span>
+                      )}
                     </span>
                   </div>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <ShieldCheck
+                        className={`w-4 h-4 ${
+                          ftl.isRestedForLongHaul ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      />
+                      <span className="text-slate-400">{t.occ.restElapsedLabel}:</span>
+                      <span
+                        className={`font-mono font-bold ${
+                          ftl.isRestedForLongHaul ? 'text-emerald-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {ftl.restMinutes !== null
+                          ? formatDurationMinutes(ftl.restMinutes)
+                          : t.occ.fullRest}
+                      </span>
+                    </div>
+
+                    {ftl.lastPicLog && (
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        {t.occ.lastPicLabel}:{' '}
+                        <span className="text-slate-200">
+                          {ftl.lastPicLog.flightNo} ({ftl.lastPicLog.depIcao}→{ftl.lastPicLog.arrIcao})
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="flex items-center gap-2 text-[11px] font-mono">
@@ -358,6 +431,15 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               </div>
             </div>
 
+            {ftl.inDuty && ftl.activeDuty && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                <span>• {t.occ.inDutyShiftedHint}</span>
+                {ftl.activeDuty.isDeadheadOutbound && (
+                  <span className="text-violet-300">• {t.occ.inDutyDhHint}</span>
+                )}
+              </div>
+            )}
+
             {/* 28d Rolling Progress Bar */}
             <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
               <div
@@ -389,8 +471,200 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
             )}
           </div>
 
-          {/* 2. Filters Section */}
-          <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 sm:p-3.5 space-y-3">
+          {/* 2. Top Elevated Action Toolbar (Reroll + AI Bridge 1-click access + Qualification Toggle) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#111827] border border-slate-800 rounded-xl px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSeedOffset((prev) => prev + 1)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006564]/40 hover:bg-[#006564]/65 border border-[#38BDF8]/40 text-xs font-semibold text-white transition"
+              >
+                <Dices className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>{t.occ.rerollBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyAiContext}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-[#38BDF8] transition"
+              >
+                {copiedAiCtx ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedAiCtx ? t.occ.copiedContext : t.occ.copyContextBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiPasteOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                  aiPasteOpen
+                    ? 'bg-[#38BDF8]/20 text-[#38BDF8] border-[#38BDF8]/50'
+                    : 'bg-[#0B0F19] hover:bg-slate-800 text-slate-200 border-slate-700'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>{t.occ.pasteAiBtnShort}</span>
+              </button>
+            </div>
+
+            {/* 1-Click Pilot Qualification Override Toggle */}
+            <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-700/80 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setIgnoreQualification(false)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition ${
+                  !ignoreQualification
+                    ? 'bg-[#006564] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Award className="w-3 h-3" />
+                <span>{t.occ.qualStrictMode}</span>
+                {qualificationSummaryTag && (
+                  <span className="font-mono text-[10px] opacity-80">
+                    ({qualificationSummaryTag})
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIgnoreQualification(true)}
+                className={`px-2.5 py-1 rounded-md font-medium transition ${
+                  ignoreQualification
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {t.occ.qualUnlockAll}
+              </button>
+            </div>
+          </div>
+
+          {/* Inline AI JSON Paste Drawer (Opens right beneath top toolbar on click) */}
+          {aiPasteOpen && (
+            <div className="rounded-xl bg-[#0B0F19] border border-[#38BDF8]/40 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#38BDF8] flex items-center gap-1.5">
+                  <Bot className="w-4 h-4" />
+                  <span>{t.occ.pasteAiLabel}</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setAiPasteOpen(false)}
+                  className="text-slate-400 hover:text-white p-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="text-[10px] font-mono text-slate-500 break-all">
+                {t.occ.pasteAiHint}
+              </div>
+              <textarea
+                rows={3}
+                value={aiJsonInput}
+                onChange={(e) => {
+                  setAiJsonInput(e.target.value);
+                  if (aiParsedResult) setAiParsedResult(null);
+                }}
+                placeholder='{"destIcao":"PHNL","city":"檀香山","outboundFlightNo":"CX809","inboundFlightNo":"CX808","aircraftReg":"B-LXS","dutyMode":"PIC_PIC"}'
+                className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleParseAiJson}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-white transition"
+                >
+                  {t.occ.parseAiBtn}
+                </button>
+              </div>
+
+              {aiParsedResult?.error && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-300">
+                  {aiParsedResult.error}
+                </div>
+              )}
+
+              {aiParsedResult?.proposal && (
+                <div className="rounded-xl bg-[#111827] border border-slate-700 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                    <span className="text-white font-bold">
+                      {aiParsedResult.proposal.originIcao} ↔ {aiParsedResult.proposal.destIcao} (
+                      {aiParsedResult.proposal.cityZh})
+                    </span>
+                    <span className="text-[#38BDF8]">
+                      {aiParsedResult.proposal.outboundFlightNo} /{' '}
+                      {aiParsedResult.proposal.inboundFlightNo} ·{' '}
+                      {aiParsedResult.proposal.recommendedAircraftReg} (
+                      {aiParsedResult.proposal.recommendedAircraftType})
+                    </span>
+                  </div>
+
+                  {aiParsedResult.warnings.length > 0 && (
+                    <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-2.5 py-2 space-y-1">
+                      {aiParsedResult.warnings.map((w) => (
+                        <div
+                          key={`${w.flightNo}-${w.kind}`}
+                          className="flex items-start gap-1.5 text-[11px] text-amber-300"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>
+                            {w.kind === 'real_world' && w.realWorld
+                              ? isZh
+                                ? `${w.flightNo} 与现实${w.realWorld.airlineZh}${w.realWorld.routeZh}正班冲突${
+                                    w.suggestedAlt ? `，建议改用 ${w.suggestedAlt}` : ''
+                                  }`
+                                : `${w.flightNo} conflicts with real-world ${w.realWorld.airlineEn} ${w.realWorld.routeEn}${
+                                    w.suggestedAlt ? `; consider ${w.suggestedAlt}` : ''
+                                  }`
+                              : isZh
+                              ? `${w.flightNo} 与本地航线库已有航线（${w.duplicateRoute?.destIcao}）重号`
+                              : `${w.flightNo} duplicates local route (${w.duplicateRoute?.destIcao})`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {aiParsedResult.proposal.isNewRoute && (
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={aiSaveRoute}
+                          onChange={(e) => setAiSaveRoute(e.target.checked)}
+                          className="rounded border-slate-600 bg-[#0B0F19]"
+                        />
+                        <span>{t.occ.saveToCatalogLabel}</span>
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!aiParsedResult.proposal) return;
+                        handleDispatchProposal(
+                          aiParsedResult.proposal,
+                          aiParsedResult.proposal.dutyMode,
+                          aiParsedResult.proposal.recommendedAircraftReg,
+                          aiParsedResult.proposal.isNewRoute && aiSaveRoute
+                        );
+                      }}
+                      className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white transition"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{t.occ.confirmAiImportBtn}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. Filters Section */}
+          <div className="rounded-xl bg-[#111827] border border-slate-800 p-3 sm:p-3.5 space-y-2.5">
             {/* Row A: 6 Exact Duration Buckets + Flight/Block Metric Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -473,45 +747,34 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               })}
             </div>
 
-            {/* Row C: Source + Duty Mode + Reroll */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={sourceFilter}
-                  onChange={(e) => setSourceFilter(e.target.value as RouteSourceFilter)}
-                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-                >
-                  <option value="ALL">{t.occ.sourceAll}</option>
-                  <option value="CATALOG">{t.occ.sourceCatalog}</option>
-                  <option value="TYPE_A">{t.occ.sourceTypeA}</option>
-                  <option value="TYPE_B">{t.occ.sourceTypeB}</option>
-                </select>
-
-                <select
-                  value={dutyFilter}
-                  onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
-                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-                >
-                  <option value="SMART">{t.occ.dutySmart}</option>
-                  <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
-                  <option value="DH_PIC">{t.occ.dutyDhPic}</option>
-                  <option value="PIC_DH">{t.occ.dutyPicDh}</option>
-                  <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
-                </select>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSeedOffset((prev) => prev + 1)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-xs font-medium text-[#38BDF8] transition"
+            {/* Row C: Source + Duty Mode */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as RouteSourceFilter)}
+                className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
               >
-                <Dices className="w-3.5 h-3.5" />
-                <span>{t.occ.rerollBtn}</span>
-              </button>
+                <option value="ALL">{t.occ.sourceAll}</option>
+                <option value="CATALOG">{t.occ.sourceCatalog}</option>
+                <option value="TYPE_A">{t.occ.sourceTypeA}</option>
+                <option value="TYPE_B">{t.occ.sourceTypeB}</option>
+              </select>
+
+              <select
+                value={dutyFilter}
+                onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
+                className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+              >
+                <option value="SMART">{t.occ.dutySmart}</option>
+                <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
+                <option value="DH_PIC">{t.occ.dutyDhPic}</option>
+                <option value="PIC_DH">{t.occ.dutyPicDh}</option>
+                <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
+              </select>
             </div>
           </div>
 
-          {/* 3. Mission Proposal Cards */}
+          {/* 4. Mission Proposal Cards */}
           {proposals.length === 0 ? (
             <div className="rounded-xl bg-[#111827] border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
               {t.occ.noProposals}
@@ -522,12 +785,23 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                 const effectiveDuty: OccMissionDutyMode = cardDutyOverrides[p.id] || p.dutyMode;
                 const effectiveReg: string = cardRegOverrides[p.id] || p.recommendedAircraftReg;
                 const shouldSaveRoute = cardSaveRoute[p.id] ?? true;
+                const includePrevRoute = cardIncludePrevRoute[p.id] ?? false;
+
                 const selectedAc = fleet.find(
                   (a) => a.registration.toUpperCase() === effectiveReg.toUpperCase()
                 );
                 const effectiveType = selectedAc?.type || p.recommendedAircraftType;
-                const srcBadge = getSourceBadge(p.source);
+                const effectiveLoadsheet =
+                  effectiveType !== p.recommendedAircraftType
+                    ? computeLoadsheetForMission(
+                        effectiveType,
+                        p.eteMinutes,
+                        p.demandTag,
+                        `${p.destIcao}-${p.outboundFlightNo}-${effectiveType}`
+                      )
+                    : p.loadsheet;
 
+                const srcBadge = getSourceBadge(p.source);
                 const outEtdFmt = formatShort24hTime(p.outboundEtdUtc, p.originIcao);
                 const outEtaFmt = formatShort24hTime(p.outboundEtaUtc, p.destIcao);
                 const inEtdFmt = formatShort24hTime(p.inboundEtdUtc, p.destIcao);
@@ -535,13 +809,26 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                 const repFmt = formatUtcZulu(p.reportUtc);
                 const isRoundTrip = effectiveDuty !== 'ONE_WAY_PIC';
 
-                const simbriefUrl = buildSimbriefDispatchUrl({
+                const simbriefRes = buildSimbriefDispatchUrl({
                   airlineIcao: profile.airlineIcao || 'CPA',
                   flightNo: p.outboundFlightNo,
                   origIcao: p.originIcao,
                   destIcao: p.destIcao,
                   aircraftType: effectiveType,
                   aircraftReg: effectiveReg,
+                  aircraftAirframeId: selectedAc?.simbriefAirframeId,
+                  airframesByType: profile.simbriefAirframesByType,
+                  units: simbriefUnits,
+                  pax: effectiveLoadsheet.paxCount,
+                  cargoKg: effectiveLoadsheet.cargoKg,
+                  costIndex: effectiveLoadsheet.costIndex,
+                  extraFuelMin: effectiveLoadsheet.extraFuelMin,
+                  extraFuelLabel: effectiveLoadsheet.extraFuelSimbriefLabel,
+                  etdUtc: p.outboundEtdUtc,
+                  routeString:
+                    includePrevRoute && p.previousLoggedRoute
+                      ? p.previousLoggedRoute.routeString
+                      : undefined,
                 });
 
                 return (
@@ -606,7 +893,21 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         </div>
                       </div>
 
-                      {/* Special Advisories (FTL DH Recommendation / 5th Freedom / Curfew) */}
+                      {/* Commercial Loadsheet & Fuel Policy Instrumentation Line */}
+                      <div className="rounded-lg bg-emerald-500/8 border border-emerald-500/25 px-3 py-1.5 flex items-center gap-1.5 text-[11px] font-mono text-emerald-200">
+                        <Package className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="truncate">
+                          {formatLoadsheetSummary(effectiveLoadsheet, simbriefUnits, isZh)}
+                        </span>
+                      </div>
+
+                      {/* 1-Line Route Corridor Advisory */}
+                      <div className="flex items-start gap-1.5 text-[11px] text-slate-400 px-0.5">
+                        <Compass className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 mt-0.5" />
+                        <span>{isZh ? p.corridorGuidanceZh : p.corridorGuidanceEn}</span>
+                      </div>
+
+                      {/* Special Advisories */}
                       {(p.ftlRecommendedDhReason ||
                         p.fifthFreedomStop ||
                         p.curfewAdjusted ||
@@ -711,7 +1012,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                             }
                             className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 pl-8 pr-2 text-xs font-mono text-slate-100"
                           >
-                            {sortedFleetForSelect.map((ac) => (
+                            {selectableFleet.map((ac) => (
                               <option key={ac.registration} value={ac.registration}>
                                 {ac.registration} · {ac.type} (
                                 {ac.totalMinutes === 0
@@ -725,207 +1026,86 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         </div>
                       </div>
 
-                      {p.isNewRoute && (
-                        <label className="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
-                          <input
-                            type="checkbox"
-                            checked={shouldSaveRoute}
-                            onChange={(e) =>
-                              setCardSaveRoute((prev) => ({
-                                ...prev,
-                                [p.id]: e.target.checked,
-                              }))
-                            }
-                            className="rounded border-slate-600 bg-[#0B0F19] text-[#006564] focus:ring-0"
-                          />
-                          <span>{t.occ.saveToCatalogLabel}</span>
-                        </label>
-                      )}
+                      {/* Optional Checkboxes: Save New Route & Optional Previous Flown Route */}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                        {p.isNewRoute && (
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={shouldSaveRoute}
+                              onChange={(e) =>
+                                setCardSaveRoute((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.checked,
+                                }))
+                              }
+                              className="rounded border-slate-600 bg-[#0B0F19] text-[#006564] focus:ring-0"
+                            />
+                            <span>{t.occ.saveToCatalogLabel}</span>
+                          </label>
+                        )}
+                        {p.previousLoggedRoute && (
+                          <label className="inline-flex items-center gap-1.5 text-[11px] text-sky-300 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={includePrevRoute}
+                              onChange={(e) =>
+                                setCardIncludePrevRoute((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.checked,
+                                }))
+                              }
+                              className="rounded border-slate-600 bg-[#0B0F19] text-[#38BDF8] focus:ring-0"
+                            />
+                            <span>
+                              {t.occ.includePrevRouteLabel} ({p.previousLoggedRoute.flightNo} ·{' '}
+                              {p.previousLoggedRoute.airacCycle})
+                            </span>
+                          </label>
+                        )}
+                      </div>
                     </div>
 
-                    {/* Action Buttons */}
-                    <div className="pt-2 border-t border-slate-800 flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleDispatchProposal(
-                            p,
-                            effectiveDuty,
-                            effectiveReg,
-                            p.isNewRoute && shouldSaveRoute
-                          )
-                        }
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{t.occ.acceptDispatchBtn}</span>
-                      </button>
-                      <a
-                        href={simbriefUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
-                        <span>{t.occ.openSimbriefBtn}</span>
-                      </a>
+                    {/* Action Buttons + Airframe Fallback Advisory */}
+                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDispatchProposal(
+                              p,
+                              effectiveDuty,
+                              effectiveReg,
+                              p.isNewRoute && shouldSaveRoute,
+                              effectiveLoadsheet
+                            )
+                          }
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>{t.occ.acceptDispatchBtn}</span>
+                        </button>
+                        <a
+                          href={simbriefRes.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
+                          <span>{t.occ.openSimbriefBtn}</span>
+                        </a>
+                      </div>
+                      {!simbriefRes.usedCustomAirframe && (
+                        <div className="text-[10px] text-slate-500 leading-tight">
+                          {t.occ.airframeFallbackHint}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
-
-          {/* 4. Zero-Cost AI Collaboration Bridge (Default Collapsed) */}
-          <div className="rounded-xl bg-[#0B0F19] border border-slate-800 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setAiBridgeOpen((v) => !v)}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs text-slate-300 hover:bg-slate-800/40 transition"
-            >
-              <span className="inline-flex items-center gap-2 font-medium">
-                {aiBridgeOpen ? (
-                  <ChevronDown className="w-4 h-4 text-[#38BDF8]" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                )}
-                <Bot className="w-4 h-4 text-[#38BDF8]" />
-                <span>{t.occ.aiBridgeToggle}</span>
-              </span>
-              <span className="text-[10px] font-mono text-slate-500">FREE · ZERO API</span>
-            </button>
-
-            {aiBridgeOpen && (
-              <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCopyAiContext}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-[#38BDF8] transition"
-                  >
-                    {copiedAiCtx ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>{copiedAiCtx ? t.occ.copiedContext : t.occ.copyContextBtn}</span>
-                  </button>
-                  <span className="text-[11px] text-slate-500">
-                    {isZh
-                      ? '粘贴到任意免费 AI 对话生成派单后，将 JSON 贴回下方导入'
-                      : 'Paste into any AI chat, then paste returned JSON below to import'}
-                  </span>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-[11px] font-medium text-slate-300">
-                    {t.occ.pasteAiLabel}
-                  </label>
-                  <div className="text-[10px] font-mono text-slate-500 break-all">
-                    {t.occ.pasteAiHint}
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={aiJsonInput}
-                    onChange={(e) => {
-                      setAiJsonInput(e.target.value);
-                      if (aiParsedResult) setAiParsedResult(null);
-                    }}
-                    placeholder='{"destIcao":"PHNL","city":"檀香山","outboundFlightNo":"CX809","inboundFlightNo":"CX808","aircraftReg":"B-LXS","dutyMode":"PIC_PIC"}'
-                    className="w-full rounded-lg bg-[#111827] border border-slate-700 px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleParseAiJson}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-white transition"
-                    >
-                      {t.occ.parseAiBtn}
-                    </button>
-                  </div>
-                </div>
-
-                {aiParsedResult?.error && (
-                  <div className="rounded-lg bg-rose-500/10 border border-rose-500/35 px-3 py-2 text-xs text-rose-300">
-                    {aiParsedResult.error}
-                  </div>
-                )}
-
-                {aiParsedResult?.proposal && (
-                  <div className="rounded-xl bg-[#111827] border border-slate-700 p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-                      <span className="text-white font-bold">
-                        {aiParsedResult.proposal.originIcao} ↔ {aiParsedResult.proposal.destIcao} (
-                        {aiParsedResult.proposal.cityZh})
-                      </span>
-                      <span className="text-[#38BDF8]">
-                        {aiParsedResult.proposal.outboundFlightNo} /{' '}
-                        {aiParsedResult.proposal.inboundFlightNo} ·{' '}
-                        {aiParsedResult.proposal.recommendedAircraftReg} (
-                        {aiParsedResult.proposal.recommendedAircraftType})
-                      </span>
-                    </div>
-
-                    {aiParsedResult.warnings.length > 0 && (
-                      <div className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-2.5 py-2 space-y-1">
-                        {aiParsedResult.warnings.map((w) => (
-                          <div
-                            key={`${w.flightNo}-${w.kind}`}
-                            className="flex items-start gap-1.5 text-[11px] text-amber-300"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                            <span>
-                              {w.kind === 'real_world' && w.realWorld
-                                ? isZh
-                                  ? `${w.flightNo} 与现实${w.realWorld.airlineZh}${w.realWorld.routeZh}正班冲突${
-                                      w.suggestedAlt ? `，建议改用 ${w.suggestedAlt}` : ''
-                                    }`
-                                  : `${w.flightNo} conflicts with real-world ${w.realWorld.airlineEn} ${w.realWorld.routeEn}${
-                                      w.suggestedAlt ? `; consider ${w.suggestedAlt}` : ''
-                                    }`
-                                : isZh
-                                ? `${w.flightNo} 与本地航线库已有航线（${w.duplicateRoute?.destIcao}）重号`
-                                : `${w.flightNo} duplicates local route (${w.duplicateRoute?.destIcao})`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      {aiParsedResult.proposal.isNewRoute && (
-                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={aiSaveRoute}
-                            onChange={(e) => setAiSaveRoute(e.target.checked)}
-                            className="rounded border-slate-600 bg-[#0B0F19]"
-                          />
-                          <span>{t.occ.saveToCatalogLabel}</span>
-                        </label>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!aiParsedResult.proposal) return;
-                          handleDispatchProposal(
-                            aiParsedResult.proposal,
-                            aiParsedResult.proposal.dutyMode,
-                            aiParsedResult.proposal.recommendedAircraftReg,
-                            aiParsedResult.proposal.isNewRoute && aiSaveRoute
-                          );
-                        }}
-                        className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white transition"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{t.occ.confirmAiImportBtn}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </div>

@@ -81,6 +81,18 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (!Number.isFinite(profile.realAnchorMs)) profile.realAnchorMs = Date.now();
   if (!Number.isFinite(profile.simRate) || profile.simRate <= 0) profile.simRate = 1;
   if (typeof profile.simPaused !== 'boolean') profile.simPaused = false;
+  if (profile.pilotDivision !== 'PAX' && profile.pilotDivision !== 'CARGO' && profile.pilotDivision !== 'ALL') {
+    profile.pilotDivision = 'ALL';
+  }
+  if (!Array.isArray(profile.typeRatings)) {
+    profile.typeRatings = [];
+  }
+  if (profile.simbriefUnits !== 'KGS' && profile.simbriefUnits !== 'LBS') {
+    profile.simbriefUnits = 'KGS';
+  }
+  if (!profile.simbriefAirframesByType || typeof profile.simbriefAirframesByType !== 'object') {
+    profile.simbriefAirframesByType = {};
+  }
 
   const fleetBase =
     Array.isArray(parsed.fleet) && parsed.fleet.length > 0

@@ -1,5 +1,5 @@
 import type { LocaleCode } from '../i18n/types';
-import type { OfpBriefing } from '../types/efb';
+import type { OfpBriefing, SimbriefUnits } from '../types/efb';
 import { decimateTrackPoints, type ParsedFlightPlan } from '../utils/flightPlanParser';
 
 function strVal(v: unknown): string {
@@ -166,6 +166,20 @@ export function parseSimbriefOfpJson(
     ([k, v]) => k !== 'weightUnit' && v !== undefined && v !== ''
   );
 
+  // Detect custom Saved Airframe Internal ID (e.g. '349674_1661382482154') for automatic learning
+  const aircraftIcaoType = strVal(data?.aircraft?.icaocode).toUpperCase() || undefined;
+  const aircraftReg = strVal(data?.aircraft?.reg).toUpperCase() || undefined;
+  const rawInternalId =
+    strVal(data?.aircraft?.internal_id) ||
+    strVal(data?.params?.airframe) ||
+    strVal(data?.aircraft?.airframe_id);
+  const simbriefAirframeId =
+    rawInternalId &&
+    rawInternalId.toUpperCase() !== (aircraftIcaoType || '') &&
+    rawInternalId.length >= 5
+      ? rawInternalId
+      : undefined;
+
   return {
     format: 'simbrief',
     fileName: `SimBrief (${cleanIdentifier})`,
@@ -186,6 +200,122 @@ export function parseSimbriefOfpJson(
     waypointCount: navlogFixes.length,
     trackPoints: decimateTrackPoints(rawTrack, 48),
     ofpBriefing: hasBriefingData ? briefingCandidate : undefined,
+    simbriefAirframeId,
+    aircraftIcaoType,
+    aircraftReg,
+  };
+}
+
+export interface SimbriefDispatchUrlParams {
+  airlineIcao: string;
+  flightNo: string;
+  origIcao: string;
+  destIcao: string;
+  aircraftType: string;
+  aircraftReg: string;
+  aircraftAirframeId?: string;
+  airframesByType?: Record<string, string>;
+  units?: SimbriefUnits;
+  pax?: number;
+  cargoKg?: number;
+  costIndex?: number;
+  extraFuelMin?: number;
+  extraFuelLabel?: string;
+  etdUtc?: string;
+  /** Omitted by default so SimBrief computes current-AIRAC wind-optimal route; passed only when user opts in */
+  routeString?: string;
+}
+
+export interface SimbriefDispatchUrlResult {
+  url: string;
+  resolvedType: string;
+  usedCustomAirframe: boolean;
+  units: SimbriefUnits;
+  cargoValueParam?: string;
+}
+
+/**
+ * Constructs a verified free public SimBrief custom dispatch URL.
+ * Parameter verification notes:
+ * - `type`: accepts Saved Airframe Internal ID (priority: tail -> type binding -> ICAO type)
+ * - `units`: uppercase 'KGS' | 'LBS'
+ * - `cargo`: metric TONNES when KGS (e.g. 12.4 for 12,400 kg), or THOUSANDS OF POUNDS when LBS
+ * - `cruise=CI` + `civalue`: activates Cost Index profile
+ * - `addedfuel` + `addedfuel_units=min` + optional `addedfuel_label`
+ * - `route`: strictly omitted by default unless user explicitly opts to include a historical route
+ */
+export function buildSimbriefDispatchUrl(
+  params: SimbriefDispatchUrlParams
+): SimbriefDispatchUrlResult {
+  const cleanType = (params.aircraftType || 'A359').trim().toUpperCase();
+  const tailOverride = params.aircraftAirframeId?.trim();
+  const typeBinding = params.airframesByType?.[cleanType]?.trim();
+  const resolvedType = tailOverride || typeBinding || cleanType;
+  const usedCustomAirframe = Boolean(tailOverride || typeBinding);
+
+  const units: SimbriefUnits = params.units === 'LBS' ? 'LBS' : 'KGS';
+  const fltDigits = params.flightNo.replace(/^[A-Z]+/i, '').trim() || '101';
+
+  const qs = new URLSearchParams();
+  qs.set('airline', (params.airlineIcao || 'CPA').trim().toUpperCase());
+  qs.set('fltnum', fltDigits);
+  qs.set('orig', params.origIcao.trim().toUpperCase());
+  qs.set('dest', params.destIcao.trim().toUpperCase());
+  qs.set('type', resolvedType);
+  qs.set('reg', params.aircraftReg.trim().toUpperCase());
+  qs.set('units', units);
+
+  if (typeof params.pax === 'number' && Number.isFinite(params.pax) && params.pax >= 0) {
+    qs.set('pax', String(Math.round(params.pax)));
+  }
+
+  let cargoValueParam: string | undefined;
+  if (typeof params.cargoKg === 'number' && Number.isFinite(params.cargoKg) && params.cargoKg >= 0) {
+    // SimBrief `cargo` expects metric tonnes (KGS) or thousands of pounds (LBS)
+    const converted =
+      units === 'LBS'
+        ? (params.cargoKg * 2.20462262) / 1000
+        : params.cargoKg / 1000;
+    cargoValueParam = converted.toFixed(1);
+    qs.set('cargo', cargoValueParam);
+  }
+
+  if (typeof params.costIndex === 'number' && Number.isFinite(params.costIndex) && params.costIndex > 0) {
+    qs.set('cruise', 'CI');
+    qs.set('civalue', String(Math.round(params.costIndex)));
+  }
+
+  if (
+    typeof params.extraFuelMin === 'number' &&
+    Number.isFinite(params.extraFuelMin) &&
+    params.extraFuelMin > 0
+  ) {
+    qs.set('addedfuel', String(Math.round(params.extraFuelMin)));
+    qs.set('addedfuel_units', 'min');
+    const cleanLabel = (params.extraFuelLabel || '').trim().toUpperCase().replace(/[^A-Z0-9/_-]/g, '');
+    if (cleanLabel) {
+      qs.set('addedfuel_label', cleanLabel.slice(0, 12));
+    }
+  }
+
+  if (params.etdUtc) {
+    const dt = new Date(params.etdUtc);
+    if (!Number.isNaN(dt.getTime())) {
+      qs.set('deph', String(dt.getUTCHours()).padStart(2, '0'));
+      qs.set('depm', String(dt.getUTCMinutes()).padStart(2, '0'));
+    }
+  }
+
+  if (params.routeString && params.routeString.trim()) {
+    qs.set('route', params.routeString.trim());
+  }
+
+  return {
+    url: `https://dispatch.simbrief.com/options/custom?${qs.toString()}`,
+    resolvedType,
+    usedCustomAirframe,
+    units,
+    cargoValueParam,
   };
 }
 

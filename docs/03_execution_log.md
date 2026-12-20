@@ -4,6 +4,48 @@
 
 ---
 
+## [P14 机长资质分部、SimBrief 深度联动、航路三轨协同与地图/OCC 实测 Bug 修复完成] 2026-12-20 18:10 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P14_pilot_qualification_simbrief_deep_sync_and_bugs.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-009`。
+  2. **修复 2 处实测 Bug + 提权 AI 协同按钮**：
+     - **Bug 1（首页地图活跃航迹丢失）**：定位到根本原因为自定义/OCC 新增机场保存至 `customAirports` 时未附带经纬度导致 `lookupGlobalAirport` 提前返回丢失 `lat`/`lon`。已彻底修复 `app/src/data/airportDb.ts` 坐标兜底合并、`RoutesView.tsx` 与 `occScheduler.ts` 经纬度保留，并抽离纯几何模块 `app/src/utils/mapGeometry.ts`；`GlobalRouteMap.tsx` 统一渲染全部 `OUTBOUND` / `INBOUND` 任务（含跨 180° 国际日期变更线 `VHHH → PHNL`、无 `trackPoints` 及 `DEADHEAD`），为 `DEADHEAD` 航段增加柔和青紫分段（`#A78BFA`）与飞机图标 `DH` 标识。
+     - **Bug 2（执飞中 OCC 误显已休息）**：`occScheduler.ts` 新增 `activeDuty` 执勤态检测，存在 `OUTBOUND` / `INBOUND` / `TURNAROUND` 任务时 OCC 顶栏高亮显示「当前执勤中：航班号 · 进度% · 预计落地」或「外站过站停靠中」（不再误显“已休息”），并将预排新任务的 ETD 自动顺延至当前任务最终 `ETA` 之后（去程 `DEADHEAD` 同步给出衔接提示）。
+     - **提权 AI 协同按钮**：将「复制态势给 AI」与「粘贴 AI 派单」移至 `OccDispatchModal.tsx` 顶部显眼工具栏（与「盲盒抽签 / 换一批」并排），点击「粘贴 AI 派单」原地展开精简导入面板，无需下滑到底部。
+  3. **新增「机长资质与执飞分部（Pilot Qualification）」**：
+     - `PilotProfile` 新增可选 `pilotDivision?: 'PAX' | 'CARGO' | 'ALL'` 与 `typeRatings?: string[]`（向下兼容老快照迁移）。
+     - 在 `AirlineHubModal.tsx` 新增「机长资质档案」配置区（客/货/双资质切换 + 动态机队机型签注多选胶囊 + `全选/不限`）。
+     - `occScheduler.ts` 与 `OccDispatchModal.tsx` 默认严格遵守资质与机型航程（`PAX` 排除货机与货运任务、`CARGO` 聚焦货机、窄体机不派发超远程洲际线），并在 OCC 顶部提供一键 **`按机长资质 / 临时全机型放开`** 切换。
+  4. **SimBrief 深度联动（Saved Airframe + KG/LB 单位 + 商业载荷与燃油政策）**：
+     - `PilotProfile` 新增 `simbriefUnits?: 'KGS' | 'LBS'` 与 `simbriefAirframesByType`；`Aircraft` 新增单机覆盖 `simbriefAirframeId`。
+     - `simbriefService.ts` 与 `FlightPlanDropzone.tsx` + `App.tsx` 支持拉取 OFP JSON 时自动识别学习自定义 `aircraft.internal_id` 并轻提示；`AirlineHubModal` 提供折叠式按机型绑定区及 `KG / LB` 切换，`FleetView` 支持单机级 Airframe ID 选填与编辑。
+     - `occScheduler.ts` 按真实机型布局与商业需求生成确定性载荷与燃油政策（`paxCount`、`cargoKg`、`costIndex`、`extraFuelMin` / `extraFuelReason`，支持短途 `TANKERING` 与货机按航程动态配载防超 MTOW），在 OCC 卡片以单行仪表条展示并在接单时自动写入备注。
+     - 经核验 SimBrief 公开 URL 规范，精准实现 `buildSimbriefDispatchUrl`（`cargo` 按吨/千磅精确换算避免 1000 倍错误、`cruise=CI&civalue=...`、`addedfuel_units=min`、`deph`/`depm`、`units=KGS|LBS`，Airframe 三级降级优先级并在回退通用机型时柔和提示）。
+  5. **航路「三轨协同」策略落地**：
+     - 跳转 SimBrief 默认不传 `route=`，交由 SimBrief 按实时 AIRAC 与高空风自动算路。
+     - 为每张 OCC 方案卡生成 1 行实用「航路走廊建议」（含极区 `NORTH REF`、跨太平洋 NOPAC、欧亚偏南走廊、热带对流绕飞等）并在接单时附入备注。
+     - 仅当 `Logbook` 存在同起降历史记录时，在 OCC 卡片提供默认不勾选的 **`带入上次已飞航路`** 复选框，勾选后才拼入 `route=` 参数。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步与 ETA/ATA 边界：首页地图立刻同步显示跨日界线与 `DEADHEAD` 活跃航迹；AI 按钮提权至 OCC 顶栏零滚动触达，粘贴面板按需展开。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：Airframe 机型绑定区在 `AirlineHubModal` 默认折叠，OCC 载荷条与走廊提示紧凑单行，不撑爆 390px 视口。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：OCC 执勤进度、预计落地与顺延窗口严格跟随全局 Sim Clock；`whitespace-nowrap` 防城市与时区断词，标题严格单语。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与零冲突航班号：`DEADHEAD` 仍不计工时，全站严格 24h（`deph`/`depm` 同步 24h UTC），无个人化硬编码，所有新建与 AI 导入航线均经 `flightNumberGuard` 校验。
+- **新增/修改文件列表**：
+  - `docs/prompts/P14_pilot_qualification_simbrief_deep_sync_and_bugs.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/mapGeometry.ts`
+  - `app/src/types/efb.ts`, `app/src/data/airportDb.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`, `app/src/utils/flightPlanParser.ts`, `app/src/services/simbriefService.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/GlobalRouteMap.tsx`, `app/src/components/OccDispatchModal.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/components/FleetView.tsx`, `app/src/components/FlightPlanDropzone.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/DispatchView.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 自动化校验脚本全部通过：缺失经纬度 `customAirports` 仍精准还原 `PHNL` 坐标（`-157.922, 21.3187`）并稳定生成跨 180° 航迹与无 `NaN` 飞机图标；执勤态 `OUTBOUND`/`TURNAROUND` 识别与顺延窗口准确；`PAX`/`CARGO`/`A35K`/`A21N` 资质过滤与临时放开断言全过；`cargo` 按 `KGS`（`12.4` 吨）与 `LBS`（`27.3` 千磅）精确换算、Airframe 三级优先级、默认省略 `route=` 及 OFP JSON 自动学习 `internal_id` 全部通过；3 份 `.fpl`/`.pln` 样本解析零回退。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.23s）。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 `my-efb.vercel.app` 实机验收 `VHHH → PHNL` 活跃航迹与 `DH` 飞机图标、执勤中 OCC 态势条、顶部 AI 工具栏、机长资质档案与 SimBrief Saved Airframe/载荷直传。
+
+---
+
 ## [P13B OCC 智能排班引擎、独立去/回程 Deadhead 执勤、零付费 AI 桥接与国泰 81 架全主力机库完成] 2026-12-20 16:28 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

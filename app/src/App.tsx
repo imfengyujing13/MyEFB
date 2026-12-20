@@ -216,6 +216,40 @@ export const App: React.FC = () => {
     }, 1800);
   }, [cloudUser, pushCurrentLocalToCloud, syncConflict]);
 
+  // Auto-learn SimBrief Saved Airframe Internal ID from fetched OFPs when unbound
+  useEffect(() => {
+    const onLearnedAirframe = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ aircraftType?: string; airframeId?: string; aircraftReg?: string }>
+      ).detail;
+      const acType = detail?.aircraftType?.trim().toUpperCase();
+      const airframeId = detail?.airframeId?.trim();
+      if (!acType || !airframeId) return;
+
+      setProfile((prev) => {
+        const existing = prev.simbriefAirframesByType?.[acType];
+        if (existing) return prev;
+        const nextProfile: PilotProfile = {
+          ...prev,
+          simbriefAirframesByType: {
+            ...(prev.simbriefAirframesByType || {}),
+            [acType]: airframeId,
+          },
+        };
+        void storageService.saveProfile(nextProfile).then(scheduleCloudPush);
+        showToast(
+          locale === 'zh-CN'
+            ? `已自动记住 ${acType} 的 SimBrief Airframe (${airframeId})`
+            : `Auto-learned SimBrief Airframe for ${acType} (${airframeId})`,
+          'info'
+        );
+        return nextProfile;
+      });
+    };
+    window.addEventListener('myefb:simbrief-airframe-learned', onLearnedAirframe);
+    return () => window.removeEventListener('myefb:simbrief-airframe-learned', onLearnedAirframe);
+  }, [locale, scheduleCloudPush]);
+
   // Check cloud updates on tab focus or network reconnect
   useEffect(() => {
     if (!cloudUser || !supabase || syncConflict) return;
@@ -1206,15 +1240,24 @@ export const App: React.FC = () => {
               updateFleet(reconciled);
               showToast(`已将 ${ac.registration} (${ac.type}) 加入机队库`);
             }}
-            onRepositionAircraft={(registration, newIcao) => {
+            onRepositionAircraft={(registration, newIcao, simbriefAirframeId) => {
               updateFleet(
                 fleet.map((ac) =>
                   ac.registration === registration
-                    ? { ...ac, currentLocation: newIcao }
+                    ? {
+                        ...ac,
+                        currentLocation: newIcao,
+                        simbriefAirframeId,
+                      }
                     : ac
                 )
               );
-              showToast(`${registration} 停场位置已更新为 ${newIcao}`, 'info');
+              showToast(
+                simbriefAirframeId
+                  ? `${registration} 停场 ${newIcao} 与 SimBrief Airframe 已保存`
+                  : `${registration} 停场位置已更新为 ${newIcao}`,
+                'info'
+              );
             }}
           />
         )}

@@ -22,11 +22,17 @@ import {
 import { useI18n } from '../i18n/I18nContext';
 import {
   AirportMeta,
+  CrewRole,
   DispatchTask,
   FlightLogEntry,
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import {
+  computeSafeHeadingDeg,
+  resolveTrackPolyline,
+  sampleAndSplitPolyline,
+} from '../utils/mapGeometry';
 import {
   calculateGreatCircleNm,
   diffMinutesUtc,
@@ -62,6 +68,7 @@ interface RouteSegmentDatum {
   progress?: number; // 0..1 for active airborne legs
   flightNo?: string;
   aircraftReg?: string;
+  crewRole?: CrewRole;
 }
 
 interface AirportNodeDatum {
@@ -78,193 +85,6 @@ interface AirportNodeDatum {
 const SVG_WIDTH = 1000;
 const SVG_HEIGHT = 480;
 const MAP_COLLAPSED_STORAGE_KEY = 'myefb_map_collapsed_v2';
-
-type Vec3 = [number, number, number];
-
-function lonLatToVec([lon, lat]: [number, number]): Vec3 {
-  const lam = (lon * Math.PI) / 180;
-  const phi = (lat * Math.PI) / 180;
-  const c = Math.cos(phi);
-  return [c * Math.cos(lam), c * Math.sin(lam), Math.sin(phi)];
-}
-
-function vecToLonLat([x, y, z]: Vec3): [number, number] {
-  const lon = (Math.atan2(y, x) * 180) / Math.PI;
-  const lat = (Math.asin(Math.max(-1, Math.min(1, z))) * 180) / Math.PI;
-  return [lon, lat];
-}
-
-function normalizeVec([x, y, z]: Vec3): Vec3 {
-  const len = Math.hypot(x, y, z) || 1;
-  return [x / len, y / len, z / len];
-}
-
-function slerpVec(u: Vec3, v: Vec3, t: number): Vec3 {
-  const dot = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2]));
-  const omega = Math.acos(dot);
-  if (omega < 1e-6) return u;
-  const sinO = Math.sin(omega);
-  const w1 = Math.sin((1 - t) * omega) / sinO;
-  const w2 = Math.sin(t * omega) / sinO;
-  return normalizeVec([
-    u[0] * w1 + v[0] * w2,
-    u[1] * w1 + v[1] * w2,
-    u[2] * w1 + v[2] * w2,
-  ]);
-}
-
-/**
- * Generates a directed spherical curve from `from` -> `to` with a subtle right-hand-rule
- * lateral offset in 3D unit-sphere space so `A -> B` and `B -> A` cleanly separate into
- * dual lanes without overlapping, even across the North Pole and Antimeridian (±180°).
- */
-function buildDirectedSphericalCoords(
-  from: [number, number],
-  to: [number, number],
-  steps = 44
-): [number, number][] {
-  const u = lonLatToVec(from);
-  const v = lonLatToVec(to);
-  const dot = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2]));
-  const omega = Math.acos(dot);
-
-  if (omega < 1e-5) return [from, to];
-
-  // Cross product u × v naturally flips sign when direction reverses (B -> A vs A -> B)
-  const cross: Vec3 = [
-    u[1] * v[2] - u[2] * v[1],
-    u[2] * v[0] - u[0] * v[2],
-    u[0] * v[1] - u[1] * v[0],
-  ];
-  const crossLen = Math.hypot(cross[0], cross[1], cross[2]);
-  const hasNormal = crossLen > 1e-6;
-  const n: Vec3 = hasNormal
-    ? [cross[0] / crossLen, cross[1] / crossLen, cross[2] / crossLen]
-    : [0, 0, 0];
-
-  // Subtle lateral bow proportional to arc length, clamped to keep arcs graceful
-  const offsetRad = hasNormal ? Math.min(0.052, Math.max(0.015, omega * 0.055)) : 0;
-
-  const coords: [number, number][] = [];
-  for (let i = 0; i <= steps; i += 1) {
-    const t = i / steps;
-    const base = slerpVec(u, v, t);
-    if (offsetRad > 0 && i > 0 && i < steps) {
-      const lateral = Math.sin(Math.PI * t) * offsetRad;
-      const shifted = normalizeVec([
-        base[0] + n[0] * lateral,
-        base[1] + n[1] * lateral,
-        base[2] + n[2] * lateral,
-      ]);
-      coords.push(vecToLonLat(shifted));
-    } else {
-      coords.push(vecToLonLat(base));
-    }
-  }
-  return coords;
-}
-
-/**
- * Samples a [lon, lat] polyline at normalized spherical arc-length fraction `t ∈ [0, 1]`,
- * returning the exact point and splitting into flown & remaining polylines.
- */
-function sampleAndSplitPolyline(
-  coords: [number, number][],
-  progress: number
-): {
-  point: [number, number];
-  beforePoint: [number, number];
-  afterPoint: [number, number];
-  flownCoords: [number, number][];
-  remainingCoords: [number, number][];
-} | null {
-  if (coords.length < 2) return null;
-
-  const vecs = coords.map(lonLatToVec);
-  const cumDist: number[] = [0];
-  for (let i = 1; i < vecs.length; i += 1) {
-    const u = vecs[i - 1];
-    const v = vecs[i];
-    const dot = Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2]));
-    cumDist.push(cumDist[i - 1] + Math.acos(dot));
-  }
-
-  const totalDist = cumDist[cumDist.length - 1];
-  if (totalDist < 1e-6) {
-    return {
-      point: coords[0],
-      beforePoint: coords[0],
-      afterPoint: coords[coords.length - 1],
-      flownCoords: [coords[0], coords[0]],
-      remainingCoords: coords,
-    };
-  }
-
-  const sampleAt = (frac: number): { coord: [number, number]; segIdx: number } => {
-    const f = Math.max(0, Math.min(1, frac));
-    const target = f * totalDist;
-    let segIdx = 0;
-    while (segIdx < cumDist.length - 2 && cumDist[segIdx + 1] < target) {
-      segIdx += 1;
-    }
-    const segStart = cumDist[segIdx];
-    const segLen = cumDist[segIdx + 1] - segStart;
-    const localT = segLen > 1e-9 ? (target - segStart) / segLen : 0;
-    const v = slerpVec(vecs[segIdx], vecs[segIdx + 1], Math.max(0, Math.min(1, localT)));
-    return { coord: vecToLonLat(v), segIdx };
-  };
-
-  const p = Math.max(0, Math.min(1, progress));
-  const curr = sampleAt(p);
-  const before = sampleAt(Math.max(0, p - 0.018));
-  const after = sampleAt(Math.min(1, p + 0.018));
-
-  const flownCoords: [number, number][] = [...coords.slice(0, curr.segIdx + 1), curr.coord];
-  const remainingCoords: [number, number][] = [curr.coord, ...coords.slice(curr.segIdx + 1)];
-
-  return {
-    point: curr.coord,
-    beforePoint: before.coord,
-    afterPoint: after.coord,
-    flownCoords,
-    remainingCoords,
-  };
-}
-
-/**
- * Computes screen-space heading angle (degrees, where 0° = North/Up for SVG aircraft nose-up icon)
- * with antimeridian / map-edge jump guard so the icon never flips wildly near ±180°.
- */
-function computeSafeHeadingDeg(
-  currPt: [number, number],
-  beforePt: [number, number] | null,
-  afterPt: [number, number] | null
-): number {
-  const MAX_EDGE_JUMP = 120;
-  const validNext =
-    afterPt !== null &&
-    Math.hypot(afterPt[0] - currPt[0], afterPt[1] - currPt[1]) > 0.05 &&
-    Math.hypot(afterPt[0] - currPt[0], afterPt[1] - currPt[1]) < MAX_EDGE_JUMP;
-  const validPrev =
-    beforePt !== null &&
-    Math.hypot(currPt[0] - beforePt[0], currPt[1] - beforePt[1]) > 0.05 &&
-    Math.hypot(currPt[0] - beforePt[0], currPt[1] - beforePt[1]) < MAX_EDGE_JUMP;
-
-  let dx = 1;
-  let dy = 0;
-  if (validNext && validPrev && afterPt && beforePt) {
-    dx = afterPt[0] - beforePt[0];
-    dy = afterPt[1] - beforePt[1];
-  } else if (validNext && afterPt) {
-    dx = afterPt[0] - currPt[0];
-    dy = afterPt[1] - currPt[1];
-  } else if (validPrev && beforePt) {
-    dx = currPt[0] - beforePt[0];
-    dy = currPt[1] - beforePt[1];
-  }
-
-  return (Math.atan2(dy, dx) * 180) / Math.PI + 90;
-}
 
 function getInitialMapCollapsed(): boolean {
   try {
@@ -473,6 +293,9 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       }
 
       const activeReg = leg.aircraftReg || dsp.aircraftReg;
+      const activeRole: CrewRole =
+        leg.crewRole || (isReturn ? dsp.inboundCrewRole : dsp.outboundCrewRole) || 'PIC';
+      const roleSuffix = activeRole === 'DEADHEAD' ? ' [DH]' : '';
 
       activeList.push({
         key: `active-${dsp.id}`,
@@ -482,14 +305,15 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
         flownCount: 0,
         distanceNm: calculateGreatCircleNm(leg.depIcao, leg.arrIcao, customAirports),
         label: isAirborne
-          ? `${leg.flightNo} (${activeReg}) · ${leg.depIcao} → ${leg.arrIcao} · ${Math.round(progress * 100)}%`
-          : `${leg.flightNo} (${activeReg}) · ${leg.depIcao} → ${leg.arrIcao}`,
+          ? `${leg.flightNo}${roleSuffix} (${activeReg}) · ${leg.depIcao} → ${leg.arrIcao} · ${Math.round(progress * 100)}%`
+          : `${leg.flightNo}${roleSuffix} (${activeReg}) · ${leg.depIcao} → ${leg.arrIcao}`,
         trackPoints:
           leg.trackPoints && leg.trackPoints.length >= 2 ? leg.trackPoints : undefined,
         isAirborne,
         progress,
         flightNo: leg.flightNo,
         aircraftReg: activeReg,
+        crewRole: activeRole,
       });
     }
 
@@ -580,30 +404,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   const getSegmentCoords = (seg: RouteSegmentDatum): [number, number][] | null => {
     const a = getAirportCoord(seg.icaoA);
     const b = getAirportCoord(seg.icaoB);
-    if (seg.trackPoints && seg.trackPoints.length >= 2) {
-      const pts = [...seg.trackPoints];
-      // Ensure partial-coordinate flight plans (e.g. MSFS 2024 .pln with only oceanic lat/lon fixes)
-      // stay seamlessly anchored to the departure and arrival airports
-      if (a) {
-        const first = pts[0];
-        if (Math.hypot(first[0] - a[0], first[1] - a[1]) > 0.35) {
-          pts.unshift(a);
-        }
-      }
-      if (b) {
-        const last = pts[pts.length - 1];
-        if (Math.hypot(last[0] - b[0], last[1] - b[1]) > 0.35) {
-          pts.push(b);
-        }
-      }
-      return pts;
-    }
-    if (!a || !b) return null;
-    if (seg.kind === 'blueprint') {
-      return [a, b];
-    }
-    // Directed right-hand-rule lateral spherical offset for Layer 1 & Layer 2 fallback
-    return buildDirectedSphericalCoords(a, b, 44);
+    return resolveTrackPolyline(a, b, seg.trackPoints, seg.kind !== 'blueprint');
   };
 
   // Zoom & Pan Handlers (exact SVG translate(x, y) scale(k) bounds so both left & right world edges are always reachable)
@@ -753,12 +554,15 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       const afterPt = projection(split.afterPoint);
       const headingDeg = computeSafeHeadingDeg(currPt, beforePt, afterPt);
       const pct = Math.round((seg.progress ?? 0) * 100);
+      const isDh = seg.crewRole === 'DEADHEAD';
       markers.push({
         key: `ac-${seg.key}`,
         x: currPt[0],
         y: currPt[1],
         headingDeg,
-        label: `${seg.flightNo || seg.icaoB} · ${pct}%`,
+        label: isDh
+          ? `${seg.flightNo || seg.icaoB} · DH · ${pct}%`
+          : `${seg.flightNo || seg.icaoB} · ${pct}%`,
         seg,
       });
     }
@@ -1003,6 +807,10 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                       : ''
                     : fullD;
 
+                  const isDh = seg.crewRole === 'DEADHEAD';
+                  const flownStroke = isDh ? '#A78BFA' : '#10B981';
+                  const remStroke = isDh ? '#C4B5FD' : '#FDE68A';
+
                   return (
                     <g key={seg.key}>
                       {/* Wide invisible hover/click hit target */}
@@ -1016,25 +824,25 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                         onMouseLeave={() => setHoveredRoute(null)}
                         onClick={() => handleRouteClick(seg)}
                       />
-                      {/* Remaining segment (progress -> 1): soft semi-transparent amber/light-white dashed */}
+                      {/* Remaining segment (progress -> 1): soft dashed */}
                       {remainingD && (
                         <path
                           d={remainingD}
                           fill="none"
-                          stroke="#FDE68A"
+                          stroke={remStroke}
                           strokeWidth={2.0 / Math.sqrt(transform.k)}
-                          strokeOpacity={0.72}
+                          strokeOpacity={0.76}
                           strokeDasharray={`${5 / transform.k} ${4 / transform.k}`}
                           strokeLinecap="round"
                           pointerEvents="none"
                         />
                       )}
-                      {/* Flown segment (0 -> progress): bright emerald solid */}
+                      {/* Flown segment (0 -> progress): bright emerald (PIC) or soft violet (DEADHEAD) solid */}
                       {flownD && (
                         <path
                           d={flownD}
                           fill="none"
-                          stroke="#10B981"
+                          stroke={flownStroke}
                           strokeWidth={2.7 / Math.sqrt(transform.k)}
                           strokeOpacity={0.98}
                           strokeLinecap="round"
@@ -1147,6 +955,10 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
               <g>
                 {liveAircraftMarkers.map((m) => {
                   const invScale = 1 / Math.sqrt(transform.k);
+                  const isDh = m.seg.crewRole === 'DEADHEAD';
+                  const accentFill = isDh ? '#A78BFA' : '#10B981';
+                  const accentStroke = isDh ? '#1E1B4B' : '#06281E';
+                  const labelFill = isDh ? '#F5F3FF' : '#ECFDF5';
                   return (
                     <g
                       key={m.key}
@@ -1155,10 +967,10 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                       onMouseMove={(e) => handleRouteHover(e, m.seg)}
                       onMouseLeave={() => setHoveredRoute(null)}
                     >
-                      {/* Gentle Emerald Pulse Halo */}
+                      {/* Gentle Pulse Halo */}
                       <circle
                         r={10 * invScale}
-                        fill="#10B981"
+                        fill={accentFill}
                         fillOpacity={0.18}
                       >
                         <animate
@@ -1179,8 +991,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                       <g transform={`rotate(${m.headingDeg}) scale(${0.92 * invScale})`}>
                         <path
                           d="M0,-9.5 L2.1,-3 L9.5,1.2 L9.5,3.2 L2.1,1.4 L1.5,6.6 L4.6,8.7 L4.6,10.2 L0,8.7 L-4.6,10.2 L-4.6,8.7 L-1.5,6.6 L-2.1,1.4 L-9.5,3.2 L-9.5,1.2 L-2.1,-3 Z"
-                          fill="#10B981"
-                          stroke="#06281E"
+                          fill={accentFill}
+                          stroke={accentStroke}
                           strokeWidth={1.1}
                           strokeLinejoin="round"
                         />
@@ -1190,11 +1002,11 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                       <g transform={`translate(0, ${-13 * invScale})`}>
                         <text
                           textAnchor="middle"
-                          fill="#ECFDF5"
+                          fill={labelFill}
                           fontSize={8.8 * invScale}
                           fontFamily="JetBrains Mono, monospace"
                           fontWeight="700"
-                          stroke="#06281E"
+                          stroke={accentStroke}
                           strokeWidth={2.6 * invScale}
                           paintOrder="stroke"
                           pointerEvents="none"
@@ -1247,6 +1059,12 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
               <span className="w-3 h-0.5 bg-[#10B981] rounded" />
               <span>{t.map.legendActiveFlown}</span>
             </span>
+            {activeSegments.some((s) => s.isAirborne && s.crewRole === 'DEADHEAD') && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-0.5 bg-[#A78BFA] rounded" />
+                <span>{t.map.legendActiveDh}</span>
+              </span>
+            )}
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 border-b-2 border-dashed border-[#FDE68A]" />
               <span>{t.map.legendActiveRemaining}</span>

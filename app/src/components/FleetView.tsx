@@ -28,7 +28,11 @@ interface FleetViewProps {
   onDispatchWithAircraft: (registration: string) => void;
   onViewAircraftLogs: (registration: string) => void;
   onAddAircraft: (aircraft: Aircraft) => void;
-  onRepositionAircraft: (registration: string, newIcao: string) => void;
+  onRepositionAircraft: (
+    registration: string,
+    newIcao: string,
+    simbriefAirframeId?: string
+  ) => void;
 }
 
 const PRESET_TYPES: { code: string; name: string }[] = [
@@ -80,6 +84,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [repositionTarget, setRepositionTarget] = useState<Aircraft | null>(null);
   const [newLocationInput, setNewLocationInput] = useState<string>(homeBase);
+  const [editAirframeInput, setEditAirframeInput] = useState<string>('');
 
   // Add Aircraft Form
   const [regInput, setRegInput] = useState<string>('');
@@ -87,6 +92,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const [customTypeName, setCustomTypeName] = useState<string>('Boeing 787-9 Dreamliner');
   const [initLocation, setInitLocation] = useState<string>(homeBase);
   const [notesInput, setNotesInput] = useState<string>('');
+  const [addAirframeInput, setAddAirframeInput] = useState<string>('');
 
   // Enrich each aircraft with its strictly mutually-exclusive operational status
   const enrichedFleet = useMemo(() => {
@@ -225,6 +231,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
       currentLocation: initLocation.trim().toUpperCase() || homeBase,
       totalMinutes: 0,
       totalCycles: 0,
+      simbriefAirframeId: addAirframeInput.trim() || undefined,
       isCustom: true,
       notes: notesInput.trim() || undefined,
     });
@@ -232,6 +239,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
     setShowAddModal(false);
     setRegInput('');
     setNotesInput('');
+    setAddAirframeInput('');
   };
 
   const statusMeta = (st: AircraftOpStatus) => {
@@ -602,6 +610,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
                       onClick={() => {
                         setRepositionTarget(ac);
                         setNewLocationInput(ac.currentLocation);
+                        setEditAirframeInput(ac.simbriefAirframeId || '');
                       }}
                       title={isZh ? '点击手动调整停场位置' : 'Click to reposition aircraft'}
                       className={`font-mono text-xs font-bold hover:underline flex items-center gap-1 whitespace-nowrap ${
@@ -740,6 +749,19 @@ export const FleetView: React.FC<FleetViewProps> = ({
 
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
+                  {isZh ? 'SimBrief Saved Airframe ID (可选 · 单机覆盖)' : 'SimBrief Saved Airframe ID (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  value={addAirframeInput}
+                  onChange={(e) => setAddAirframeInput(e.target.value)}
+                  placeholder={isZh ? '留空则跟随全局机型绑定' : 'Leave blank to use type binding'}
+                  className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">
                   {isZh ? '备注 (可选)' : 'Notes (Optional)'}
                 </label>
                 <input
@@ -786,14 +808,33 @@ export const FleetView: React.FC<FleetViewProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <input
-              type="text"
-              maxLength={4}
-              value={newLocationInput}
-              onChange={(e) => setNewLocationInput(e.target.value.toUpperCase())}
-              placeholder={homeBase}
-              className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-sm font-mono text-[#38BDF8] uppercase"
-            />
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {isZh ? '停场机场 (ICAO)' : 'Parked Airport (ICAO)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={4}
+                  value={newLocationInput}
+                  onChange={(e) => setNewLocationInput(e.target.value.toUpperCase())}
+                  placeholder={homeBase}
+                  className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-sm font-mono text-[#38BDF8] uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">
+                  {isZh ? 'SimBrief Airframe ID (可选 · 单机覆盖)' : 'SimBrief Airframe ID (Optional Override)'}
+                </label>
+                <input
+                  type="text"
+                  value={editAirframeInput}
+                  onChange={(e) => setEditAirframeInput(e.target.value)}
+                  placeholder={isZh ? '如 349674_1661382482154（留空跟随机型）' : 'Leave blank to follow type binding'}
+                  className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-600"
+                />
+              </div>
+            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -807,13 +848,17 @@ export const FleetView: React.FC<FleetViewProps> = ({
                 onClick={() => {
                   const clean = newLocationInput.trim().toUpperCase();
                   if (clean.length === 4) {
-                    onRepositionAircraft(repositionTarget.registration, clean);
+                    onRepositionAircraft(
+                      repositionTarget.registration,
+                      clean,
+                      editAirframeInput.trim() || undefined
+                    );
                   }
                   setRepositionTarget(null);
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white"
               >
-                {isZh ? '保存位置' : 'Save'}
+                {isZh ? '保存设置' : 'Save'}
               </button>
             </div>
           </div>
