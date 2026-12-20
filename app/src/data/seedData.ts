@@ -3,6 +3,8 @@ import { Aircraft, AirportMeta, Region, RoutePair } from '../types/efb';
 export const DEFAULT_AIRAC_CYCLE = '2612';
 export const BASE_HUB_ICAO = 'VHHH';
 export const BASE_HUB_IATA = 'HKG';
+/** Increment whenever new built-in CPA seed routes are added for idempotent incremental sync */
+export const SEED_CATALOG_VERSION = 2;
 
 export const REGIONS: Region[] = ['北美', '欧洲', '非洲', '大洋洲', '日韩', '东南亚'];
 
@@ -46,11 +48,11 @@ export const SEED_FLEET: Aircraft[] = [
 ];
 
 /**
- * 初始往返航线库 — 全部以 VHHH 香港为基地，共 33 组往返 = 66 个单程航班
- * 100% 对应 docs/01_data_catalog.md
+ * 初始往返航线库 — 全部以 VHHH 香港为基地，共 36 组往返 = 72 个单程航班
+ * 100% 对应 docs/01_data_catalog.md（遵循 DEC-007 航班号现实零冲突第一原则）
  */
 export const SEED_ROUTES: RoutePair[] = [
-  // 北美 (6)
+  // 北美 (7)
   {
     id: 'cx-cyvr',
     region: '北美',
@@ -64,8 +66,8 @@ export const SEED_ROUTES: RoutePair[] = [
     inboundFlightNo: 'CX848',
     distanceNm: 5550,
     distanceDisplay: '~5550 NM',
-    estFlightTimeDisplay: '12h30–14h30',
-    estMinutes: 810,
+    estFlightTimeDisplay: '12h30–14h00',
+    estMinutes: 795,
     notes: '加拿大西岸',
   },
   {
@@ -81,8 +83,8 @@ export const SEED_ROUTES: RoutePair[] = [
     inboundFlightNo: 'CX858',
     distanceNm: 5700,
     distanceDisplay: '~5700 NM',
-    estFlightTimeDisplay: '13h00–15h00',
-    estMinutes: 840,
+    estFlightTimeDisplay: '13h10–14h10',
+    estMinutes: 820,
     notes: '美西海岸',
   },
   {
@@ -154,8 +156,26 @@ export const SEED_ROUTES: RoutePair[] = [
     notes: '北极跨洋线，重型机夜间有限制',
     opsRestriction: '重型机夜间限制',
   },
+  {
+    id: 'cx-phnl',
+    region: '北美',
+    city: '檀香山',
+    hubIcao: 'VHHH',
+    hubIata: 'HKG',
+    destIcao: 'PHNL',
+    destIata: 'HNL',
+    destTimezone: 'Pacific/Honolulu',
+    outboundFlightNo: 'CX809',
+    inboundFlightNo: 'CX808',
+    distanceNm: 4831,
+    distanceDisplay: '~4831 NM',
+    estFlightTimeDisplay: '10h15–11h40',
+    estMinutes: 660,
+    notes: '太平洋夏威夷线，已避开芝加哥CX807',
+    opsRestriction: '08R离场向南避让市区噪音消减',
+  },
 
-  // 欧洲 (8)
+  // 欧洲 (9)
   {
     id: 'cx-loww',
     region: '欧洲',
@@ -169,8 +189,8 @@ export const SEED_ROUTES: RoutePair[] = [
     inboundFlightNo: 'CX318',
     distanceNm: 4700,
     distanceDisplay: '~4700 NM',
-    estFlightTimeDisplay: '12h00–13h30',
-    estMinutes: 765,
+    estFlightTimeDisplay: '12h15–13h00',
+    estMinutes: 760,
     notes: '中欧，航路偏南（已微调避开成田）',
   },
   {
@@ -208,6 +228,23 @@ export const SEED_ROUTES: RoutePair[] = [
     notes: '爱尔兰（已微调避开羽田）',
   },
   {
+    id: 'cx-ltfm',
+    region: '欧洲',
+    city: '伊斯坦布尔',
+    hubIcao: 'VHHH',
+    hubIata: 'HKG',
+    destIcao: 'LTFM',
+    destIata: 'IST',
+    destTimezone: 'Europe/Istanbul',
+    outboundFlightNo: 'CX357',
+    inboundFlightNo: 'CX358',
+    distanceNm: 4323,
+    distanceDisplay: '~4323 NM',
+    estFlightTimeDisplay: '10h15–11h10',
+    estMinutes: 645,
+    notes: '欧亚枢纽新机场',
+  },
+  {
     id: 'cx-lgav',
     region: '欧洲',
     city: '雅典',
@@ -218,10 +255,10 @@ export const SEED_ROUTES: RoutePair[] = [
     destTimezone: 'Europe/Athens',
     outboundFlightNo: 'CX367',
     inboundFlightNo: 'CX368',
-    distanceNm: 4600,
-    distanceDisplay: '~4600 NM',
-    estFlightTimeDisplay: '11h30–13h00',
-    estMinutes: 735,
+    distanceNm: 4592,
+    distanceDisplay: '~4592 NM',
+    estFlightTimeDisplay: '10h40–11h45',
+    estMinutes: 675,
     notes: '南欧地中海',
   },
   {
@@ -254,8 +291,8 @@ export const SEED_ROUTES: RoutePair[] = [
     inboundFlightNo: 'CX388',
     distanceNm: 4850,
     distanceDisplay: '~4850 NM',
-    estFlightTimeDisplay: '12h30–14h00',
-    estMinutes: 795,
+    estFlightTimeDisplay: '12h30–13h20',
+    estMinutes: 775,
     notes: '北欧瑞典',
   },
   {
@@ -312,7 +349,7 @@ export const SEED_ROUTES: RoutePair[] = [
     notes: '南非跨洋线',
   },
 
-  // 大洋洲 (1)
+  // 大洋洲 (2)
   {
     id: 'cx-ybcs',
     region: '大洋洲',
@@ -330,6 +367,23 @@ export const SEED_ROUTES: RoutePair[] = [
     estMinutes: 390,
     notes: '昆士兰，22:00-06:00 噪音消减',
     opsRestriction: '22:00–06:00 噪音消减',
+  },
+  {
+    id: 'cx-nzaa',
+    region: '大洋洲',
+    city: '奥克兰',
+    hubIcao: 'VHHH',
+    hubIata: 'HKG',
+    destIcao: 'NZAA',
+    destIata: 'AKL',
+    destTimezone: 'Pacific/Auckland',
+    outboundFlightNo: 'CX195',
+    inboundFlightNo: 'CX196',
+    distanceNm: 4951,
+    distanceDisplay: '~4951 NM',
+    estFlightTimeDisplay: '10h50–11h20',
+    estMinutes: 665,
+    notes: '大洋洲长途干线',
   },
 
   // 日韩 (7)

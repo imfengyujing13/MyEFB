@@ -141,6 +141,11 @@ export const en: TranslationDict = {
     greatCircleAuto: 'Auto-calculated Great Circle',
     opsRestrictionLabel: 'Ops Restriction / Curfew (Optional)',
     opsRestrictionPlaceholder: 'e.g. 22:00–06:00 Noise Abatement / Heavy Night Limit',
+    conflictRealWorldPrefix: 'conflicts with real-world',
+    conflictRealWorldSuffix: 'mainline service',
+    conflictSuggestAlt: '; consider a non-conflicting number such as',
+    conflictLocalDupPrefix: 'duplicates existing local route',
+    conflictLocalDupSuffix: '',
   },
   fleet: {
     title: 'Fleet & Hours Center',

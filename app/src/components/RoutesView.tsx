@@ -13,6 +13,10 @@ import {
 import { REGIONS } from '../data/seedData';
 import { useI18n } from '../i18n/I18nContext';
 import { AirportMeta, PilotProfile, Region, RoutePair, TripType } from '../types/efb';
+import {
+  checkFlightNumberConflicts,
+  FlightNumberGuardResult,
+} from '../utils/flightNumberGuard';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   calculateGreatCircleNm,
@@ -147,6 +151,49 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   const [notes, setNotes] = useState<string>('');
   const [opsRestriction, setOpsRestriction] = useState<string>('');
   const [parseHint, setParseHint] = useState<string | null>(null);
+
+  const outboundConflicts = useMemo(
+    () => checkFlightNumberConflicts(outboundNo, routes),
+    [outboundNo, routes]
+  );
+  const inboundConflicts = useMemo(
+    () => checkFlightNumberConflicts(inboundNo, routes),
+    [inboundNo, routes]
+  );
+  const flightNoWarnings = useMemo(() => {
+    const merged: FlightNumberGuardResult[] = [...outboundConflicts];
+    for (const item of inboundConflicts) {
+      if (
+        !merged.some(
+          (m) => m.flightNo === item.flightNo && m.kind === item.kind
+        )
+      ) {
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [outboundConflicts, inboundConflicts]);
+
+  const formatConflictWarning = (w: FlightNumberGuardResult): string => {
+    if (w.kind === 'real_world' && w.realWorld) {
+      const routeLabel = isZh
+        ? `${w.realWorld.airlineZh}${w.realWorld.routeZh}`
+        : `${w.realWorld.airlineEn} ${w.realWorld.routeEn}`;
+      const base = isZh
+        ? `${w.flightNo} ${t.routes.conflictRealWorldPrefix}${routeLabel}${t.routes.conflictRealWorldSuffix}`
+        : `${w.flightNo} ${t.routes.conflictRealWorldPrefix} ${routeLabel} ${t.routes.conflictRealWorldSuffix}`;
+      return w.suggestedAlt
+        ? `${base}${t.routes.conflictSuggestAlt} ${w.suggestedAlt}`
+        : base;
+    }
+    if (w.kind === 'local_duplicate' && w.duplicateRoute) {
+      const target = isZh
+        ? `（${w.duplicateRoute.city} ${w.duplicateRoute.destIcao}）`
+        : ` (${w.duplicateRoute.destIcao})`;
+      return `${w.flightNo} ${t.routes.conflictLocalDupPrefix}${target}${t.routes.conflictLocalDupSuffix}`;
+    }
+    return w.flightNo;
+  };
 
   const handleDestIcaoChange = (val: string, overrideOriginIcao?: string) => {
     const clean = val.toUpperCase();
@@ -632,29 +679,64 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">去程航班号 (VHHH 出港)</label>
-                  <input
-                    type="text"
-                    required
-                    value={outboundNo}
-                    onChange={(e) => setOutboundNo(e.target.value.toUpperCase())}
-                    placeholder="CX251"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
-                  />
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {isZh
+                        ? `去程航班号 (${originIcao || hubMeta.icao} 出港)`
+                        : `Outbound Flight No (${originIcao || hubMeta.icao} Dep)`}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={outboundNo}
+                      onChange={(e) => setOutboundNo(e.target.value.toUpperCase())}
+                      placeholder="CX347"
+                      className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
+                        outboundConflicts.length > 0
+                          ? 'border-amber-500/70 focus:border-amber-400'
+                          : 'border-slate-700'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-300 mb-1">
+                      {isZh
+                        ? `回程航班号 (返抵 ${originIcao || hubMeta.icao})`
+                        : `Inbound Flight No (Return ${originIcao || hubMeta.icao})`}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={inboundNo}
+                      onChange={(e) => setInboundNo(e.target.value.toUpperCase())}
+                      placeholder="CX348"
+                      className={`w-full rounded-lg bg-[#0B0F19] border px-3 py-2 text-xs font-mono text-white ${
+                        inboundConflicts.length > 0
+                          ? 'border-amber-500/70 focus:border-amber-400'
+                          : 'border-slate-700'
+                      }`}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">回程航班号 (返抵 VHHH)</label>
-                  <input
-                    type="text"
-                    required
-                    value={inboundNo}
-                    onChange={(e) => setInboundNo(e.target.value.toUpperCase())}
-                    placeholder="CX252"
-                    className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2 text-xs font-mono text-white"
-                  />
-                </div>
+
+                {flightNoWarnings.length > 0 && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-amber-500/10 border border-amber-500/35 px-3 py-2 space-y-1"
+                  >
+                    {flightNoWarnings.map((w) => (
+                      <div
+                        key={`${w.flightNo}-${w.kind}`}
+                        className="flex items-start gap-1.5 text-[11px] leading-snug text-amber-300"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                        <span>{formatConflictWarning(w)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-3">

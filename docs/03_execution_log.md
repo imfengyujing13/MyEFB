@@ -4,6 +4,43 @@
 
 ---
 
+## [P13A 航线库扩充至 36 组、航班号现实零冲突第一原则与防呆护栏完成] 2026-12-20 16:05 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **确立「航班号现实零冲突」第一原则**：
+     - 归档本轮任务指令至 `docs/prompts/P13A_route_catalog_and_flightno_guard.md`。
+     - 在 `docs/04_review_and_decisions.md` 追加 `DEC-007`（确立航班号编制第一原则，记录 `VHHH ↔ PHNL` 避开现实香港–芝加哥 `CX806/807` 定案为 `CX809/808` 及新增 3 组长途航线）。
+     - 在 `docs/06_ux_design_principles.md` 追加 **原则 15 — 航班号现实零冲突原则**，并同步更新 `AGENT.md` 初始数据基线描述（36 组往返 = 72 单程航班）。
+  2. **扩充并核对国泰航空内置航线库（共 36 组往返 = 72 航班）**：
+     - 同步更新 `docs/01_data_catalog.md`、`app/src/data/seedData.ts` 与 `app/src/data/airlinePresets.ts`：
+       - 核验并校准既有 5 组长途航线参考数据：`LOWW`（`CX317/318`, `~4700 NM`, `12h15–13h00`）、`ESSA`（`CX387/388`, `~4850 NM`, `12h30–13h20`）、`CYVR`（`CX847/848`, `~5550 NM`, `12h30–14h00`）、`KSEA`（`CX857/858`, `~5700 NM`, `13h10–14h10`）、`LGAV`（`CX367/368`, `~4592 NM`, `10h40–11h45`）。
+       - 新增 3 组长途往返航线：`NZAA`（奥克兰 `CX195/CX196`, `~4951 NM`, `10h50–11h20`, 大洋洲）、`LTFM`（伊斯坦布尔 `CX357/CX358`, `~4323 NM`, `10h15–11h10`, 欧洲）、`PHNL`（檀香山 `CX809/CX808`, `~4831 NM`, `10h15–11h40`, 北美, `opsRestriction`: `08R离场向南避让市区噪音消减`）。
+     - 同步补齐 `app/src/data/globalAirports.json`（5,202 个机场）与 `app/scripts/buildAirports.mjs` 中缺失的新伊斯坦布尔机场 `LTFM`（`41.2753, 28.7519`, `Europe/Istanbul`）及 `PHNL` 必选条目，确保首页地图与大圆距离计算（`4323 / 4951 / 4831 NM`）完全准确。
+  3. **存量用户数据幂等增量同步**：
+     - 在 `EfbSnapshot` 新增可选 `syncedSeedCatalogVersion` 并在 `storageService.ts` 实现幂等增量合并（`SEED_CATALOG_VERSION = 2`）：仅对已加载 CPA 的旧版快照按 `originIcao->destIcao` 去重追加缺失新航线，绝不覆盖用户已编辑航线或清空任务/机队/日志；版本号落盘后，用户若后续主动删除某条新航线也不会强行复活；非 CPA 用户不受影响。
+  4. **新增轻量级「现实正班航班号冲突提示」防呆护栏**：
+     - 新建 `app/src/utils/flightNumberGuard.ts`（内置 64 个国泰现实主干正班黑名单，兼容 `CPAxxx` 自动规范为 `CXxxx`，支持检测本地重号并推荐同奇偶/同号段无冲突替补号）。
+     - 在 `RoutesView.tsx` 新增航线表单中实时检测去程/回程航班号，命中现实冲突或本地重号时在输入框下方展示琥珀色非阻断警告，同时接入 `zh-CN.ts` 与 `en.ts` 双语词典并将默认示例占位符调整为非冲突号段 `CX347/CX348`。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：本轮未引入多余主屏元素，核心签派与三端同步链路保持原样无回退。
+  - ✅ #5–#7 手机字号克制、航路按需编辑、防误触隔离：`RoutesView` 表单冲突提示采用紧凑 `11px` 琥珀色非阻断提示卡，不挤占窄屏视口且不阻断保存。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`RoutesView` 新增表单标签与冲突文案严格区分中/英单语并随 `originIcao` 动态展示。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：增量同步后自动走 `reconcileFleetFromLogs`，历史工时毫发无损，无个人化硬编码。
+  - ✅ #15 航班号现实零冲突原则：36 组内置国泰航线（72 个单程航班号）经自动化脚本核验 0 内部重号、0 现实主干冲突；`RoutesView` 实时防呆警告工作正常。
+- **新增/修改文件列表**：
+  - `docs/prompts/P13A_route_catalog_and_flightno_guard.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/04_review_and_decisions.md`, `docs/06_ux_design_principles.md`, `docs/prompts/HANDOFF.md`, `AGENT.md`
+  - `app/src/utils/flightNumberGuard.ts`
+  - `app/src/types/efb.ts`, `app/src/data/seedData.ts`, `app/src/data/airlinePresets.ts`, `app/src/data/globalAirports.json`, `app/scripts/buildAirports.mjs`, `app/src/services/storageService.ts`
+  - `app/src/components/RoutesView.tsx`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - 自动化校验脚本全部通过：国泰 36 组航线 / 72 航班号 0 重号、0 命中 64 条现实冲突黑名单；`LTFM/NZAA/PHNL` 大圆距离精准匹配（`4323 / 4951 / 4831 NM`）；旧版 33 航线快照无损增补 3 条新航线且不覆盖用户改写、删后不复活、非 CPA 不受影响；`VHHHYBCS01.fpl`、`VHHHYBCS_M24_16Dec26.pln`、`VHHHCYUL_M24_17Dec26.pln` 解析零回退。
+  - `git grep` 安全检索确认零真实 Supabase URL/Key 或个人 SimBrief 凭据被跟踪。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过。
+- **遗留问题与后续计划**：
+  - 已推送至 GitHub 触发 Vercel 更新，机长可在 `my-efb.vercel.app` 验收线上账号自动增补的 `NZAA` / `LTFM` / `PHNL`（`CX809/808`）航线及新增航线表单的现实航班号冲突提示。
+
+---
+
 ## [P12 折叠式 SimBrief 放行简报、PWA 无感热更新、机长生涯概览/CSV 导出与宵禁标签完成] 2026-12-19 20:50 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

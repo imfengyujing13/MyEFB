@@ -65,6 +65,8 @@ const REQUIRED_AIRPORTS = {
   EHAM: { iata: 'AMS', city: 'Amsterdam', tz: 'Europe/Amsterdam' },
   LSZH: { iata: 'ZRH', city: 'Zurich', tz: 'Europe/Zurich' },
   NZAA: { iata: 'AKL', city: 'Auckland', tz: 'Pacific/Auckland' },
+  LTFM: { iata: 'IST', city: 'Istanbul', tz: 'Europe/Istanbul', lat: 41.2753, lon: 28.7519 },
+  PHNL: { iata: 'HNL', city: 'Honolulu', tz: 'Pacific/Honolulu', lat: 21.3187, lon: -157.922 },
   CYYZ: { iata: 'YYZ', city: 'Toronto', tz: 'America/Toronto' },
   SBGR: { iata: 'GRU', city: 'Sao Paulo', tz: 'America/Sao_Paulo' },
   FAOR: { iata: 'JNB', city: 'Johannesburg', tz: 'Africa/Johannesburg', lat: -26.1392, lon: 28.2460 },

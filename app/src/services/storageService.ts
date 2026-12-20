@@ -1,5 +1,10 @@
 import { DEFAULT_PILOT_PROFILE } from '../data/airlinePresets';
-import { BUILTIN_AIRPORTS, SEED_FLEET, SEED_ROUTES } from '../data/seedData';
+import {
+  BUILTIN_AIRPORTS,
+  SEED_CATALOG_VERSION,
+  SEED_FLEET,
+  SEED_ROUTES,
+} from '../data/seedData';
 import {
   Aircraft,
   AirportMeta,
@@ -39,6 +44,7 @@ export interface IEfbDataRepository {
 function createInitialSnapshot(): EfbSnapshot {
   return {
     schemaVersion: SCHEMA_VERSION,
+    syncedSeedCatalogVersion: SEED_CATALOG_VERSION,
     exportedAtUtc: new Date().toISOString(),
     source: 'local',
     profile: structuredClone(DEFAULT_PILOT_PROFILE),
@@ -57,7 +63,7 @@ function createInitialSnapshot(): EfbSnapshot {
   };
 }
 
-function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSnapshot {
+export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSnapshot {
   if (!parsed || typeof parsed !== 'object') {
     return createInitialSnapshot();
   }
@@ -90,7 +96,7 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
     if (sr.opsRestriction) seedOpsByDest.set(sr.destIcao, sr.opsRestriction);
   }
 
-  const routes =
+  const routesBase =
     Array.isArray(parsed.routes) && parsed.routes.length > 0
       ? parsed.routes.map((r) => ({
           ...r,
@@ -98,6 +104,44 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
           opsRestriction: r.opsRestriction || seedOpsByDest.get(r.destIcao),
         }))
       : createInitialSnapshot().routes;
+
+  // Idempotent incremental sync of newly added CPA built-in seed routes
+  const prevCatalogVersion =
+    typeof parsed.syncedSeedCatalogVersion === 'number' &&
+    Number.isFinite(parsed.syncedSeedCatalogVersion)
+      ? parsed.syncedSeedCatalogVersion
+      : 0;
+
+  let routes = routesBase;
+  const hasCpaLoaded =
+    (profile.airlineIcao || '').toUpperCase() === 'CPA' ||
+    profile.activeAirlineId === 'cpa' ||
+    fleet.some((a) => (a.airlineIcao || '').toUpperCase() === 'CPA') ||
+    routesBase.some((r) => (r.airlineIcao || '').toUpperCase() === 'CPA');
+
+  if (prevCatalogVersion < SEED_CATALOG_VERSION && hasCpaLoaded) {
+    const existingPairs = new Set(
+      routesBase.map(
+        (r) => `${(r.hubIcao || '').toUpperCase()}->${(r.destIcao || '').toUpperCase()}`
+      )
+    );
+    const additions: RoutePair[] = [];
+    for (const seedRoute of SEED_ROUTES) {
+      const key = `${seedRoute.hubIcao.toUpperCase()}->${seedRoute.destIcao.toUpperCase()}`;
+      if (!existingPairs.has(key)) {
+        additions.push({
+          ...structuredClone(seedRoute),
+          airlineIcao: 'CPA',
+        });
+        existingPairs.add(key);
+      }
+    }
+    if (additions.length > 0) {
+      routes = [...routesBase, ...additions];
+    }
+  }
+
+  const syncedSeedCatalogVersion = Math.max(prevCatalogVersion, SEED_CATALOG_VERSION);
 
   const dispatches = Array.isArray(parsed.dispatches) ? parsed.dispatches : [];
   const logs = Array.isArray(parsed.logs) ? parsed.logs : [];
@@ -116,6 +160,7 @@ function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null): EfbSna
 
   return {
     schemaVersion: SCHEMA_VERSION,
+    syncedSeedCatalogVersion,
     exportedAtUtc: new Date().toISOString(),
     source: parsed.source === 'supabase' ? 'supabase' : 'local',
     profile,
@@ -134,7 +179,14 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
     try {
       const rawV2 = window.localStorage.getItem(STORAGE_KEY_V2);
       if (rawV2) {
-        return validateAndHydrateSnapshot(JSON.parse(rawV2) as Partial<EfbSnapshot>);
+        const parsed = JSON.parse(rawV2) as Partial<EfbSnapshot>;
+        const hydrated = validateAndHydrateSnapshot(parsed);
+        if (
+          (parsed.syncedSeedCatalogVersion ?? 0) < (hydrated.syncedSeedCatalogVersion ?? 0)
+        ) {
+          this.writeStateSync(hydrated);
+        }
+        return hydrated;
       }
 
       // Smooth migration from Phase 0 / Phase 1 (myefb_cpa_state_v1)
@@ -160,6 +212,7 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
     const updated: EfbSnapshot = {
       ...snapshot,
       schemaVersion: SCHEMA_VERSION,
+      syncedSeedCatalogVersion: snapshot.syncedSeedCatalogVersion ?? SEED_CATALOG_VERSION,
       exportedAtUtc: new Date().toISOString(),
     };
     window.localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(updated));

@@ -180,6 +180,7 @@ export interface LogbookFilterPreset {
 
 export interface EfbSnapshot {
   schemaVersion: number;
+  syncedSeedCatalogVersion?: number; // Idempotent seed route catalog migration marker
   exportedAtUtc: string;
   source: 'local' | 'supabase';
   profile: PilotProfile;

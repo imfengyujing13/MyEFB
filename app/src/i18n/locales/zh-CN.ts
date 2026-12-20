@@ -139,6 +139,11 @@ export const zhCN = {
     greatCircleAuto: '自动计算大圆距离',
     opsRestrictionLabel: '运行限制 / 宵禁提示 (可选)',
     opsRestrictionPlaceholder: '如：22:00–06:00 噪音消减 / 重型机夜间限制',
+    conflictRealWorldPrefix: '与现实',
+    conflictRealWorldSuffix: '正班冲突',
+    conflictSuggestAlt: '，建议改用非冲突号段如',
+    conflictLocalDupPrefix: '与本地航线库已有航线',
+    conflictLocalDupSuffix: '重号',
   },
   fleet: {
     title: '机队与工时中心',
