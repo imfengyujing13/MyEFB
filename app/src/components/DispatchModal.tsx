@@ -46,6 +46,7 @@ interface DispatchModalProps {
   initialRoute?: RoutePair | null;
   initialTripType?: TripType;
   initialAircraftReg?: string;
+  pilotOutstationIcao?: string | null;
   onSaveSimbriefUsername: (username: string) => void;
   onClose: () => void;
   onCreateDispatch: (task: DispatchTask) => void;
@@ -68,6 +69,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   initialRoute,
   initialTripType = 'ROUND_TRIP',
   initialAircraftReg,
+  pilotOutstationIcao,
   onSaveSimbriefUsername,
   onClose,
   onCreateDispatch,
@@ -345,6 +347,38 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* 0.5 Outstation Context Banner (when pilot is currently idle at an outstation) */}
+          {pilotOutstationIcao && (
+            <div className="rounded-xl bg-cyan-500/10 border border-cyan-500/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-cyan-200">
+                当前检测到您位于外站 <strong className="font-mono text-white">{pilotOutstationIcao}</strong>，已自动优先按外站出发预填。
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matched = routes.find(
+                      (r) => r.destIcao.toUpperCase() === pilotOutstationIcao.toUpperCase()
+                    );
+                    if (matched) setSelectedRouteId(matched.id);
+                    setTripType('ONE_WAY_IN');
+                    setInboundCrewRole('PIC');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#006564] hover:bg-[#008987] text-[11px] font-semibold text-white transition whitespace-nowrap"
+                >
+                  一键设为返港至 {profile.homeBase || 'VHHH'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTripType('ROUND_TRIP')}
+                  className="px-2.5 py-1 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 transition whitespace-nowrap"
+                >
+                  切回 {profile.homeBase || 'VHHH'} 出发
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 1. Select Route */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">

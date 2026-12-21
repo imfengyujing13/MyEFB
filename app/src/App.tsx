@@ -37,6 +37,7 @@ import {
   reconcileFleetFromLogs,
 } from './utils/fleetReconcile';
 import { exportFlightLogsToCsv } from './utils/flightOpsUtils';
+import { getPilotLocationState } from './utils/occScheduler';
 import { addMinutesUtc, diffMinutesUtc, formatDurationMinutes } from './utils/timeUtils';
 
 function parseTabFromHash(): NavTab {
@@ -78,6 +79,7 @@ export const App: React.FC = () => {
   const [modalRoute, setModalRoute] = useState<RoutePair | null>(null);
   const [modalTripType, setModalTripType] = useState<TripType>('ROUND_TRIP');
   const [modalAircraftReg, setModalAircraftReg] = useState<string | undefined>(undefined);
+  const [modalOutstationIcao, setModalOutstationIcao] = useState<string | null>(null);
 
   // Toast Notification & PWA Update Banner
   const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'info' } | null>(
@@ -1162,8 +1164,25 @@ export const App: React.FC = () => {
             routes={routes}
             customAirports={customAirports}
             onOpenNewDispatch={() => {
-              setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);
-              setModalTripType('ROUND_TRIP');
+              const pilotLoc = getPilotLocationState(dispatches, logs, profile.homeBase || 'VHHH');
+              if (pilotLoc.status === 'AT_OUTSTATION_IDLE' && pilotLoc.isAtOutstation) {
+                const outIcao = pilotLoc.currentOrProjectedIcao;
+                const matchedOutRoute = routes.find(
+                  (r) => r.destIcao.toUpperCase() === outIcao
+                );
+                setModalOutstationIcao(outIcao);
+                if (matchedOutRoute) {
+                  setModalRoute(matchedOutRoute);
+                  setModalTripType('ONE_WAY_IN');
+                } else {
+                  setModalRoute(routes[0] || null);
+                  setModalTripType('ONE_WAY_IN');
+                }
+              } else {
+                setModalOutstationIcao(null);
+                setModalRoute(routes.find((r) => r.destIcao === 'YBCS') || routes[0] || null);
+                setModalTripType('ROUND_TRIP');
+              }
               setModalAircraftReg(undefined);
               setDispatchModalOpen(true);
             }}
@@ -1206,12 +1225,14 @@ export const App: React.FC = () => {
         {activeTab === 'routes' && (
           <RoutesView
             routes={routes}
+            logs={logs}
             profile={profile}
             customAirports={customAirports}
             externalFilterIcao={routesMapFilterIcao}
             onClearExternalFilter={() => setRoutesMapFilterIcao(null)}
             onSaveSimbriefUsername={handleSaveSimbriefUsername}
             onDispatchRoute={(route, tripType) => {
+              setModalOutstationIcao(null);
               setModalRoute(route);
               setModalTripType(tripType);
               setModalAircraftReg(undefined);
@@ -1444,6 +1465,7 @@ export const App: React.FC = () => {
           initialRoute={modalRoute}
           initialTripType={modalTripType}
           initialAircraftReg={modalAircraftReg}
+          pilotOutstationIcao={modalOutstationIcao}
           onSaveSimbriefUsername={handleSaveSimbriefUsername}
           onClose={() => setDispatchModalOpen(false)}
           onCreateDispatch={handleCreateDispatch}

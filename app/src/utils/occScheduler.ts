@@ -8,6 +8,7 @@ import {
   Aircraft,
   AirportMeta,
   CrewRole,
+  DestinationTier,
   DispatchTask,
   FlightLogEntry,
   FlightNumberTier,
@@ -66,6 +67,144 @@ export type OccRegion =
 
 export type RouteSourceFilter = 'ALL' | 'CATALOG' | 'TYPE_A' | 'TYPE_B';
 
+export type DestinationTierFilter = 'ALL' | DestinationTier;
+
+export const OCC_DESTINATION_TIERS: Array<{
+  id: DestinationTierFilter;
+  labelZh: string;
+  labelEn: string;
+}> = [
+  { id: 'ALL', labelZh: '全部级别', labelEn: 'All Tiers' },
+  { id: 'MEGA_HUB', labelZh: '国际枢纽', labelEn: 'Mega Hub' },
+  { id: 'METRO', labelZh: '一线都会', labelEn: 'Metro' },
+  { id: 'REGIONAL_CITY', labelZh: '二线特色', labelEn: 'Regional' },
+  { id: 'HIDDEN_GEM', labelZh: '小众宝藏', labelEn: 'Hidden Gem' },
+];
+
+export const DESTINATION_TIER_BY_ICAO: Record<string, DestinationTier> = {
+  // Mega Hubs
+  VHHH: 'MEGA_HUB',
+  EGLL: 'MEGA_HUB',
+  LFPG: 'MEGA_HUB',
+  EDDF: 'MEGA_HUB',
+  EHAM: 'MEGA_HUB',
+  KJFK: 'MEGA_HUB',
+  KLAX: 'MEGA_HUB',
+  KSFO: 'MEGA_HUB',
+  KDFW: 'MEGA_HUB',
+  OMDB: 'MEGA_HUB',
+  OTHH: 'MEGA_HUB',
+  WSSS: 'MEGA_HUB',
+  RJAA: 'MEGA_HUB',
+  RJTT: 'MEGA_HUB',
+  RKSI: 'MEGA_HUB',
+  VTBS: 'MEGA_HUB',
+  ZBAA: 'MEGA_HUB',
+  ZBAD: 'MEGA_HUB',
+  ZSPD: 'MEGA_HUB',
+  YSSY: 'MEGA_HUB',
+  LTFM: 'MEGA_HUB',
+  RCTP: 'MEGA_HUB',
+
+  // Metro (Tier-1 global/regional metropolises)
+  CYVR: 'METRO',
+  KSEA: 'METRO',
+  KBOS: 'METRO',
+  CYUL: 'METRO',
+  KAUS: 'METRO',
+  KIAH: 'METRO',
+  KMIA: 'METRO',
+  MMMX: 'METRO',
+  SBGR: 'METRO',
+  SCEL: 'METRO',
+  SAEZ: 'METRO',
+  LOWW: 'METRO',
+  LPPT: 'METRO',
+  EIDW: 'METRO',
+  LGAV: 'METRO',
+  ENGM: 'METRO',
+  ESSA: 'METRO',
+  EFHK: 'METRO',
+  EKCH: 'METRO',
+  LEMD: 'METRO',
+  NZAA: 'METRO',
+  YMML: 'METRO',
+  RJBB: 'METRO',
+  WMKK: 'METRO',
+  RPLL: 'METRO',
+  FACT: 'METRO',
+  HECA: 'METRO',
+  ZSSS: 'METRO',
+  ZUTF: 'METRO',
+  ZUUU: 'METRO',
+
+  // Regional Cities (secondary / distinctive cities)
+  PHNL: 'REGIONAL_CITY',
+  YBCS: 'REGIONAL_CITY',
+  YPPH: 'REGIONAL_CITY',
+  NZCH: 'REGIONAL_CITY',
+  RJGG: 'REGIONAL_CITY',
+  RJFF: 'REGIONAL_CITY',
+  RJCC: 'REGIONAL_CITY',
+  ROAH: 'REGIONAL_CITY',
+  VVNB: 'REGIONAL_CITY',
+  RPVM: 'REGIONAL_CITY',
+  HKJK: 'REGIONAL_CITY',
+  GMMN: 'REGIONAL_CITY',
+  CYHZ: 'REGIONAL_CITY',
+  ZUCK: 'REGIONAL_CITY',
+  ZLXY: 'REGIONAL_CITY',
+  ZHHH: 'REGIONAL_CITY',
+  ZPPP: 'REGIONAL_CITY',
+  ZUGY: 'REGIONAL_CITY',
+  ZSQD: 'REGIONAL_CITY',
+  ZSAM: 'REGIONAL_CITY',
+  ZJSY: 'REGIONAL_CITY',
+  ZYHB: 'REGIONAL_CITY',
+  ZWWW: 'REGIONAL_CITY',
+
+  // Hidden Gems (scenic / island / challenging approaches)
+  NZQN: 'HIDDEN_GEM',
+  VRMM: 'HIDDEN_GEM',
+  WADD: 'HIDDEN_GEM',
+  NTAA: 'HIDDEN_GEM',
+  FIMP: 'HIDDEN_GEM',
+  PANC: 'HIDDEN_GEM',
+  LPMA: 'HIDDEN_GEM',
+  LDDU: 'HIDDEN_GEM',
+  BIKF: 'HIDDEN_GEM',
+  WBKK: 'HIDDEN_GEM',
+  VTSP: 'HIDDEN_GEM',
+  VTCC: 'HIDDEN_GEM',
+  VVPQ: 'HIDDEN_GEM',
+  ZPLJ: 'HIDDEN_GEM',
+  ZGKL: 'HIDDEN_GEM',
+};
+
+export function getDestinationTier(
+  icao: string,
+  explicitTier?: DestinationTier
+): DestinationTier {
+  if (explicitTier) return explicitTier;
+  return DESTINATION_TIER_BY_ICAO[(icao || '').trim().toUpperCase()] || 'REGIONAL_CITY';
+}
+
+export function getDestinationTierMeta(tier: DestinationTier): {
+  labelZh: string;
+  labelEn: string;
+} {
+  switch (tier) {
+    case 'MEGA_HUB':
+      return { labelZh: '国际枢纽', labelEn: 'Mega Hub' };
+    case 'METRO':
+      return { labelZh: '一线都会', labelEn: 'Metro' };
+    case 'REGIONAL_CITY':
+      return { labelZh: '二线特色', labelEn: 'Regional' };
+    case 'HIDDEN_GEM':
+      return { labelZh: '小众宝藏', labelEn: 'Hidden Gem' };
+  }
+}
+
 export type DutyModeFilter = 'SMART' | 'PIC_PIC' | 'DH_PIC' | 'PIC_DH' | 'ONE_WAY_PIC';
 
 export type OccMissionDutyMode = 'PIC_PIC' | 'DH_PIC' | 'PIC_DH' | 'ONE_WAY_PIC';
@@ -112,10 +251,133 @@ export interface OccFilterOptions {
   timeMetric: TimeMetric;
   regions: OccRegion[]; // empty = all regions
   source: RouteSourceFilter;
+  destinationTier?: DestinationTierFilter;
   dutyMode: DutyModeFilter;
   seedOffset: number;
   /** Temporary override to relax pilotDivision & typeRatings for exploratory flying */
   ignoreQualification?: boolean;
+  /** When pilot is at/enroute to an outstation, force dispatching from homeBase instead */
+  forceHomeBase?: boolean;
+  /** Recently shown destination ICAOs for session cooldown anti-repeat */
+  excludeDestIcaos?: string[];
+}
+
+export interface PilotLocationState {
+  currentOrProjectedIcao: string;
+  homeBaseIcao: string;
+  isAtOutstation: boolean;
+  status:
+    | 'AT_HOME'
+    | 'IN_FLIGHT_TO_OUTSTATION'
+    | 'IN_FLIGHT_TO_HOME'
+    | 'AT_OUTSTATION_TURNAROUND'
+    | 'AT_OUTSTATION_IDLE';
+  availableAfterUtc?: string;
+  activeFlightNo?: string;
+  activeTaskId?: string;
+  activeAircraftReg?: string;
+  lastCrewRole?: CrewRole;
+  lastFlightNo?: string;
+  lastArrivalUtc?: string;
+}
+
+/**
+ * Single Source of Truth for the pilot's current or projected arrival location.
+ * Priority 1: Active OUTBOUND / INBOUND (projected arrival airport, available after ETA) or TURNAROUND (parked outstation)
+ * Priority 2: Latest Logbook entry of ANY crewRole (including DEADHEAD and PIC) sorted by ataUtc || atdUtc desc
+ */
+export function getPilotLocationState(
+  tasks: DispatchTask[],
+  logs: FlightLogEntry[],
+  homeBaseIcao: string
+): PilotLocationState {
+  const home = (homeBaseIcao || 'VHHH').trim().toUpperCase();
+
+  // Priority 1a: Airborne OUTBOUND or INBOUND (any role: PIC or DEADHEAD)
+  const airborneTask = tasks.find(
+    (t) => t.status === 'OUTBOUND' || t.status === 'INBOUND'
+  );
+  if (airborneTask) {
+    const leg = airborneTask.status === 'INBOUND' ? airborneTask.inbound : airborneTask.outbound;
+    if (leg) {
+      const targetIcao = (leg.arrIcao || home).trim().toUpperCase();
+      const isAtOutstation = targetIcao !== home;
+      const legRole: CrewRole =
+        leg.crewRole ||
+        (airborneTask.status === 'INBOUND'
+          ? airborneTask.inboundCrewRole
+          : airborneTask.outboundCrewRole) ||
+        'PIC';
+      const etaUtc =
+        leg.etaUtc ||
+        (leg.atdUtc || leg.etdUtc ? addMinutesUtc(leg.atdUtc || leg.etdUtc, 360) : undefined);
+
+      return {
+        currentOrProjectedIcao: targetIcao,
+        homeBaseIcao: home,
+        isAtOutstation,
+        status: isAtOutstation ? 'IN_FLIGHT_TO_OUTSTATION' : 'IN_FLIGHT_TO_HOME',
+        availableAfterUtc: etaUtc,
+        activeFlightNo: leg.flightNo,
+        activeTaskId: airborneTask.id,
+        activeAircraftReg: leg.aircraftReg || airborneTask.aircraftReg,
+        lastCrewRole: legRole,
+        lastFlightNo: leg.flightNo,
+        lastArrivalUtc: etaUtc,
+      };
+    }
+  }
+
+  // Priority 1b: Outstation TURNAROUND
+  const turnaroundTask = tasks.find((t) => t.status === 'TURNAROUND');
+  if (turnaroundTask && turnaroundTask.outbound) {
+    const parkedIcao = (turnaroundTask.outbound.arrIcao || home).trim().toUpperCase();
+    const isAtOutstation = parkedIcao !== home;
+    const legRole: CrewRole =
+      turnaroundTask.outbound.crewRole || turnaroundTask.outboundCrewRole || 'PIC';
+    return {
+      currentOrProjectedIcao: parkedIcao,
+      homeBaseIcao: home,
+      isAtOutstation,
+      status: isAtOutstation ? 'AT_OUTSTATION_TURNAROUND' : 'AT_HOME',
+      activeFlightNo: turnaroundTask.outbound.flightNo,
+      activeTaskId: turnaroundTask.id,
+      activeAircraftReg: turnaroundTask.outbound.aircraftReg || turnaroundTask.aircraftReg,
+      lastCrewRole: legRole,
+      lastFlightNo: turnaroundTask.outbound.flightNo,
+      lastArrivalUtc: turnaroundTask.outbound.ataUtc,
+    };
+  }
+
+  // Priority 2: Latest Logbook entry across ALL roles (PIC & DEADHEAD alike!)
+  if (logs.length > 0) {
+    const sorted = [...logs].sort((a, b) => {
+      const ta = new Date(a.ataUtc || a.atdUtc || a.createdAtUtc).getTime();
+      const tb = new Date(b.ataUtc || b.atdUtc || b.createdAtUtc).getTime();
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+    const latest = sorted[0];
+    if (latest && latest.arrIcao) {
+      const loc = latest.arrIcao.trim().toUpperCase();
+      const isAtOutstation = loc !== home;
+      return {
+        currentOrProjectedIcao: loc,
+        homeBaseIcao: home,
+        isAtOutstation,
+        status: isAtOutstation ? 'AT_OUTSTATION_IDLE' : 'AT_HOME',
+        lastCrewRole: latest.crewRole || 'PIC',
+        lastFlightNo: latest.flightNo,
+        lastArrivalUtc: latest.ataUtc || latest.atdUtc,
+      };
+    }
+  }
+
+  return {
+    currentOrProjectedIcao: home,
+    homeBaseIcao: home,
+    isAtOutstation: false,
+    status: 'AT_HOME',
+  };
 }
 
 export interface ActiveDutyStatus {
@@ -169,7 +431,13 @@ export interface PreviousLoggedRouteInfo {
 
 export interface OccMissionProposal {
   id: string;
-  source: 'CATALOG' | 'TYPE_A' | 'TYPE_B' | 'STRANDED';
+  source:
+    | 'CATALOG'
+    | 'TYPE_A'
+    | 'TYPE_B'
+    | 'STRANDED'
+    | 'OUTSTATION_RETURN'
+    | 'FIFTH_FREEDOM';
   originIcao: string;
   originIata: string;
   destIcao: string;
@@ -178,6 +446,7 @@ export interface OccMissionProposal {
   cityEn: string;
   occRegion: OccRegion;
   catalogRegion: Region;
+  destinationTier: DestinationTier;
   destTimezone: string;
   distanceNm: number;
   eteMinutes: number;
@@ -189,6 +458,8 @@ export interface OccMissionProposal {
   tierEconLabelEn: string;
   demandTag: DemandTag;
   isCargo: boolean;
+  isOutstationReturn?: boolean;
+  isFifthFreedomExtension?: boolean;
   dutyMode: OccMissionDutyMode;
   outboundCrewRole: CrewRole;
   inboundCrewRole: CrewRole;
@@ -220,6 +491,7 @@ interface ExpansionDestination {
   cityEn: string;
   occRegion: OccRegion;
   catalogRegion: Region;
+  destinationTier?: DestinationTier;
   source: 'TYPE_A' | 'TYPE_B';
   demandTag: DemandTag;
   isCargo?: boolean;
@@ -708,6 +980,181 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     vhhhEteMin: 930,
     notesZh: '南美超远程开拓线（经停 NZAA 跨南极圈边缘）',
     notesEn: 'Southern-cone fifth-freedom via NZAA',
+  },
+
+  // === P15 精选小众宝藏 / 风景度假 / 特色航点 (14 个) ===
+  {
+    icao: 'NZQN',
+    cityZh: '皇后镇',
+    cityEn: 'Queenstown',
+    occRegion: '大洋洲',
+    catalogRegion: '大洋洲',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    opsRestriction: '山谷地形复杂，严格遵守白天目视/RNP进近',
+    notesZh: '新西兰南阿尔卑斯山脉峡谷秘境（MSFS 必飞挑战）',
+    notesEn: 'Southern Alps scenic valley RNP approach',
+  },
+  {
+    icao: 'NZCH',
+    cityZh: '基督城',
+    cityEn: 'Christchurch',
+    occRegion: '大洋洲',
+    catalogRegion: '大洋洲',
+    destinationTier: 'REGIONAL_CITY',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '新西兰南岛门户与南极科考中转站',
+    notesEn: 'New Zealand South Island gateway',
+  },
+  {
+    icao: 'NTAA',
+    cityZh: '大溪地帕皮提',
+    cityEn: 'Tahiti Papeete',
+    occRegion: '大洋洲',
+    catalogRegion: '大洋洲',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '新航点/第五航权开拓',
+    fifthFreedomStop: 'PHNL',
+    notesZh: '南太平洋波利尼西亚海岛秘境（可经停 PHNL 延飞）',
+    notesEn: 'South Pacific French Polynesia island gem',
+  },
+  {
+    icao: 'VRMM',
+    cityZh: '马尔代夫马累',
+    cityEn: 'Malé Maldives',
+    occRegion: '东南亚',
+    catalogRegion: '东南亚',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '印度洋珊瑚礁岛水上跑道度假秘境',
+    notesEn: 'Indian Ocean coral island runway paradise',
+  },
+  {
+    icao: 'WADD',
+    cityZh: '巴厘岛',
+    cityEn: 'Bali Denpasar',
+    occRegion: '东南亚',
+    catalogRegion: '东南亚',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '印尼热带火山海岛度假航线',
+    notesEn: 'Bali Ngurah Rai tropical island gateway',
+  },
+  {
+    icao: 'ROAH',
+    cityZh: '冲绳那霸',
+    cityEn: 'Okinawa Naha',
+    occRegion: '日韩港台',
+    catalogRegion: '日韩',
+    destinationTier: 'REGIONAL_CITY',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '琉球群岛碧海短途休闲航线',
+    notesEn: 'Okinawa Naha island leisure service',
+  },
+  {
+    icao: 'FIMP',
+    cityZh: '毛里求斯',
+    cityEn: 'Mauritius',
+    occRegion: '中东/非洲',
+    catalogRegion: '非洲',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '新航点/第五航权开拓',
+    notesZh: '印度洋南部度假长途秘境航线',
+    notesEn: 'Indian Ocean long-haul Mauritius escape',
+  },
+  {
+    icao: 'PANC',
+    cityZh: '安克雷奇',
+    cityEn: 'Anchorage',
+    occRegion: '北美',
+    catalogRegion: '北美',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '新航点/第五航权开拓',
+    notesZh: '阿拉斯加冰川极地门户与北太平洋战略中转',
+    notesEn: 'Alaska glacial gateway & North Pacific crossroads',
+  },
+  {
+    icao: 'LPMA',
+    cityZh: '马德拉丰沙尔',
+    cityEn: 'Madeira Funchal',
+    occRegion: '欧洲',
+    catalogRegion: '欧洲',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '新航点/第五航权开拓',
+    opsRestriction: '著名侧风与高架跑道，需特殊进近资质',
+    notesZh: '大西洋悬崖高架跑道世界级挑战机场',
+    notesEn: 'Iconic Atlantic cliffside elevated runway challenge',
+  },
+  {
+    icao: 'LDDU',
+    cityZh: '杜布罗夫尼克',
+    cityEn: 'Dubrovnik',
+    occRegion: '欧洲',
+    catalogRegion: '欧洲',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '亚得里亚海明珠滨海进近秘境',
+    notesEn: 'Adriatic coast Dubrovnik scenic approach',
+  },
+  {
+    icao: 'ZPLJ',
+    cityZh: '丽江三义',
+    cityEn: 'Lijiang',
+    occRegion: '中国大陆',
+    catalogRegion: '大中华',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    opsRestriction: '高高原机场 7,358 ft，注意高温减载与地形',
+    notesZh: '滇西北雪山高高原秘境旅游支线',
+    notesEn: 'Yunnan high-altitude mountain resort (7,358 ft)',
+  },
+  {
+    icao: 'ZGKL',
+    cityZh: '桂林两江',
+    cityEn: 'Guilin',
+    occRegion: '中国大陆',
+    catalogRegion: '大中华',
+    destinationTier: 'HIDDEN_GEM',
+    source: 'TYPE_B',
+    demandTag: '旅游旺季加班',
+    notesZh: '喀斯特峰林山水风景短途支线',
+    notesEn: 'Karst peak scenic regional getaway',
+  },
+  {
+    icao: 'KSFO',
+    cityZh: '旧金山',
+    cityEn: 'San Francisco',
+    occRegion: '北美',
+    catalogRegion: '北美',
+    destinationTier: 'MEGA_HUB',
+    source: 'TYPE_A',
+    demandTag: '干线高峰加密',
+    vhhhEteMin: 775,
+    notesZh: '美西硅谷门户平行跑道高频干线加密',
+    notesEn: 'San Francisco Bay Area parallel-runway trunk boost',
+  },
+  {
+    icao: 'CYHZ',
+    cityZh: '哈利法克斯',
+    cityEn: 'Halifax',
+    occRegion: '北美',
+    catalogRegion: '北美',
+    destinationTier: 'REGIONAL_CITY',
+    source: 'TYPE_B',
+    demandTag: '新航点/第五航权开拓',
+    notesZh: '加拿大东岸大西洋门户小众特色航线',
+    notesEn: 'Atlantic Canada Halifax niche gateway',
   },
 ];
 
@@ -1418,13 +1865,28 @@ export function generateOccMissions(
   customAirports: Record<string, AirportMeta>,
   options: OccFilterOptions,
   count = 4
-): { ftl: FtlSummary; proposals: OccMissionProposal[] } {
+): {
+  ftl: FtlSummary;
+  pilotLocation: PilotLocationState;
+  effectiveDepartureIcao: string;
+  isOutstationMode: boolean;
+  proposals: OccMissionProposal[];
+} {
   const ftl = computeFtlSummary(logs, fleet, dispatches, profile, options.standard, routes);
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
-  const originMeta = resolveAirportMeta(homeBase, customAirports);
+  const pilotLocation = getPilotLocationState(dispatches, logs, homeBase);
+  const isOutstationMode = pilotLocation.isAtOutstation && !options.forceHomeBase;
+  const effectiveDepartureIcao = isOutstationMode
+    ? pilotLocation.currentOrProjectedIcao
+    : homeBase;
+  const originMeta = resolveAirportMeta(effectiveDepartureIcao, customAirports);
   const airlinePrefix = profile.callsignPrefix || 'CX';
   const ignoreQual = Boolean(options.ignoreQualification);
   const division: PilotDivision = ignoreQual ? 'ALL' : profile.pilotDivision || 'ALL';
+  const destinationTierFilter: DestinationTierFilter = options.destinationTier || 'ALL';
+  const cooldownSet = new Set(
+    (options.excludeDestIcaos || []).map((c) => c.trim().toUpperCase()).filter(Boolean)
+  );
 
   const qualifiedFleet = getQualifiedFleetPool(fleet, profile, ignoreQual);
   const maxQualifiedEte =
@@ -1432,8 +1894,17 @@ export function generateOccMissions(
       ? Math.max(...qualifiedFleet.map((a) => getAircraftMaxEteMinutes(a.type)))
       : 1140;
 
-  // If currently in-duty, shift next pre-scheduled ETD window strictly after active task's final ETA
-  const scheduleBaseIso = ftl.activeDuty ? ftl.activeDuty.finalEtaUtc : ftl.nowIso;
+  // Base earliest departure timestamp: strictly after active ETA if airborne
+  const nowMs = new Date(ftl.nowIso).getTime();
+  const availMs = pilotLocation.availableAfterUtc
+    ? new Date(pilotLocation.availableAfterUtc).getTime()
+    : NaN;
+  const scheduleBaseIso =
+    Number.isFinite(availMs) && availMs > nowMs
+      ? pilotLocation.availableAfterUtc!
+      : ftl.activeDuty
+      ? ftl.activeDuty.finalEtaUtc
+      : ftl.nowIso;
 
   const bucketDef =
     OCC_DURATION_BUCKETS.find((b) => b.id === options.durationBucket) || OCC_DURATION_BUCKETS[0];
@@ -1450,19 +1921,33 @@ export function generateOccMissions(
     return options.regions.includes(occRegion);
   };
 
+  const matchesDestinationTier = (tier: DestinationTier): boolean => {
+    if (destinationTierFilter === 'ALL') return true;
+    return tier === destinationTierFilter;
+  };
+
   interface RawCandidate {
     key: string;
-    source: 'CATALOG' | 'TYPE_A' | 'TYPE_B' | 'STRANDED';
+    source:
+      | 'CATALOG'
+      | 'TYPE_A'
+      | 'TYPE_B'
+      | 'STRANDED'
+      | 'OUTSTATION_RETURN'
+      | 'FIFTH_FREEDOM';
     destIcao: string;
     cityZh: string;
     cityEn: string;
     occRegion: OccRegion;
     catalogRegion: Region;
+    destinationTier: DestinationTier;
     destTimezone: string;
     distanceNm: number;
     eteMinutes: number;
     demandTag: DemandTag;
     isCargo: boolean;
+    isOutstationReturn?: boolean;
+    isFifthFreedomExtension?: boolean;
     opsRestriction?: string;
     fifthFreedomStop?: string;
     notes: string;
@@ -1470,7 +1955,6 @@ export function generateOccMissions(
     strandedAircraft?: Aircraft;
   }
 
-  const candidates: RawCandidate[] = [];
   const catalogByDest = new Map<string, RoutePair>();
   for (const r of routes) {
     if (r.hubIcao.toUpperCase() === homeBase) {
@@ -1478,196 +1962,457 @@ export function generateOccMissions(
     }
   }
 
-  // Priority 0: Stranded outstation aircraft recovery (only if aircraft matches qualification)
-  for (const ac of ftl.strandedAircraft) {
-    if (!qualifiedFleet.some((q) => q.registration === ac.registration)) continue;
-    const outstation = ac.currentLocation.toUpperCase();
-    const meta = resolveAirportMeta(outstation, customAirports);
-    const catalogMatch = catalogByDest.get(outstation);
-    const gcNm =
-      catalogMatch?.distanceNm ||
-      calculateGreatCircleNm(homeBase, outstation, customAirports) ||
-      2800;
-    const eteMin = catalogMatch?.estMinutes || estimateFlightMinutesFromNm(gcNm);
-    const occReg = catalogMatch
-      ? mapCatalogRegionToOccRegion(catalogMatch.region, outstation)
-      : '欧洲';
-    if (matchesBucket(eteMin) && matchesRegion(occReg)) {
-      candidates.push({
-        key: `stranded-${ac.registration}-${outstation}`,
-        source: 'STRANDED',
-        destIcao: outstation,
-        cityZh: catalogMatch?.city || meta.city,
-        cityEn: meta.city,
-        occRegion: occReg,
-        catalogRegion: catalogMatch?.region || '自定义',
-        destTimezone: meta.timezone || 'UTC',
-        distanceNm: gcNm,
-        eteMinutes: eteMin,
-        demandTag: '外站滞留接机',
-        isCargo: isFreighterType(ac.type),
-        opsRestriction: catalogMatch?.opsRestriction,
-        notes: `${ac.registration} (${ac.type}) 当前滞留外站 ${outstation}，建议置位接机飞返 ${homeBase}`,
-        existingRoute: catalogMatch,
-        strandedAircraft: ac,
-      });
+  // Helper: balanced selection with cooldown avoidance and cross-tier / cross-region diversity
+  const pickBalancedCandidates = (
+    pool: RawCandidate[],
+    needed: number,
+    alreadyUsedDests: Set<string>,
+    seedOffset: number
+  ): RawCandidate[] => {
+    const fresh = pool.filter((c) => !cooldownSet.has(c.destIcao) && !alreadyUsedDests.has(c.destIcao));
+    const cooled = pool.filter((c) => cooldownSet.has(c.destIcao) && !alreadyUsedDests.has(c.destIcao));
+
+    const orderPool = (list: RawCandidate[], sOff: number) => {
+      if (division === 'CARGO') {
+        const dedicatedCargo = list.filter((c) =>
+          ['EDDF', 'KIAH', 'KMIA', 'KLAX', 'KJFK', 'ZSPD', 'ZBAA', 'OMDB', 'YSSY', 'EGLL', 'PANC'].includes(
+            c.destIcao
+          )
+        );
+        const otherCargo = list.filter((c) => !dedicatedCargo.includes(c));
+        return [
+          ...deterministicShuffle(dedicatedCargo, sOff + 19),
+          ...deterministicShuffle(otherCargo, sOff + 31),
+        ];
+      }
+      return deterministicShuffle(list, sOff + 17);
+    };
+
+    const orderedFresh = orderPool(fresh, seedOffset);
+    const orderedCooled = orderPool(cooled, seedOffset + 53);
+    const selected: RawCandidate[] = [];
+    const localUsed = new Set<string>(alreadyUsedDests);
+
+    const pickFromList = (list: RawCandidate[]) => {
+      // Pass 1: When destinationTierFilter === 'ALL', ensure diverse destination tiers across slots
+      if (destinationTierFilter === 'ALL' && selected.length < needed) {
+        const tierOrder: DestinationTier[] = [
+          'HIDDEN_GEM',
+          'REGIONAL_CITY',
+          'METRO',
+          'MEGA_HUB',
+        ];
+        const rotatedTiers = tierOrder.map(
+          (_, i) => tierOrder[(i + Math.abs(seedOffset)) % tierOrder.length]
+        );
+        const usedRegions = new Set<string>(selected.map((s) => s.occRegion));
+        for (const targetTier of rotatedTiers) {
+          if (selected.length >= needed) break;
+          const match =
+            list.find(
+              (c) =>
+                !localUsed.has(c.destIcao) &&
+                c.destinationTier === targetTier &&
+                !usedRegions.has(c.occRegion)
+            ) ||
+            list.find((c) => !localUsed.has(c.destIcao) && c.destinationTier === targetTier);
+          if (match) {
+            selected.push(match);
+            localUsed.add(match.destIcao);
+            usedRegions.add(match.occRegion);
+          }
+        }
+      }
+
+      // Pass 2: Distinct source + region buckets
+      const seenBuckets = new Set<string>(selected.map((s) => `${s.source}-${s.occRegion}`));
+      for (const c of list) {
+        if (selected.length >= needed) break;
+        if (localUsed.has(c.destIcao)) continue;
+        const divKey = `${c.source}-${c.occRegion}`;
+        if (!seenBuckets.has(divKey)) {
+          selected.push(c);
+          localUsed.add(c.destIcao);
+          seenBuckets.add(divKey);
+        }
+      }
+
+      // Pass 3: Fill remaining slots from list
+      for (const c of list) {
+        if (selected.length >= needed) break;
+        if (localUsed.has(c.destIcao)) continue;
+        selected.push(c);
+        localUsed.add(c.destIcao);
+      }
+    };
+
+    // Prefer fresh (non-cooldown) first; only touch cooldown pool if fresh exhausted
+    pickFromList(orderedFresh);
+    if (selected.length < needed) {
+      pickFromList(orderedCooled);
     }
-  }
-
-  // Layer 1: Existing User Route Catalog
-  if (options.source === 'ALL' || options.source === 'CATALOG') {
-    for (const r of routes) {
-      if (r.hubIcao.toUpperCase() !== homeBase) continue;
-      const occReg = mapCatalogRegionToOccRegion(r.region, r.destIcao);
-      if (!matchesBucket(r.estMinutes) || !matchesRegion(occReg)) continue;
-      const destMeta = resolveAirportMeta(r.destIcao, customAirports);
-      const isCargoMode = division === 'CARGO';
-      const demandTag: DemandTag = isCargoMode
-        ? '货运刚需'
-        : r.estMinutes >= 660
-        ? '日常客运刚需'
-        : r.region === '日韩' || r.region === '东南亚'
-        ? '旅游旺季加班'
-        : '商旅会议加密';
-      candidates.push({
-        key: `cat-${r.id}`,
-        source: 'CATALOG',
-        destIcao: r.destIcao.toUpperCase(),
-        cityZh: r.city,
-        cityEn: destMeta.city || r.city,
-        occRegion: occReg,
-        catalogRegion: r.region,
-        destTimezone: r.destTimezone || destMeta.timezone || 'UTC',
-        distanceNm: r.distanceNm,
-        eteMinutes: r.estMinutes,
-        demandTag,
-        isCargo: isCargoMode,
-        opsRestriction: r.opsRestriction,
-        notes: isCargoMode ? `全货机洲际/区域货运包机 · ${r.city}` : r.notes || '航线库标准班次',
-        existingRoute: isCargoMode ? undefined : r,
-      });
-    }
-  }
-
-  // Layer 2: Dynamic A/B Expansion Pool
-  if (options.source === 'ALL' || options.source === 'TYPE_A' || options.source === 'TYPE_B') {
-    for (const exp of OCC_EXPANSION_POOL) {
-      if (options.source !== 'ALL' && exp.source !== options.source) continue;
-      if (exp.icao === homeBase) continue;
-      // Enforce PAX division excluding pure cargo-only missions
-      if (division === 'PAX' && (exp.isCargo || exp.demandTag === '货运刚需')) continue;
-
-      const catalogDup = catalogByDest.get(exp.icao);
-      if (catalogDup && options.source === 'ALL' && division !== 'CARGO') continue;
-
-      const destMeta = resolveAirportMeta(exp.icao, customAirports);
-      const gcNm = calculateGreatCircleNm(homeBase, exp.icao, customAirports) || 3200;
-      const eteMin =
-        homeBase === 'VHHH' && exp.vhhhEteMin
-          ? exp.vhhhEteMin
-          : estimateFlightMinutesFromNm(gcNm);
-
-      if (!matchesBucket(eteMin) || !matchesRegion(exp.occRegion)) continue;
-
-      const forceCargo = division === 'CARGO';
-      candidates.push({
-        key: `exp-${exp.source}-${exp.icao}`,
-        source: exp.source,
-        destIcao: exp.icao,
-        cityZh: exp.cityZh,
-        cityEn: exp.cityEn,
-        occRegion: exp.occRegion,
-        catalogRegion: exp.catalogRegion,
-        destTimezone: destMeta.timezone || 'UTC',
-        distanceNm: gcNm,
-        eteMinutes: eteMin,
-        demandTag: forceCargo ? '货运刚需' : exp.demandTag,
-        isCargo: forceCargo || Boolean(exp.isCargo),
-        opsRestriction: exp.opsRestriction,
-        fifthFreedomStop: exp.fifthFreedomStop,
-        notes: forceCargo && !exp.isCargo ? `航空货运干线/旺季包机 · ${exp.cityZh}` : exp.notesZh,
-        existingRoute: forceCargo ? undefined : catalogDup,
-      });
-    }
-  }
-
-  // Separate priority stranded & (for CARGO division) dedicated cargo hubs first
-  const strandedCandidates = candidates.filter((c) => c.source === 'STRANDED');
-  let regularPool = candidates.filter((c) => c.source !== 'STRANDED');
-  if (division === 'CARGO') {
-    const dedicatedCargo = regularPool.filter((c) =>
-      ['EDDF', 'KIAH', 'KMIA', 'KLAX', 'KJFK', 'ZSPD', 'ZBAA', 'OMDB', 'YSSY', 'EGLL'].includes(
-        c.destIcao
-      )
-    );
-    const otherCargo = regularPool.filter((c) => !dedicatedCargo.includes(c));
-    regularPool = [
-      ...deterministicShuffle(dedicatedCargo, options.seedOffset + 19),
-      ...deterministicShuffle(otherCargo, options.seedOffset + 31),
-    ];
-  } else {
-    regularPool = deterministicShuffle(regularPool, options.seedOffset + 17);
-  }
+    return selected;
+  };
 
   const picked: RawCandidate[] = [];
   const usedDests = new Set<string>();
 
-  for (const s of strandedCandidates) {
-    if (picked.length >= count) break;
-    if (!usedDests.has(s.destIcao)) {
-      picked.push(s);
-      usedDests.add(s.destIcao);
-    }
-  }
+  if (isOutstationMode) {
+    // =========================================================================
+    // OUTSTATION MODE:
+    //   Slot A (index 0): Forced Return Mainline ([OUTSTATION] -> [HOME])
+    //   Slots B/C/D: Fifth-Freedom Extensions ([OUTSTATION] -> [ONWARD])
+    // =========================================================================
+    const outstationIcao = effectiveDepartureIcao;
+    const homeMeta = resolveAirportMeta(homeBase, customAirports);
+    const matchingHomeRoute = catalogByDest.get(outstationIcao);
+    const returnNm =
+      matchingHomeRoute?.distanceNm ||
+      calculateGreatCircleNm(outstationIcao, homeBase, customAirports) ||
+      3000;
+    const returnEte = matchingHomeRoute?.estMinutes || estimateFlightMinutesFromNm(returnNm);
+    const isCargoMode = division === 'CARGO';
 
-  const seenBuckets = new Set<string>();
-  for (const c of regularPool) {
-    if (picked.length >= count) break;
-    if (usedDests.has(c.destIcao)) continue;
-    const divKey = `${c.source}-${c.occRegion}`;
-    if (!seenBuckets.has(divKey)) {
+    // Prefer aircraft parked at outstation, or the active aircraft enroute to outstation
+    const outstationAircraft =
+      qualifiedFleet.find(
+        (a) =>
+          a.currentLocation.toUpperCase() === outstationIcao &&
+          getAircraftMaxEteMinutes(a.type) >= returnEte
+      ) ||
+      (pilotLocation.activeAircraftReg
+        ? qualifiedFleet.find(
+            (a) =>
+              a.registration.toUpperCase() === pilotLocation.activeAircraftReg?.toUpperCase() &&
+              getAircraftMaxEteMinutes(a.type) >= returnEte
+          )
+        : undefined);
+
+    picked.push({
+      key: `outstation-return-${outstationIcao}-${homeBase}`,
+      source: 'OUTSTATION_RETURN',
+      destIcao: homeBase,
+      cityZh: homeMeta.city || homeBase,
+      cityEn: homeMeta.city || homeBase,
+      occRegion: matchingHomeRoute
+        ? mapCatalogRegionToOccRegion(matchingHomeRoute.region, outstationIcao)
+        : '中国大陆',
+      catalogRegion: matchingHomeRoute?.region || '大中华',
+      destinationTier: getDestinationTier(homeBase),
+      destTimezone: homeMeta.timezone || 'UTC',
+      distanceNm: returnNm,
+      eteMinutes: returnEte,
+      demandTag: isCargoMode ? '货运刚需' : '日常客运刚需',
+      isCargo: isCargoMode,
+      isOutstationReturn: true,
+      opsRestriction: matchingHomeRoute?.opsRestriction,
+      notes:
+        pilotLocation.lastCrewRole === 'DEADHEAD'
+          ? `外站 ${outstationIcao} 置位衔接 · 休整后 PIC 主飞返港 ${homeBase}`
+          : `外站 ${outstationIcao} 返港主线 · 执飞回基地 ${homeBase}`,
+      existingRoute: isCargoMode ? undefined : matchingHomeRoute,
+      strandedAircraft: outstationAircraft,
+    });
+    usedDests.add(homeBase);
+    usedDests.add(outstationIcao);
+
+    // Build Fifth-Freedom Onward Pool from both routes & expansion pool
+    const onwardCandidates: RawCandidate[] = [];
+    const seenOnward = new Set<string>([homeBase, outstationIcao]);
+
+    const addOnwardCandidate = (item: {
+      icao: string;
+      cityZh: string;
+      cityEn: string;
+      occRegion: OccRegion;
+      catalogRegion: Region;
+      destinationTier: DestinationTier;
+      opsRestriction?: string;
+      isCargo?: boolean;
+      notesZh: string;
+    }) => {
+      const code = item.icao.toUpperCase();
+      if (seenOnward.has(code)) return;
+      if (division === 'PAX' && item.isCargo) return;
+
+      const gcNm = calculateGreatCircleNm(outstationIcao, code, customAirports);
+      const maxFifthFreedomNm =
+        options.durationBucket === '12-14' ||
+        options.durationBucket === '14-16' ||
+        options.regions.length > 0
+          ? 7400
+          : 4850;
+      if (!gcNm || gcNm < 220 || gcNm > maxFifthFreedomNm) return;
+      const eteMin = estimateFlightMinutesFromNm(gcNm);
+      if (!matchesBucket(eteMin) || !matchesRegion(item.occRegion)) return;
+      if (!matchesDestinationTier(item.destinationTier)) return;
+
+      seenOnward.add(code);
+      const meta = resolveAirportMeta(code, customAirports);
+      const forceCargo = division === 'CARGO';
+      onwardCandidates.push({
+        key: `5f-${outstationIcao}-${code}`,
+        source: 'FIFTH_FREEDOM',
+        destIcao: code,
+        cityZh: item.cityZh,
+        cityEn: item.cityEn || meta.city || code,
+        occRegion: item.occRegion,
+        catalogRegion: item.catalogRegion,
+        destinationTier: item.destinationTier,
+        destTimezone: meta.timezone || 'UTC',
+        distanceNm: gcNm,
+        eteMinutes: eteMin,
+        demandTag: forceCargo ? '货运刚需' : '新航点/第五航权开拓',
+        isCargo: forceCargo || Boolean(item.isCargo),
+        isFifthFreedomExtension: true,
+        fifthFreedomStop: outstationIcao,
+        opsRestriction: item.opsRestriction,
+        notes: `经 ${outstationIcao} 第五航权延伸至 ${item.cityZh} · ${item.notesZh}`,
+      });
+    };
+
+    for (const exp of OCC_EXPANSION_POOL) {
+      addOnwardCandidate({
+        icao: exp.icao,
+        cityZh: exp.cityZh,
+        cityEn: exp.cityEn,
+        occRegion: exp.occRegion,
+        catalogRegion: exp.catalogRegion,
+        destinationTier: getDestinationTier(exp.icao, exp.destinationTier),
+        opsRestriction: exp.opsRestriction,
+        isCargo: exp.isCargo,
+        notesZh: exp.notesZh,
+      });
+    }
+    for (const r of routes) {
+      const destUpper = r.destIcao.toUpperCase();
+      const occReg = mapCatalogRegionToOccRegion(r.region, destUpper);
+      const meta = resolveAirportMeta(destUpper, customAirports);
+      addOnwardCandidate({
+        icao: destUpper,
+        cityZh: r.city,
+        cityEn: meta.city || r.city,
+        occRegion: occReg,
+        catalogRegion: r.region,
+        destinationTier: getDestinationTier(destUpper, r.destinationTier),
+        opsRestriction: r.opsRestriction,
+        notesZh: r.notes || '跨区延伸航段',
+      });
+    }
+
+    const pickedOnward = pickBalancedCandidates(
+      onwardCandidates,
+      Math.max(0, count - 1),
+      usedDests,
+      options.seedOffset
+    );
+    for (const c of pickedOnward) {
       picked.push(c);
       usedDests.add(c.destIcao);
-      seenBuckets.add(divKey);
+    }
+  } else {
+    // =========================================================================
+    // HOME BASE MODE
+    // =========================================================================
+    const candidates: RawCandidate[] = [];
+
+    // Priority 0: Stranded outstation aircraft recovery (only if aircraft matches qualification)
+    for (const ac of ftl.strandedAircraft) {
+      if (!qualifiedFleet.some((q) => q.registration === ac.registration)) continue;
+      const outstation = ac.currentLocation.toUpperCase();
+      const meta = resolveAirportMeta(outstation, customAirports);
+      const catalogMatch = catalogByDest.get(outstation);
+      const gcNm =
+        catalogMatch?.distanceNm ||
+        calculateGreatCircleNm(homeBase, outstation, customAirports) ||
+        2800;
+      const eteMin = catalogMatch?.estMinutes || estimateFlightMinutesFromNm(gcNm);
+      const occReg = catalogMatch
+        ? mapCatalogRegionToOccRegion(catalogMatch.region, outstation)
+        : '欧洲';
+      const destTier = getDestinationTier(outstation, catalogMatch?.destinationTier);
+      if (matchesBucket(eteMin) && matchesRegion(occReg) && matchesDestinationTier(destTier)) {
+        candidates.push({
+          key: `stranded-${ac.registration}-${outstation}`,
+          source: 'STRANDED',
+          destIcao: outstation,
+          cityZh: catalogMatch?.city || meta.city,
+          cityEn: meta.city,
+          occRegion: occReg,
+          catalogRegion: catalogMatch?.region || '自定义',
+          destinationTier: destTier,
+          destTimezone: meta.timezone || 'UTC',
+          distanceNm: gcNm,
+          eteMinutes: eteMin,
+          demandTag: '外站滞留接机',
+          isCargo: isFreighterType(ac.type),
+          opsRestriction: catalogMatch?.opsRestriction,
+          notes: `${ac.registration} (${ac.type}) 当前滞留外站 ${outstation}，建议置位接机飞返 ${homeBase}`,
+          existingRoute: catalogMatch,
+          strandedAircraft: ac,
+        });
+      }
+    }
+
+    // Layer 1: Existing User Route Catalog
+    if (options.source === 'ALL' || options.source === 'CATALOG') {
+      for (const r of routes) {
+        if (r.hubIcao.toUpperCase() !== homeBase) continue;
+        const destUpper = r.destIcao.toUpperCase();
+        const occReg = mapCatalogRegionToOccRegion(r.region, destUpper);
+        const destTier = getDestinationTier(destUpper, r.destinationTier);
+        if (
+          !matchesBucket(r.estMinutes) ||
+          !matchesRegion(occReg) ||
+          !matchesDestinationTier(destTier)
+        ) {
+          continue;
+        }
+        const destMeta = resolveAirportMeta(destUpper, customAirports);
+        const isCargoMode = division === 'CARGO';
+        const demandTag: DemandTag = isCargoMode
+          ? '货运刚需'
+          : r.estMinutes >= 660
+          ? '日常客运刚需'
+          : r.region === '日韩' || r.region === '东南亚'
+          ? '旅游旺季加班'
+          : '商旅会议加密';
+        candidates.push({
+          key: `cat-${r.id}`,
+          source: 'CATALOG',
+          destIcao: destUpper,
+          cityZh: r.city,
+          cityEn: destMeta.city || r.city,
+          occRegion: occReg,
+          catalogRegion: r.region,
+          destinationTier: destTier,
+          destTimezone: r.destTimezone || destMeta.timezone || 'UTC',
+          distanceNm: r.distanceNm,
+          eteMinutes: r.estMinutes,
+          demandTag,
+          isCargo: isCargoMode,
+          opsRestriction: r.opsRestriction,
+          notes: isCargoMode ? `全货机洲际/区域货运包机 · ${r.city}` : r.notes || '航线库标准班次',
+          existingRoute: isCargoMode ? undefined : r,
+        });
+      }
+    }
+
+    // Layer 2: Dynamic A/B Expansion Pool (including 14 Hidden Gems & Featured Destinations)
+    if (options.source === 'ALL' || options.source === 'TYPE_A' || options.source === 'TYPE_B') {
+      for (const exp of OCC_EXPANSION_POOL) {
+        if (options.source !== 'ALL' && exp.source !== options.source) continue;
+        if (exp.icao === homeBase) continue;
+        if (division === 'PAX' && (exp.isCargo || exp.demandTag === '货运刚需')) continue;
+
+        const catalogDup = catalogByDest.get(exp.icao);
+        if (catalogDup && options.source === 'ALL' && division !== 'CARGO') continue;
+
+        const destTier = getDestinationTier(exp.icao, exp.destinationTier);
+        if (!matchesDestinationTier(destTier)) continue;
+
+        const destMeta = resolveAirportMeta(exp.icao, customAirports);
+        const gcNm = calculateGreatCircleNm(homeBase, exp.icao, customAirports) || 3200;
+        const eteMin =
+          homeBase === 'VHHH' && exp.vhhhEteMin
+            ? exp.vhhhEteMin
+            : estimateFlightMinutesFromNm(gcNm);
+
+        if (!matchesBucket(eteMin) || !matchesRegion(exp.occRegion)) continue;
+
+        const forceCargo = division === 'CARGO';
+        candidates.push({
+          key: `exp-${exp.source}-${exp.icao}`,
+          source: exp.source,
+          destIcao: exp.icao,
+          cityZh: exp.cityZh,
+          cityEn: exp.cityEn,
+          occRegion: exp.occRegion,
+          catalogRegion: exp.catalogRegion,
+          destinationTier: destTier,
+          destTimezone: destMeta.timezone || 'UTC',
+          distanceNm: gcNm,
+          eteMinutes: eteMin,
+          demandTag: forceCargo ? '货运刚需' : exp.demandTag,
+          isCargo: forceCargo || Boolean(exp.isCargo),
+          opsRestriction: exp.opsRestriction,
+          fifthFreedomStop: exp.fifthFreedomStop,
+          notes: forceCargo && !exp.isCargo ? `航空货运干线/旺季包机 · ${exp.cityZh}` : exp.notesZh,
+          existingRoute: forceCargo ? undefined : catalogDup,
+        });
+      }
+    }
+
+    const strandedCandidates = candidates.filter((c) => c.source === 'STRANDED');
+    const regularPool = candidates.filter((c) => c.source !== 'STRANDED');
+
+    for (const s of strandedCandidates) {
+      if (picked.length >= count) break;
+      if (!usedDests.has(s.destIcao)) {
+        picked.push(s);
+        usedDests.add(s.destIcao);
+      }
+    }
+
+    const balancedRegular = pickBalancedCandidates(
+      regularPool,
+      Math.max(0, count - picked.length),
+      usedDests,
+      options.seedOffset
+    );
+    for (const c of balancedRegular) {
+      picked.push(c);
+      usedDests.add(c.destIcao);
     }
   }
-  for (const c of regularPool) {
-    if (picked.length >= count) break;
-    if (usedDests.has(c.destIcao)) continue;
-    picked.push(c);
-    usedDests.add(c.destIcao);
-  }
 
-  // Hard Dispatch Gate: reserve all currently active/pending dispatch flight numbers
+  // Hard Dispatch Gate: reserve actively airborne / scheduled legs so OCC never collides
   const batchUsedFlightNos = new Set<string>();
   for (const d of dispatches) {
     if (d.status === 'COMPLETED') continue;
-    if (d.outbound?.flightNo) batchUsedFlightNos.add(normalizeFlightNumber(d.outbound.flightNo));
-    if (d.inbound?.flightNo) batchUsedFlightNos.add(normalizeFlightNumber(d.inbound.flightNo));
+    if (
+      d.outbound?.flightNo &&
+      (d.status === 'OUTBOUND' || (d.status === 'SCHEDULED' && d.tripType !== 'ONE_WAY_IN'))
+    ) {
+      batchUsedFlightNos.add(normalizeFlightNumber(d.outbound.flightNo));
+    }
+    if (
+      d.inbound?.flightNo &&
+      (d.status === 'INBOUND' || (d.status === 'SCHEDULED' && d.tripType === 'ONE_WAY_IN'))
+    ) {
+      batchUsedFlightNos.add(normalizeFlightNumber(d.inbound.flightNo));
+    }
   }
   const batchUsedRegs = new Set<string>();
 
   const passesHardDispatchGate = (
     outNo: string,
     inNo: string,
-    destIcao: string,
+    guardDestIcao: string,
     occRegion: OccRegion,
     tier: FlightNumberTier,
-    checkTierBand: boolean
+    checkTierBand: boolean,
+    isReturnHomePrimary = false
   ): boolean => {
     const outNorm = normalizeFlightNumber(outNo);
     const inNorm = normalizeFlightNumber(inNo);
     if (!outNorm || !inNorm || outNorm === inNorm) return false;
-    if (batchUsedFlightNos.has(outNorm) || batchUsedFlightNos.has(inNorm)) return false;
+    if (batchUsedFlightNos.has(outNorm)) return false;
+    // For outstation return primary (one-way back home), inboundFlightNo is just the paired outbound reference (may currently be airborne as CX809)
+    if (!isReturnHomePrimary && batchUsedFlightNos.has(inNorm)) return false;
 
     const outNum = extractFlightNumericPart(outNorm);
     const inNum = extractFlightNumericPart(inNorm);
     if (outNum === null || inNum === null) return false;
-    if (outNum % 2 !== 1 || inNum % 2 !== 0) return false;
+    if (isReturnHomePrimary) {
+      if (outNum % 2 !== 0 || inNum % 2 !== 1) return false;
+    } else {
+      if (outNum % 2 !== 1 || inNum % 2 !== 0) return false;
+    }
 
     // Cross-destination real-world blacklist check (same-route seasonal like YBCS CX147/146 is allowed)
-    const outConflicts = checkFlightNumberConflicts(outNorm, [], undefined, destIcao);
-    const inConflicts = checkFlightNumberConflicts(inNorm, [], undefined, destIcao);
+    const outConflicts = checkFlightNumberConflicts(outNorm, [], undefined, guardDestIcao);
+    const inConflicts = checkFlightNumberConflicts(inNorm, [], undefined, guardDestIcao);
     if (
       outConflicts.some((c) => c.severity === 'conflict') ||
       inConflicts.some((c) => c.severity === 'conflict')
@@ -1676,8 +2421,8 @@ export function generateOccMissions(
     }
 
     if (checkTierBand && outNorm.startsWith('CX')) {
-      if (!isFlightNumberInExpectedTierBand(outNorm, occRegion, tier, destIcao)) return false;
-      if (!isFlightNumberInExpectedTierBand(inNorm, occRegion, tier, destIcao)) return false;
+      if (!isFlightNumberInExpectedTierBand(outNorm, occRegion, tier, guardDestIcao)) return false;
+      if (!isFlightNumberInExpectedTierBand(inNorm, occRegion, tier, guardDestIcao)) return false;
     }
 
     return true;
@@ -1707,7 +2452,14 @@ export function generateOccMissions(
     let dutyMode: OccMissionDutyMode;
     let ftlRecommendedDhReason: string | undefined;
 
-    if (cand.source === 'STRANDED') {
+    if (cand.isOutstationReturn) {
+      dutyMode = 'ONE_WAY_PIC';
+      if (pilotLocation.lastCrewRole === 'DEADHEAD') {
+        ftlRecommendedDhReason = `前序为 DEADHEAD 置位赴 ${effectiveDepartureIcao}，已安排外站酒店满休后 PIC 主驾执飞返港`;
+      }
+    } else if (cand.isFifthFreedomExtension) {
+      dutyMode = options.dutyMode === 'SMART' ? 'ONE_WAY_PIC' : options.dutyMode;
+    } else if (cand.source === 'STRANDED') {
       dutyMode = options.dutyMode === 'SMART' ? 'DH_PIC' : options.dutyMode;
       ftlRecommendedDhReason = `外站 ${cand.destIcao} 滞留飞机接机：去程置位赴外站，休整后主飞返港`;
     } else if (options.dutyMode === 'SMART') {
@@ -1735,8 +2487,40 @@ export function generateOccMissions(
     let outboundFlightNo: string;
     let inboundFlightNo: string;
     let lockedCatalogPair = false;
+    const guardDestIcao = cand.isOutstationReturn ? effectiveDepartureIcao : cand.destIcao;
 
-    if (cand.existingRoute && !isCargoMission) {
+    if (cand.isOutstationReturn) {
+      if (cand.existingRoute && !isCargoMission) {
+        // Return mainline: primary leg is the catalog's inboundFlightNo (even, e.g. CX808)
+        outboundFlightNo = cand.existingRoute.inboundFlightNo;
+        inboundFlightNo = cand.existingRoute.outboundFlightNo;
+        flightTier =
+          cand.existingRoute.flightTier ||
+          inferTierFromFlightNumber(cand.existingRoute.inboundFlightNo);
+        lockedCatalogPair = true;
+      } else {
+        flightTier = classifyFlightNumberTier({
+          destIcao: effectiveDepartureIcao,
+          region: cand.occRegion,
+          distanceNm: cand.distanceNm,
+          eteMinutes: cand.eteMinutes,
+          source: 'TYPE_B',
+          demandTag: cand.demandTag,
+          isCargo: isCargoMission,
+          aircraftType: recommendedAc.type,
+        });
+        const safePair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
+          tier: flightTier,
+          isCargo: isCargoMission,
+          seedKey: `ret-${effectiveDepartureIcao}-${options.seedOffset}`,
+          destIcao: effectiveDepartureIcao,
+          excludeNumbers: batchUsedFlightNos,
+        });
+        // Swap so return-to-home primary leg is EVEN
+        outboundFlightNo = safePair.inboundFlightNo;
+        inboundFlightNo = safePair.outboundFlightNo;
+      }
+    } else if (cand.existingRoute && !isCargoMission) {
       outboundFlightNo = cand.existingRoute.outboundFlightNo;
       inboundFlightNo = cand.existingRoute.inboundFlightNo;
       flightTier =
@@ -1748,7 +2532,12 @@ export function generateOccMissions(
         region: cand.occRegion,
         distanceNm: cand.distanceNm,
         eteMinutes: cand.eteMinutes,
-        source: cand.source,
+        source:
+          cand.isFifthFreedomExtension ||
+          cand.source === 'FIFTH_FREEDOM' ||
+          cand.source === 'OUTSTATION_RETURN'
+            ? 'TYPE_B'
+            : cand.source,
         demandTag: cand.demandTag,
         isCargo: isCargoMission,
         aircraftType: recommendedAc.type,
@@ -1757,7 +2546,7 @@ export function generateOccMissions(
       const safePair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
         tier: flightTier,
         isCargo: isCargoMission,
-        seedKey: `${cand.destIcao}-${cand.source}-${options.seedOffset}`,
+        seedKey: `${effectiveDepartureIcao}-${cand.destIcao}-${cand.source}-${options.seedOffset}`,
         destIcao: cand.destIcao,
         excludeNumbers: batchUsedFlightNos,
       });
@@ -1770,34 +2559,40 @@ export function generateOccMissions(
       !passesHardDispatchGate(
         outboundFlightNo,
         inboundFlightNo,
-        cand.destIcao,
+        guardDestIcao,
         cand.occRegion,
         flightTier,
-        !lockedCatalogPair
+        !lockedCatalogPair,
+        Boolean(cand.isOutstationReturn)
       )
     ) {
-      // If a locked catalog route is already active in dispatches, issue a Tier 2 extra flight instead
       if (lockedCatalogPair && !isCargoMission) {
         flightTier = 'TIER2_EXTRA';
       }
-      for (let attempt = 1; attempt <= 5; attempt += 1) {
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
         const retryPair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
           tier: flightTier,
           isCargo: isCargoMission,
-          seedKey: `${cand.destIcao}-gate-${options.seedOffset}-${attempt}`,
-          destIcao: cand.destIcao,
+          seedKey: `${effectiveDepartureIcao}-${cand.destIcao}-gate-${options.seedOffset}-${attempt}`,
+          destIcao: guardDestIcao,
           excludeNumbers: batchUsedFlightNos,
         });
-        outboundFlightNo = retryPair.outboundFlightNo;
-        inboundFlightNo = retryPair.inboundFlightNo;
+        if (cand.isOutstationReturn) {
+          outboundFlightNo = retryPair.inboundFlightNo;
+          inboundFlightNo = retryPair.outboundFlightNo;
+        } else {
+          outboundFlightNo = retryPair.outboundFlightNo;
+          inboundFlightNo = retryPair.inboundFlightNo;
+        }
         if (
           passesHardDispatchGate(
             outboundFlightNo,
             inboundFlightNo,
-            cand.destIcao,
+            guardDestIcao,
             cand.occRegion,
             flightTier,
-            true
+            true,
+            Boolean(cand.isOutstationReturn)
           )
         ) {
           break;
@@ -1806,12 +2601,27 @@ export function generateOccMissions(
     }
 
     batchUsedFlightNos.add(normalizeFlightNumber(outboundFlightNo));
-    batchUsedFlightNos.add(normalizeFlightNumber(inboundFlightNo));
+    if (!cand.isOutstationReturn) {
+      batchUsedFlightNos.add(normalizeFlightNumber(inboundFlightNo));
+    }
 
     const tierMeta = getTierEconomicMeta(flightTier);
 
+    // For outstation departures after arrival/deadhead, add realistic hotel rest buffer before ETD
+    const outstationRestBufferMin = isOutstationMode
+      ? pilotLocation.status === 'IN_FLIGHT_TO_OUTSTATION' || pilotLocation.lastCrewRole === 'DEADHEAD'
+        ? cand.eteMinutes >= 360
+          ? 14 * 60
+          : 120
+        : 0
+      : 0;
+    const effectiveScheduleBaseIso =
+      outstationRestBufferMin > 0
+        ? addMinutesUtc(scheduleBaseIso, outstationRestBufferMin)
+        : scheduleBaseIso;
+
     const sched = computeScheduleWithCurfewCheck(
-      scheduleBaseIso,
+      effectiveScheduleBaseIso,
       cand.destIcao,
       cand.eteMinutes,
       dutyMode,
@@ -1820,19 +2630,24 @@ export function generateOccMissions(
       idx * 45
     );
 
-    const corridor = generateCorridorGuidance(homeBase, cand.destIcao, cand.occRegion, customAirports);
+    const corridor = generateCorridorGuidance(
+      effectiveDepartureIcao,
+      cand.destIcao,
+      cand.occRegion,
+      customAirports
+    );
     const loadsheet = computeLoadsheetForMission(
       recommendedAc.type,
       cand.eteMinutes,
       cand.demandTag,
-      `${cand.destIcao}-${outboundFlightNo}-${options.seedOffset}`
+      `${effectiveDepartureIcao}-${cand.destIcao}-${outboundFlightNo}-${options.seedOffset}`
     );
-    const previousLoggedRoute = findLatestLoggedRoute(logs, homeBase, cand.destIcao);
+    const previousLoggedRoute = findLatestLoggedRoute(logs, effectiveDepartureIcao, cand.destIcao);
 
     proposals.push({
       id: `occ-${cand.key}-${options.seedOffset}-${idx}`,
       source: cand.source,
-      originIcao: homeBase,
+      originIcao: effectiveDepartureIcao,
       originIata: originMeta.iata,
       destIcao: cand.destIcao,
       destIata: destMeta.iata || cand.destIcao.slice(1),
@@ -1840,6 +2655,7 @@ export function generateOccMissions(
       cityEn: cand.cityEn,
       occRegion: cand.occRegion,
       catalogRegion: cand.catalogRegion,
+      destinationTier: cand.destinationTier,
       destTimezone: cand.destTimezone,
       distanceNm: cand.distanceNm,
       eteMinutes: cand.eteMinutes,
@@ -1851,6 +2667,8 @@ export function generateOccMissions(
       tierEconLabelEn: tierMeta.econEn,
       demandTag: cand.demandTag,
       isCargo: isCargoMission,
+      isOutstationReturn: cand.isOutstationReturn,
+      isFifthFreedomExtension: cand.isFifthFreedomExtension,
       dutyMode,
       outboundCrewRole,
       inboundCrewRole,
@@ -1873,11 +2691,17 @@ export function generateOccMissions(
       previousLoggedRoute,
       notes: cand.notes,
       existingRouteId: cand.existingRoute?.id,
-      isNewRoute: !cand.existingRoute,
+      isNewRoute: !cand.existingRoute && !cand.isOutstationReturn,
     });
   }
 
-  return { ftl, proposals };
+  return {
+    ftl,
+    pilotLocation,
+    effectiveDepartureIcao,
+    isOutstationMode,
+    proposals,
+  };
 }
 
 /**
@@ -1938,6 +2762,7 @@ export function buildDispatchFromOccProposal(
         notes: proposal.notes,
         opsRestriction: proposal.opsRestriction,
         flightTier: proposal.flightTier,
+        destinationTier: proposal.destinationTier,
         isCustom: true,
       }
     : undefined;
@@ -2027,9 +2852,14 @@ export function buildOccContextForAi(
   fleet: Aircraft[],
   dispatches: DispatchTask[],
   ftl: FtlSummary,
-  filters: OccFilterOptions
+  filters: OccFilterOptions,
+  pilotLocation?: PilotLocationState
 ): string {
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
+  const effectiveDep =
+    pilotLocation && pilotLocation.isAtOutstation && !filters.forceHomeBase
+      ? pilotLocation.currentOrProjectedIcao
+      : homeBase;
   const busyRegs = new Set(
     dispatches
       .filter((d) => d.status !== 'COMPLETED')
@@ -2062,10 +2892,17 @@ export function buildOccContextForAi(
 
   const baseForExample = ftl.activeDuty ? ftl.activeDuty.finalEtaUtc : ftl.nowIso;
 
+  const locationLine = pilotLocation
+    ? `Pilot Location: ${pilotLocation.currentOrProjectedIcao} (${pilotLocation.status}${
+        pilotLocation.availableAfterUtc ? `, available after ${pilotLocation.availableAfterUtc}` : ''
+      }) | Dispatch Origin=${effectiveDep}${filters.forceHomeBase ? ' (Forced Home Base)' : ''}`
+    : `Pilot Location: ${homeBase} (AT_HOME)`;
+
   const lines = [
     `[MyEFB OCC Dispatch Context]`,
     `SimNow (UTC): ${ftl.nowIso}`,
     `Airline / Hub: ${profile.airlineName} (${profile.airlineIcao} / ${profile.callsignPrefix}) @ ${homeBase}`,
+    locationLine,
     qualLine,
     dutyLine,
     `Last PIC Flight: ${
@@ -2090,9 +2927,9 @@ export function buildOccContextForAi(
       filters.durationBucket === 'ALL' ? 'ALL' : `${filters.durationBucket}h`
     } (${filters.timeMetric}), Regions=${
       filters.regions.length > 0 ? filters.regions.join('/') : 'ALL'
-    }, Source=${filters.source}, DutyMode=${filters.dutyMode}, IgnoreQualification=${Boolean(
-      filters.ignoreQualification
-    )}`,
+    }, DestTier=${filters.destinationTier || 'ALL'}, Source=${filters.source}, DutyMode=${
+      filters.dutyMode
+    }, IgnoreQualification=${Boolean(filters.ignoreQualification)}`,
     `Rule: Flight numbers MUST follow odd-outbound/even-inbound regional rules and MUST NOT conflict with real-world ${profile.callsignPrefix} mainline flight numbers.`,
     `Reply with JSON for MyEFB import: {"destIcao":"PHNL","city":"檀香山","outboundFlightNo":"CX809","inboundFlightNo":"CX808","aircraftReg":"B-LXS","dutyMode":"PIC_PIC","etdUtc":"${roundUpToNext15MinUtc(
       baseForExample,
@@ -2244,6 +3081,7 @@ export function parseAiMissionJson(
     cityEn: destMeta.city || cityZh,
     occRegion,
     catalogRegion,
+    destinationTier: getDestinationTier(destIcao, existingRoute?.destinationTier),
     destTimezone: destMeta.timezone || 'UTC',
     distanceNm: gcNm,
     eteMinutes,

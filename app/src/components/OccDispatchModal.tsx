@@ -11,6 +11,7 @@ import {
   Dices,
   ExternalLink,
   Info,
+  MapPin,
   Package,
   Plane,
   Radio,
@@ -36,13 +37,16 @@ import {
   buildOccContextForAi,
   buildSimbriefDispatchUrl,
   computeLoadsheetForMission,
+  DestinationTierFilter,
   DurationBucket,
   DutyModeFilter,
   formatLoadsheetSummary,
   FtlStandard,
   generateOccMissions,
+  getDestinationTierMeta,
   getTierEconomicMeta,
   getQualifiedFleetPool,
+  OCC_DESTINATION_TIERS,
   OCC_DURATION_BUCKETS,
   OCC_REGIONS,
   OccLoadsheet,
@@ -118,9 +122,13 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [timeMetric, setTimeMetric] = useState<TimeMetric>('FLIGHT');
   const [selectedRegions, setSelectedRegions] = useState<OccRegion[]>([]);
   const [sourceFilter, setSourceFilter] = useState<RouteSourceFilter>('ALL');
+  const [destinationTier, setDestinationTier] = useState<DestinationTierFilter>('ALL');
   const [dutyFilter, setDutyFilter] = useState<DutyModeFilter>('SMART');
   const [ignoreQualification, setIgnoreQualification] = useState<boolean>(false);
+  const [forceHomeBase, setForceHomeBase] = useState<boolean>(false);
   const [seedOffset, setSeedOffset] = useState<number>(0);
+  // Keep last 3 shown destination batches to strongly suppress repeats when rerolling
+  const [recentBatches, setRecentBatches] = useState<string[][]>([]);
 
   // Per-card user overrides
   const [cardDutyOverrides, setCardDutyOverrides] = useState<Record<string, OccMissionDutyMode>>({});
@@ -135,6 +143,14 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [aiParsedResult, setAiParsedResult] = useState<ParsedAiMissionResult | null>(null);
   const [aiSaveRoute, setAiSaveRoute] = useState<boolean>(true);
 
+  const excludeDestIcaos = useMemo(() => {
+    const flat = new Set<string>();
+    for (const batch of recentBatches) {
+      for (const icao of batch) flat.add(icao);
+    }
+    return Array.from(flat);
+  }, [recentBatches]);
+
   const filterOptions = useMemo(
     () => ({
       standard,
@@ -142,9 +158,12 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       timeMetric,
       regions: selectedRegions,
       source: sourceFilter,
+      destinationTier,
       dutyMode: dutyFilter,
       seedOffset,
       ignoreQualification,
+      forceHomeBase,
+      excludeDestIcaos,
     }),
     [
       standard,
@@ -152,13 +171,16 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       timeMetric,
       selectedRegions,
       sourceFilter,
+      destinationTier,
       dutyFilter,
       seedOffset,
       ignoreQualification,
+      forceHomeBase,
+      excludeDestIcaos,
     ]
   );
 
-  const { ftl, proposals } = useMemo(
+  const { ftl, pilotLocation, effectiveDepartureIcao, isOutstationMode, proposals } = useMemo(
     () =>
       generateOccMissions(
         profile,
@@ -172,6 +194,14 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       ),
     [profile, routes, fleet, dispatches, logs, customAirports, filterOptions]
   );
+
+  const handleReroll = () => {
+    const currentNonReturnIcaos = proposals
+      .filter((p) => !p.isOutstationReturn)
+      .map((p) => p.destIcao);
+    setRecentBatches((prev) => [...prev.slice(-2), currentNonReturnIcaos]);
+    setSeedOffset((prev) => prev + 1);
+  };
 
   const selectableFleet = useMemo(() => {
     const basePool = getQualifiedFleetPool(fleet, profile, ignoreQualification);
@@ -203,7 +233,14 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   };
 
   const handleCopyAiContext = async () => {
-    const text = buildOccContextForAi(profile, fleet, dispatches, ftl, filterOptions);
+    const text = buildOccContextForAi(
+      profile,
+      fleet,
+      dispatches,
+      ftl,
+      filterOptions,
+      pilotLocation
+    );
     try {
       await navigator.clipboard.writeText(text);
       setCopiedAiCtx(true);
@@ -301,6 +338,16 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
 
   const getSourceBadge = (src: OccMissionProposal['source']) => {
     switch (src) {
+      case 'OUTSTATION_RETURN':
+        return {
+          label: t.occ.sourceBadgeOutstationReturn,
+          cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/45',
+        };
+      case 'FIFTH_FREEDOM':
+        return {
+          label: t.occ.sourceBadgeFifthFreedom,
+          cls: 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40',
+        };
       case 'STRANDED':
         return {
           label: t.occ.sourceBadgeStranded,
@@ -504,6 +551,78 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                 </span>
               </div>
             )}
+            {/* Outstation Pilot Location Banner & 1-Click Origin Mode Switch */}
+            {pilotLocation.isAtOutstation && (
+              <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5 text-cyan-200 min-w-0">
+                  <MapPin className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                  <span className="leading-snug">
+                    {pilotLocation.status === 'IN_FLIGHT_TO_OUTSTATION'
+                      ? isZh
+                        ? `执飞中 · 预计 ${
+                            pilotLocation.availableAfterUtc
+                              ? formatUtcHhMmZ(pilotLocation.availableAfterUtc)
+                              : '--:--Z'
+                          } 抵 ${pilotLocation.currentOrProjectedIcao} → 预排 ${
+                            isOutstationMode
+                              ? `${pilotLocation.currentOrProjectedIcao} 返港 / 第五航权`
+                              : `基地 ${pilotLocation.homeBaseIcao}`
+                          }`
+                        : `Enroute · ETA ${
+                            pilotLocation.availableAfterUtc
+                              ? formatUtcHhMmZ(pilotLocation.availableAfterUtc)
+                              : '--:--Z'
+                          } @ ${pilotLocation.currentOrProjectedIcao} → Planning from ${effectiveDepartureIcao}`
+                      : isZh
+                      ? `当前位于外站 ${pilotLocation.currentOrProjectedIcao} → ${
+                          isOutstationMode
+                            ? '优先安排返港主线 / 第五航权延伸'
+                            : `已切换为基地 ${pilotLocation.homeBaseIcao} 排班`
+                        }`
+                      : `Currently at Outstation ${pilotLocation.currentOrProjectedIcao} → ${
+                          isOutstationMode
+                            ? 'Return Home & 5th-Freedom Extensions'
+                            : `Switched to Base ${pilotLocation.homeBaseIcao}`
+                        }`}
+                  </span>
+                </div>
+
+                <div className="inline-flex items-center rounded-lg bg-[#111827] border border-slate-700/80 p-0.5 text-[11px] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForceHomeBase(false);
+                      setRecentBatches([]);
+                    }}
+                    className={`px-2 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                      !forceHomeBase
+                        ? 'bg-[#006564] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {isZh
+                      ? `从外站 ${pilotLocation.currentOrProjectedIcao} 出发`
+                      : `From ${pilotLocation.currentOrProjectedIcao}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForceHomeBase(true);
+                      setRecentBatches([]);
+                    }}
+                    className={`px-2 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                      forceHomeBase
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {isZh
+                      ? `忽略位置 · 基地 ${pilotLocation.homeBaseIcao}`
+                      : `Force Base ${pilotLocation.homeBaseIcao}`}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 2. Top Elevated Action Toolbar (Reroll + AI Bridge 1-click access + Qualification Toggle) */}
@@ -511,7 +630,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setSeedOffset((prev) => prev + 1)}
+                onClick={handleReroll}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006564]/40 hover:bg-[#006564]/65 border border-[#38BDF8]/40 text-xs font-semibold text-white transition"
               >
                 <Dices className="w-3.5 h-3.5 text-[#38BDF8]" />
@@ -769,7 +888,10 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               <span className="text-[11px] text-slate-400 mr-1">{t.occ.regionLabel}:</span>
               <button
                 type="button"
-                onClick={() => setSelectedRegions([])}
+                onClick={() => {
+                  setSelectedRegions([]);
+                  setRecentBatches([]);
+                }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] transition ${
                   selectedRegions.length === 0
                     ? 'bg-[#006564] text-white border border-[#38BDF8]/30'
@@ -784,7 +906,10 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                   <button
                     key={reg}
                     type="button"
-                    onClick={() => toggleRegion(reg)}
+                    onClick={() => {
+                      toggleRegion(reg);
+                      setRecentBatches([]);
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] transition ${
                       active
                         ? 'bg-[#006564]/70 text-emerald-200 border border-emerald-400/50'
@@ -792,6 +917,33 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                     }`}
                   >
                     {isZh ? reg : REGION_EN_LABELS[reg]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Row B2: 4-Level Destination Tier Diversity Filter */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-slate-400 mr-1">{t.occ.destTierLabel}:</span>
+              {OCC_DESTINATION_TIERS.map((tierOpt) => {
+                const active = destinationTier === tierOpt.id;
+                return (
+                  <button
+                    key={tierOpt.id}
+                    type="button"
+                    onClick={() => {
+                      setDestinationTier(tierOpt.id);
+                      setRecentBatches([]);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] transition whitespace-nowrap ${
+                      active
+                        ? tierOpt.id === 'HIDDEN_GEM'
+                          ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/50'
+                          : 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50'
+                        : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
+                    }`}
+                  >
+                    {isZh ? tierOpt.labelZh : tierOpt.labelEn}
                   </button>
                 );
               })}
@@ -899,8 +1051,19 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                           >
                             {srcBadge.label}
                           </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
                             {isZh ? p.demandTag : DEMAND_EN_LABELS[p.demandTag] || p.demandTag}
+                          </span>
+                          <span
+                            className={`text-[10px] px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                              p.destinationTier === 'HIDDEN_GEM'
+                                ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                                : 'bg-slate-800/70 text-slate-400 border-slate-700/70'
+                            }`}
+                          >
+                            {isZh
+                              ? getDestinationTierMeta(p.destinationTier).labelZh
+                              : getDestinationTierMeta(p.destinationTier).labelEn}
                           </span>
                         </div>
                         <div className="font-mono text-[11px] text-slate-400">

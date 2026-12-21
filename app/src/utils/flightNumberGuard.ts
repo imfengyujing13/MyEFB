@@ -806,6 +806,7 @@ const SATURATED_TRUNK_AIRPORTS = new Set([
   'EGLL',
   'KJFK',
   'KLAX',
+  'KSFO',
   'LFPG',
   'EDDF',
   'YSSY',
@@ -837,17 +838,21 @@ const MAINLAND_REGIONAL_AIRPORTS = new Set([
   'ZSHC',
   'ZSFZ',
   'ZGGG',
+  'ZPLJ',
+  'ZGKL',
 ]);
 
 const SECONDARY_LEISURE_AIRPORTS = new Set([
   'RJGG',
   'RJFF',
   'RJCC',
+  'ROAH',
   'WBKK',
   'VTSP',
   'VTCC',
   'VVNB',
   'VVPQ',
+  'WADD',
   'RPVM',
 ]);
 
@@ -970,7 +975,14 @@ export function resolveCxRegionBandKey(region: string, destIcao?: string): CxReg
   if (upperDest.startsWith('Z') && upperDest !== 'VHHH') return 'philippines_mainland';
   if (upperDest.startsWith('RJ') || upperDest.startsWith('RO')) return 'japan';
   if (upperDest.startsWith('RC') || upperDest.startsWith('RK')) return 'taiwan_korea';
-  if (upperDest.startsWith('Y') || upperDest.startsWith('NZ')) return 'oceania';
+  if (
+    upperDest.startsWith('Y') ||
+    upperDest.startsWith('NZ') ||
+    upperDest.startsWith('NT') ||
+    upperDest.startsWith('NF')
+  ) {
+    return 'oceania';
+  }
   if (upperDest.startsWith('E') || upperDest.startsWith('L') || upperDest === 'BIKF') {
     return 'europe';
   }

@@ -4,6 +4,51 @@
 
 ---
 
+## [P15 机长外站位置感知 OCC、局部 2D 航线地图详情弹窗与目的地四级多样化发牌完成] 2026-12-21 23:55 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P15_outstation_occ_route_map_and_diversity.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-012`。
+  2. **机长单源位置引擎 + 外站返港 / 第五航权延伸 OCC 排班（`occScheduler.ts`、`OccDispatchModal.tsx`、`DispatchModal.tsx`、`App.tsx`）**：
+     - 新增 `getPilotLocationState(tasks, logs, homeBaseIcao)`：优先追踪活跃 `OUTBOUND`/`INBOUND`（无论 `PIC` 或 `DEADHEAD`，预计到达站为下一出发站且可用时刻顺延至 `etaUtc` 之后）与 `TURNAROUND` 外站停靠；无活跃任务时按 `ataUtc || atdUtc` 降序读取 `Logbook` 最近一条**任意角色（含 `DEADHEAD` 与 `PIC`）**记录的到达站作为机长当前位置。
+     - 当机长位于或预计抵达外站时，OCC 自动进入外站模式：顶栏高亮位置态势并提供 1 键切换 **`从外站 [ICAO] 出发`** / **`忽略位置 · 基地 [HOME]`**；方案 A 强制置顶外站返港主线（如 `PHNL → VHHH` 自动匹配 `CX808`、去程 `DEADHEAD` 自动推荐外站满休后 `PIC` 返港）；方案 B/C/D 实时按大圆距离生成外站出发的第五航权延伸航段（标 `第五航权延伸` 徽章并 100% 通过 `passesHardDispatchGate` 校验）。
+     - 首页点击「新建签派」且机长闲置于外站时，`DispatchModal` 自动预填外站出发并提供快捷按钮「一键设为返港至 VHHH」与「切回 VHHH 出发」。
+  3. **航线蓝图库双向切换与按钮合并（`RoutesView.tsx`）**：
+     - 航线卡片上的去程/回程航班号升级为可点击方向切换胶囊（默认去程 `VHHH → DEST`，点击回程号即切换 `DEST → VHHH` 与对应到达站 24h 当地时间）。
+     - 底部重构为 **`签派任务`**（自动继承卡片当前选中方向）+ **`航线详情`**（打开局部 2D 地图详情弹窗）。
+  4. **纯离线「局部 2D 航线地图详情弹窗」（`localMapProjection.ts` & `RouteDetailModal.tsx`，零新增依赖）**：
+     - 复用既有 `d3-geo` + `topojson-client` + `world-atlas` 实现球面中点动态经度居中（`projection.rotate([-centerLon, 0])`）+ `fitExtent` 自适应局部 2D 地图（跨 180° 国际日期变更线与高纬极区零割裂），绘制陆地轮廓、起降机场标、真实轨迹或大圆曲线及关键航点圆点，标出距离与初始真航向。
+     - 双模式复用：从 `RoutesView` 进入支持去/回程切换、历史轨迹叠加、大圆/航时/四级号段/目的地级别/宵禁/两地 Sim Clock 24h 时间与直通「签派此航线」；从 `LogbookView` 新增的「航线详情」按钮进入，以仪表栅格展示局部 2D 轨迹、大号 24h `ATD/ATA`（UTC+LT）、时长、角色、AIRAC/ALTN/标签与一键复制航路。
+  5. **目的地四级分类 + 14 个宝藏航点 + 防重复均衡发牌（`occScheduler.ts`、`OccDispatchModal.tsx`）**：
+     - 新增 `DestinationTier`（`MEGA_HUB` / `METRO` / `REGIONAL_CITY` / `HIDDEN_GEM`），核验 `globalAirports.json` 100% 收录全部 14 个精选宝藏与特色航点（`NZQN`、`NZCH`、`NTAA`、`VRMM`、`WADD`、`ROAH`、`FIMP`、`PANC`、`LPMA`、`LDDU`、`ZPLJ`、`ZGKL`、`KSFO`、`CYHZ`）并纳入 B/A 类拓展池。
+     - `OccDispatchModal` 维护最近 3 批展示冷却池 `recentBatches` 并在「换一批」时跳过冷却期目的站；当 `destinationTier === 'ALL'` 时实行跨级别/跨大区均衡抽样，避免同质化枢纽扎堆；同步更新 AI 态势复制摘要纳入当前位置与目的地级别筛选。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端即时同步与 ETA/ATA 边界：外站模式把机长最需要的「外站返港主线」置顶方案 A，航线详情收于按需弹窗不挤占列表首屏。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：`RouteDetailModal` 采用 `max-h-[92dvh]` 移动端底部圆角抽屉、2 列/4 列自适应栅格与清晰 `RouteTokenDisplay` 只读航路块；卡片按钮合并精简，无高危误触。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`RouteDetailModal` 两地实时时钟与 OCC 外站可用时间均统一读取全局 `Sim Clock`；城市、时区、方向胶囊与级别标签均加 `whitespace-nowrap`，完整双语词典（`zh-CN.ts` / `en.ts`）。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：全站严格 24h，无个人化硬编码，`Logbook` 的 `DEADHEAD` 记录准确参与机长位置推演同时仍严格不计入机队工时。
+  - ✅ #15 航班号现实零冲突与四级分级原则：外站返港（偶数回程主线）、第五航权延伸与 14 个新增宝藏航点全部 100% 通过 `passesHardDispatchGate` 校验。
+- **新增/修改文件列表**：
+  - `docs/prompts/P15_outstation_occ_route_map_and_diversity.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/localMapProjection.ts`, `app/src/components/RouteDetailModal.tsx`
+  - `app/src/types/efb.ts`, `app/src/utils/flightNumberGuard.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/OccDispatchModal.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p15.mjs` 6 项核心断言全部通过：
+    1. 执飞中 `CX809 (DEADHEAD) VHHH→PHNL` 准确预排 `PHNL`（`availableAfterUtc = 05:27Z`），方案 A 置顶 `CX808 PHNL→VHHH (PIC)`，方案 B/C/D 均为 `PHNL` 出发第五航权延伸；
+    2. `DEADHEAD` 日志落地 `PHNL` 后准确触发外站模式，切换「强制基地 VHHH」恢复 `VHHH` 发派，AI 态势摘要同步含 `Pilot Location: PHNL` 与 `DestTier`；
+    3. 4 档目的地级别筛选均稳定出单，3 批连续刷新实现跨级别均衡且零连续重复；
+    4. 120 份多场景方案（基地/PHNL 外站/宝藏/货运）0 黑名单跨站冲突、0 同批重号、0 奇偶违例；
+    5. 局部 2D 投影验证 `VHHH→PHNL`（跨 180°，`midLon=158.2°`）与 `CYUL→VHHH`（跨北极，`midLon=136.0°`）均产出有效有限坐标且零 `NaN`；
+    6. 3 份真实 `.fpl`/`.pln` 样本、36 组国泰内置航线与快照无损水合零回退。
+  - `git grep --cached` 安全检查确认零真实 Supabase URL/Key 或个人 SimBrief 凭据。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.11s）。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接实机验收外站 `PHNL` 自动返港/第五航权 OCC、航线卡片去/回程切换、局部 2D 航线详情弹窗以及 14 个宝藏航点 + 四级多样性发牌。
+
+---
+
 ## [P14.2 国泰运控「四级航班号编制宪章」、3 位数余量台账与 OCC 零出错监理门禁完成] 2026-12-20 20:18 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

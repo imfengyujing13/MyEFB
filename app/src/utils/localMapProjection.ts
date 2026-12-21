@@ -1,0 +1,141 @@
+import { geoInterpolate, geoNaturalEarth1, geoPath, type GeoPermissibleObjects } from 'd3-geo';
+import { resolveTrackPolyline } from './mapGeometry';
+
+export interface LocalizedRouteMapGeometry {
+  centerLon: number;
+  centerLat: number;
+  isRealTrack: boolean;
+  initialBearingDeg: number;
+  projection: ReturnType<typeof geoNaturalEarth1>;
+  pathGenerator: ReturnType<typeof geoPath>;
+  routePathD: string;
+  originScreen: [number, number] | null;
+  destScreen: [number, number] | null;
+  waypointScreens: Array<{ coord: [number, number]; screen: [number, number] }>;
+  polylineCoords: [number, number][];
+}
+
+function computeInitialBearingDeg(from: [number, number], to: [number, number]): number {
+  const rad = Math.PI / 180;
+  const lat1 = from[1] * rad;
+  const lat2 = to[1] * rad;
+  const dLon = (to[0] - from[0]) * rad;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const brng = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  return Number.isFinite(brng) ? Math.round(brng) : 0;
+}
+
+/**
+ * Computes a localized, antimeridian-safe & polar-safe 2D map projection centered on the
+ * spherical midpoint of `originCoord -> destCoord` (`projection.rotate([-midLon, 0])`)
+ * and fitted with generous geographic margins so surrounding coastlines stay clearly visible.
+ */
+export function buildLocalizedRouteMapGeometry(params: {
+  originCoord: [number, number];
+  destCoord: [number, number];
+  trackPoints?: [number, number][];
+  width?: number;
+  height?: number;
+  padding?: number;
+}): LocalizedRouteMapGeometry {
+  const {
+    originCoord,
+    destCoord,
+    trackPoints,
+    width = 640,
+    height = 300,
+    padding = 42,
+  } = params;
+
+  const isRealTrack = Boolean(trackPoints && trackPoints.length >= 2);
+  const polylineCoords =
+    resolveTrackPolyline(originCoord, destCoord, trackPoints, false) || [originCoord, destCoord];
+
+  // For smooth great-circle drawing when no real trackPoints exist, interpolate 48 points
+  let curveCoords: [number, number][] = polylineCoords;
+  if (!isRealTrack) {
+    const interp = geoInterpolate(originCoord, destCoord);
+    curveCoords = [];
+    for (let i = 0; i <= 48; i += 1) {
+      curveCoords.push(interp(i / 48));
+    }
+  }
+
+  // Spherical midpoint longitude prevents antimeridian (±180°) tearing (e.g. VHHH <-> PHNL)
+  const midPoint = geoInterpolate(originCoord, destCoord)(0.5);
+  const centerLon = Number.isFinite(midPoint[0]) ? midPoint[0] : 0;
+  const centerLat = Number.isFinite(midPoint[1]) ? midPoint[1] : 0;
+
+  // Build bounding MultiPoint including a gentle geographic halo so short legs keep map context
+  const haloPoints: [number, number][] = [...curveCoords];
+  const haloDeg = 4.5;
+  for (const pt of [originCoord, destCoord]) {
+    const clampLat = (v: number) => Math.max(-83, Math.min(83, v));
+    const wrapLon = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180;
+    haloPoints.push([wrapLon(pt[0] - haloDeg), clampLat(pt[1] - haloDeg * 0.7)]);
+    haloPoints.push([wrapLon(pt[0] + haloDeg), clampLat(pt[1] + haloDeg * 0.7)]);
+  }
+
+  const fitTarget: GeoPermissibleObjects = {
+    type: 'MultiPoint',
+    coordinates: haloPoints,
+  };
+
+  const projection = geoNaturalEarth1().rotate([-centerLon, 0]);
+  projection.fitExtent(
+    [
+      [padding, padding],
+      [width - padding, height - padding],
+    ],
+    fitTarget
+  );
+
+  const pathGenerator = geoPath(projection);
+  const routeLineGeo: GeoPermissibleObjects = {
+    type: 'LineString',
+    coordinates: curveCoords,
+  };
+  const routePathD = pathGenerator(routeLineGeo) || '';
+
+  const rawOrig = projection(originCoord);
+  const rawDest = projection(destCoord);
+  const originScreen: [number, number] | null =
+    rawOrig && Number.isFinite(rawOrig[0]) && Number.isFinite(rawOrig[1])
+      ? [rawOrig[0], rawOrig[1]]
+      : null;
+  const destScreen: [number, number] | null =
+    rawDest && Number.isFinite(rawDest[0]) && Number.isFinite(rawDest[1])
+      ? [rawDest[0], rawDest[1]]
+      : null;
+
+  // Select ~5–8 evenly spaced intermediate nodes for clean visual waypoint markers
+  const waypointScreens: Array<{ coord: [number, number]; screen: [number, number] }> = [];
+  if (curveCoords.length > 4) {
+    const targetDots = isRealTrack ? Math.min(10, Math.max(4, curveCoords.length - 2)) : 5;
+    for (let k = 1; k <= targetDots; k += 1) {
+      const idx = Math.round((k * (curveCoords.length - 1)) / (targetDots + 1));
+      if (idx <= 0 || idx >= curveCoords.length - 1) continue;
+      const coord = curveCoords[idx];
+      const sc = projection(coord);
+      if (sc && Number.isFinite(sc[0]) && Number.isFinite(sc[1])) {
+        waypointScreens.push({ coord, screen: [sc[0], sc[1]] });
+      }
+    }
+  }
+
+  return {
+    centerLon,
+    centerLat,
+    isRealTrack,
+    initialBearingDeg: computeInitialBearingDeg(originCoord, destCoord),
+    projection,
+    pathGenerator,
+    routePathD,
+    originScreen,
+    destScreen,
+    waypointScreens,
+    polylineCoords: curveCoords,
+  };
+}

@@ -33,6 +33,12 @@ export type FlightNumberTier =
   | 'TIER3_REGIONAL'
   | 'TIER4_CARGO';
 
+export type DestinationTier =
+  | 'MEGA_HUB'
+  | 'METRO'
+  | 'REGIONAL_CITY'
+  | 'HIDDEN_GEM';
+
 export interface PilotProfile {
   homeBase: string;        // e.g., 'VHHH'
   clockAirportIcao: string; // Top-right local clock airport ICAO (defaults to homeBase)
@@ -90,6 +96,7 @@ export interface RoutePair {
   notes: string;
   opsRestriction?: string; // Optional concise curfew / noise / operational restriction tag
   flightTier?: FlightNumberTier; // 4-Tier CX Flight Numbering Charter (DEC-011)
+  destinationTier?: DestinationTier; // 4-Level Destination Diversity Tier (DEC-012)
   airlineIcao?: string;
   isCustom?: boolean;
 }

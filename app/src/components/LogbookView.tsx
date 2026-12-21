@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Copy,
   FileText,
+  Map as MapIcon,
   Pencil,
   Plane,
   Plus,
@@ -47,6 +48,7 @@ import {
   utcInputToIso,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
+import { RouteDetailModal } from './RouteDetailModal';
 import { RouteTokenDisplay } from './RouteTokenDisplay';
 import { UtcDatetimePicker } from './UtcDatetimePicker';
 
@@ -118,6 +120,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [detailLog, setDetailLog] = useState<FlightLogEntry | null>(null);
 
   const toggleExpandLog = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -967,6 +970,15 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setDetailLog(log)}
+                      title={t.routes.routeDetailsBtn}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 text-xs text-slate-200 border border-slate-700/80 transition whitespace-nowrap"
+                    >
+                      <MapIcon className="w-3 h-3 text-[#38BDF8]" />
+                      <span>{t.routes.routeDetailsBtn}</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditModal(log)}
                       title={t.logbook.editLogBtn}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs text-slate-200 border border-slate-700 transition"
@@ -1405,6 +1417,16 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+      {/* Localized 2D Log Detail Modal */}
+      {detailLog && (
+        <RouteDetailModal
+          mode="log"
+          log={detailLog}
+          profile={profile}
+          customAirports={customAirports}
+          onClose={() => setDetailLog(null)}
+        />
       )}
     </div>
   );
