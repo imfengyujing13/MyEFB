@@ -74,6 +74,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
   onClose,
   onCreateDispatch,
 }) => {
+  const [adHocRoute, setAdHocRoute] = useState<RoutePair | null>(null);
   const [selectedRouteId, setSelectedRouteId] = useState<string>(
     initialRoute?.id || routes[0]?.id || ''
   );
@@ -134,8 +135,30 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
         setOutboundOfpBriefing(parsed.ofpBriefing);
       }
     } else {
+      const adHoc: RoutePair = {
+        id: `adhoc-${parsed.depIcao}-${parsed.arrIcao}-${Date.now()}`,
+        airlineIcao: profile.airlineIcao || 'CPA',
+        region: '自定义',
+        city: parsed.arrIcao,
+        hubIcao: parsed.depIcao.toUpperCase(),
+        hubIata: parsed.depIcao.toUpperCase().slice(1),
+        destIcao: parsed.arrIcao.toUpperCase(),
+        destIata: parsed.arrIcao.toUpperCase().slice(1),
+        destTimezone: 'UTC',
+        outboundFlightNo: parsed.flightNo || `${profile.callsignPrefix || 'CX'}901`,
+        inboundFlightNo: `${profile.callsignPrefix || 'CX'}902`,
+        distanceNm: 1500,
+        distanceDisplay: '~1500 NM',
+        estFlightTimeDisplay: parsed.eteMinutes ? formatDurationMinutes(parsed.eteMinutes) : '03h30',
+        estMinutes: parsed.eteMinutes || 210,
+        notes: parsed.remarksSummary || '',
+        source: 'USER',
+        isCustom: true,
+      };
+      setAdHocRoute(adHoc);
+      setSelectedRouteId(adHoc.id);
       setRouteMatchHint(
-        `航线库未收录 ${parsed.depIcao}→${parsed.arrIcao}，已填入航路与备注（可手动微调）`
+        `已按计划创建临时航段 ${parsed.depIcao}→${parsed.arrIcao}（落地后自动解锁入航线簿）`
       );
       setOutboundRouteStr(parsed.routeString);
       setOutboundTrackPoints(parsed.trackPoints);
@@ -147,9 +170,52 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     if (parsed.remarksSummary) setRemarks(parsed.remarksSummary);
   };
 
+  const effectiveRoutes = useMemo(() => {
+    const list = [...routes];
+    if (initialRoute && !list.some((r) => r.id === initialRoute.id)) {
+      list.unshift(initialRoute);
+    }
+    if (adHocRoute && !list.some((r) => r.id === adHocRoute.id)) {
+      list.unshift(adHocRoute);
+    }
+    if (list.length === 0) {
+      const base = (pilotOutstationIcao || profile.homeBase || 'VHHH').toUpperCase();
+      const fallbackDest = base === 'RJAA' ? 'VHHH' : 'RJAA';
+      list.push({
+        id: `blank-default-${base}-${fallbackDest}`,
+        airlineIcao: profile.airlineIcao || 'CPA',
+        region: '自定义',
+        city: fallbackDest === 'RJAA' ? '东京成田' : '香港',
+        hubIcao: base,
+        hubIata: base.slice(1),
+        destIcao: fallbackDest,
+        destIata: fallbackDest === 'RJAA' ? 'NRT' : 'HKG',
+        destTimezone: fallbackDest === 'RJAA' ? 'Asia/Tokyo' : 'Asia/Hong_Kong',
+        outboundFlightNo: `${profile.callsignPrefix || 'CX'}517`,
+        inboundFlightNo: `${profile.callsignPrefix || 'CX'}518`,
+        distanceNm: 1600,
+        distanceDisplay: '~1600 NM',
+        estFlightTimeDisplay: '04h00–04h30',
+        estMinutes: 255,
+        notes: '',
+        source: 'USER',
+        isCustom: true,
+      });
+    }
+    return list;
+  }, [
+    routes,
+    initialRoute,
+    adHocRoute,
+    pilotOutstationIcao,
+    profile.homeBase,
+    profile.airlineIcao,
+    profile.callsignPrefix,
+  ]);
+
   const selectedRoute = useMemo(
-    () => routes.find((r) => r.id === selectedRouteId) || routes[0],
-    [routes, selectedRouteId]
+    () => effectiveRoutes.find((r) => r.id === selectedRouteId) || effectiveRoutes[0],
+    [effectiveRoutes, selectedRouteId]
   );
 
   const selectedAircraft = useMemo(
@@ -389,7 +455,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
               <select
                 value={selectedRoute.id}
                 onChange={(e) => {
-                  const next = routes.find((r) => r.id === e.target.value);
+                  const next = effectiveRoutes.find((r) => r.id === e.target.value);
                   setSelectedRouteId(e.target.value);
                   if (next) {
                     setTurnaroundMinutes(next.estMinutes >= 360 ? 960 : 120);
@@ -397,7 +463,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                 }}
                 className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-[#38BDF8]"
               >
-                {routes.map((r) => (
+                {effectiveRoutes.map((r) => (
                   <option key={r.id} value={r.id}>
                     [{r.region}] {r.outboundFlightNo}/{r.inboundFlightNo} · {r.hubIcao}↔{r.destIcao} ({r.city})
                   </option>

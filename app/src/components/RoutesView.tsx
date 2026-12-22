@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BookMarked,
   ChevronDown,
   ChevronRight,
   Clock,
+  Compass,
   Globe2,
   Info,
   Map as MapIcon,
@@ -12,12 +14,16 @@ import {
   Plus,
   Search,
   Send,
+  Star,
+  Trash2,
   X,
 } from 'lucide-react';
+import { getGlobalAirportsCount } from '../data/airportDb';
 import { REGIONS } from '../data/seedData';
 import { useI18n } from '../i18n/I18nContext';
 import {
   AirportMeta,
+  DispatchTask,
   FlightLogEntry,
   PilotProfile,
   Region,
@@ -30,6 +36,7 @@ import {
   getThreeDigitSlotLedger,
 } from '../utils/flightNumberGuard';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
+import { partitionRouteBook } from '../utils/routeBookUtils';
 import {
   calculateGreatCircleNm,
   formatAirportLocal,
@@ -37,11 +44,13 @@ import {
   resolveAirportMeta,
 } from '../utils/timeUtils';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
+import { NetworkExplorerPanel } from './NetworkExplorerPanel';
 import { RouteDetailModal } from './RouteDetailModal';
 
 interface RoutesViewProps {
   routes: RoutePair[];
   logs: FlightLogEntry[];
+  dispatches: DispatchTask[];
   profile: PilotProfile;
   customAirports: Record<string, AirportMeta>;
   externalFilterIcao?: string | null;
@@ -49,6 +58,8 @@ interface RoutesViewProps {
   onSaveSimbriefUsername?: (username: string) => void;
   onDispatchRoute: (route: RoutePair, tripType: TripType) => void;
   onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
+  onToggleFavoriteRoute: (routeId: string) => void;
+  onPurgeUnflownSeeds: () => void;
 }
 
 function inferRegionFromAirport(meta: AirportMeta): Region {
@@ -128,6 +139,7 @@ const COMMON_TIMEZONES = [
 export const RoutesView: React.FC<RoutesViewProps> = ({
   routes,
   logs,
+  dispatches,
   profile,
   customAirports,
   externalFilterIcao,
@@ -135,9 +147,22 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   onSaveSimbriefUsername,
   onDispatchRoute,
   onAddRoute,
+  onToggleFavoriteRoute,
+  onPurgeUnflownSeeds,
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
+  const totalGlobalAirports = useMemo(() => getGlobalAirportsCount(), []);
+  const [activeSubTab, setActiveSubTab] = useState<'BOOK' | 'EXPLORE'>('BOOK');
+
+  const routePartition = useMemo(() => partitionRouteBook(routes, logs), [routes, logs]);
+  const [bookBucket, setBookBucket] = useState<'FLOWN_FAV' | 'UNFLOWN_SEED' | 'ALL'>(() =>
+    routePartition.flownOrFav.length > 0 || routePartition.unflownSeed.length === 0
+      ? 'FLOWN_FAV'
+      : 'ALL'
+  );
+  const [confirmPurgeOpen, setConfirmPurgeOpen] = useState<boolean>(false);
+
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | Region>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
@@ -158,6 +183,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
 
   React.useEffect(() => {
     if (externalFilterIcao) {
+      setActiveSubTab('BOOK');
+      setBookBucket('ALL');
       setSelectedRegion('ALL');
       setSearchQuery(externalFilterIcao);
     }
@@ -279,22 +306,28 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
     );
   };
 
+  const bucketRoutes = useMemo(() => {
+    if (bookBucket === 'FLOWN_FAV') return routePartition.flownOrFav;
+    if (bookBucket === 'UNFLOWN_SEED') return routePartition.unflownSeed;
+    return routes;
+  }, [bookBucket, routePartition, routes]);
+
   const activeRegions = useMemo(() => {
     const allRegs: Region[] = [...REGIONS, '中东', '大中华', '南美', '自定义'];
-    return allRegs.filter((reg) => routes.some((r) => r.region === reg));
-  }, [routes]);
+    return allRegs.filter((reg) => bucketRoutes.some((r) => r.region === reg));
+  }, [bucketRoutes]);
 
   const regionCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: routes.length };
+    const counts: Record<string, number> = { ALL: bucketRoutes.length };
     for (const r of activeRegions) {
-      counts[r] = routes.filter((item) => item.region === r).length;
+      counts[r] = bucketRoutes.filter((item) => item.region === r).length;
     }
     return counts;
-  }, [routes, activeRegions]);
+  }, [bucketRoutes, activeRegions]);
 
   const filteredRoutes = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
-    return routes.filter((r) => {
+    return bucketRoutes.filter((r) => {
       if (selectedRegion !== 'ALL' && r.region !== selectedRegion) return false;
       if (!q) return true;
       return (
@@ -306,7 +339,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         r.notes.toUpperCase().includes(q)
       );
     });
-  }, [routes, selectedRegion, searchQuery]);
+  }, [bucketRoutes, selectedRegion, searchQuery]);
 
   const nowIso = getActiveClockIso(profile);
 
@@ -337,6 +370,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
       estMinutes: Math.round((Number(estHours) || 3) * 60),
       notes: notes.trim() || '自定义扩展航线',
       opsRestriction: opsRestriction.trim() || undefined,
+      source: 'USER',
       isCustom: true,
     };
 
@@ -365,18 +399,51 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Page Title & Add Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            {t.routes.title}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-            {t.routes.baseLabel} <span className="font-mono text-[#38BDF8]">{hubMeta.icao} ({hubMeta.iata})</span> ·{' '}
-            <span className="font-mono text-white font-semibold">{routes.length}</span> {t.routes.pairsLabel}（
-            <span className="font-mono text-white font-semibold">{routes.length * 2}</span> {t.routes.legsLabel}）
-          </p>
+    <div className="space-y-5">
+      {/* Page Title, Dual Sub-Tab Switch & Add Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+              {t.routes.title}
+            </h1>
+            <p className="text-xs text-slate-400 mt-0.5 font-mono">
+              {t.routes.baseLabel} <span className="text-[#38BDF8]">{hubMeta.icao}</span> ·{' '}
+              <span className="text-white font-semibold">{routes.length}</span> {t.routes.pairsLabel}
+            </p>
+          </div>
+
+          {/* Segmented Sub-Tab: My Route Book | Explore Network */}
+          <div className="inline-flex rounded-xl bg-[#111827] border border-slate-800 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('BOOK')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
+                activeSubTab === 'BOOK'
+                  ? 'bg-[#006564] text-white shadow'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <BookMarked className="w-3.5 h-3.5" />
+              <span>{t.routes.tabMyRouteBook}</span>
+              <span className="font-mono text-[10px] opacity-80">({routes.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('EXPLORE')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
+                activeSubTab === 'EXPLORE'
+                  ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>{t.routes.tabExploreNetwork}</span>
+              <span className="font-mono text-[10px] opacity-80">
+                ({totalGlobalAirports.toLocaleString()})
+              </span>
+            </button>
+          </div>
         </div>
 
         <button
@@ -387,14 +454,110 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             setParseHint(null);
             setShowAddModal(true);
           }}
-          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-100 transition self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 text-[#38BDF8]" />
           <span>{t.routes.addRouteBtn}</span>
         </button>
       </div>
 
-      {/* Region Pills & Search Input */}
+      {activeSubTab === 'EXPLORE' ? (
+        <NetworkExplorerPanel
+          profile={profile}
+          routes={routes}
+          dispatches={dispatches}
+          logs={logs}
+          customAirports={customAirports}
+          onCollectRoute={onAddRoute}
+          onOpenRouteDetail={(route) => setDetailTarget({ route, direction: 'outbound' })}
+          onDispatchRoute={onDispatchRoute}
+        />
+      ) : (
+        <>
+          {/* Three-Tier Route Book Layer Bar + Optional Purge Seed Button */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  {
+                    id: 'FLOWN_FAV' as const,
+                    label: t.routes.bucketFlownFav,
+                    count: routePartition.flownOrFav.length,
+                  },
+                  {
+                    id: 'UNFLOWN_SEED' as const,
+                    label: t.routes.bucketUnflownSeed,
+                    count: routePartition.unflownSeed.length,
+                  },
+                  {
+                    id: 'ALL' as const,
+                    label: t.routes.bucketAll,
+                    count: routes.length,
+                  },
+                ] as const
+              ).map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    setBookBucket(b.id);
+                    setSelectedRegion('ALL');
+                    setConfirmPurgeOpen(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition whitespace-nowrap ${
+                    bookBucket === b.id
+                      ? 'bg-[#006564]/45 text-white border-[#38BDF8]/45'
+                      : 'bg-[#111827] text-slate-400 border-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {b.label}{' '}
+                  <span className="font-mono text-[11px] opacity-80">({b.count})</span>
+                </button>
+              ))}
+            </div>
+
+            {bookBucket === 'UNFLOWN_SEED' && routePartition.unflownSeed.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmPurgeOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/35 text-xs font-medium text-rose-300 transition whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t.routes.purgeSeedBtn}</span>
+              </button>
+            )}
+          </div>
+
+          {confirmPurgeOpen && (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/35 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs space-y-0.5">
+                <div className="font-semibold text-rose-200">{t.routes.purgeSeedConfirmTitle}</div>
+                <div className="text-[11px] text-rose-200/80">{t.routes.purgeSeedConfirmDesc}</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmPurgeOpen(false)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 hover:text-white"
+                >
+                  {isZh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPurgeUnflownSeeds();
+                    setConfirmPurgeOpen(false);
+                    setBookBucket('FLOWN_FAV');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-xs font-bold text-slate-950 transition"
+                >
+                  {t.routes.purgeSeedConfirmBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Region Pills & Search Input */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#111827] p-3.5 rounded-2xl border border-slate-800">
         <div className="flex flex-wrap items-center gap-1.5">
           {(['ALL', ...activeRegions] as const).map((r) => {
@@ -542,14 +705,32 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
 
       {/* Routes Cards Grid */}
       {filteredRoutes.length === 0 ? (
-        <div className="rounded-2xl bg-[#111827] border border-slate-800 p-10 text-center text-sm text-slate-400">
-          {t.routes.noMatch}
+        <div className="rounded-2xl bg-[#111827] border border-slate-800 p-8 sm:p-10 text-center space-y-3">
+          {bookBucket === 'FLOWN_FAV' && !searchQuery ? (
+            <>
+              <div className="text-sm font-semibold text-white">{t.routes.emptyFlownFavTitle}</div>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                {t.routes.emptyFlownFavDesc}
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('EXPLORE')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition"
+              >
+                <Compass className="w-4 h-4 text-[#38BDF8]" />
+                <span>{t.routes.goToExploreBtn}</span>
+              </button>
+            </>
+          ) : (
+            <div className="text-sm text-slate-400">{t.routes.noMatch}</div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredRoutes.map((route) => {
             const dir = cardDirections[route.id] || 'outbound';
             const isInbound = dir === 'inbound';
+            const flownCount = routePartition.flownCountByRouteId[route.id] || 0;
             const fromIcao = isInbound ? route.destIcao : route.hubIcao;
             const fromIata = isInbound ? route.destIata : route.hubIata;
             const fromCity = isInbound
@@ -567,21 +748,43 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                 className="group rounded-2xl bg-[#111827] border border-slate-800 hover:border-[#38BDF8]/50 transition flex flex-col justify-between p-5 shadow-lg"
               >
                 <div>
-                  {/* Top Row: Region + Distance */}
+                  {/* Top Row: Region + Flown Count + Distance + Favorite Star */}
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-md bg-[#006564]/25 text-emerald-300 border border-[#006564]/60">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[#006564]/25 text-emerald-300 border border-[#006564]/60 whitespace-nowrap">
                         {route.region}
                       </span>
-                      {route.isCustom && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                          CUSTOM
+                      {flownCount > 0 && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/35 whitespace-nowrap">
+                          {t.routes.flownCountBadge} {flownCount}
+                          {isZh ? ' 次' : 'x'}
+                        </span>
+                      )}
+                      {route.source === 'EXPLORE' && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
+                          EXPLORE
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 font-mono text-xs text-slate-400">
-                      <Navigation className="w-3.5 h-3.5 text-[#38BDF8]" />
-                      <span>{route.distanceDisplay}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1 font-mono text-xs text-slate-400">
+                        <Navigation className="w-3 h-3 text-[#38BDF8]" />
+                        <span>{route.distanceDisplay}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavoriteRoute(route.id)}
+                        title={isZh ? '收藏/取消收藏' : 'Toggle favorite'}
+                        className={`p-1 rounded-lg border transition ${
+                          route.isFavorite
+                            ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                            : 'bg-[#0B0F19] border-slate-800 text-slate-500 hover:text-amber-300'
+                        }`}
+                      >
+                        <Star
+                          className={`w-3.5 h-3.5 ${route.isFavorite ? 'fill-amber-300' : ''}`}
+                        />
+                      </button>
                     </div>
                   </div>
 
@@ -707,6 +910,8 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Add Custom Route Modal */}

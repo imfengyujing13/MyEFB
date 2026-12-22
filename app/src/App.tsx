@@ -8,6 +8,7 @@ import { FleetView } from './components/FleetView';
 import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
 import { OccDispatchModal } from './components/OccDispatchModal';
+import { OnboardingModal, OnboardingResult } from './components/OnboardingModal';
 import { RoutesView } from './components/RoutesView';
 import { CloudSyncStatus, SyncConflictState, SyncModal } from './components/SyncModal';
 import { AIRLINE_PRESETS, AirlinePreset, DEFAULT_PILOT_PROFILE } from './data/airlinePresets';
@@ -41,6 +42,10 @@ import { exportFlightLogsToCsv } from './utils/flightOpsUtils';
 import { computeLivingFleetSnapshot } from './utils/livingFleetEngine';
 import { getPilotLocationState } from './utils/occScheduler';
 import {
+  ensureRouteUnlockedOnLanding,
+  purgeUnflownSeedRoutes,
+} from './utils/routeBookUtils';
+import {
   addMinutesUtc,
   diffMinutesUtc,
   formatDurationMinutes,
@@ -72,6 +77,8 @@ export const App: React.FC = () => {
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
   const [occModalOpen, setOccModalOpen] = useState<boolean>(false);
   const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
+  const [onboardingIsReopen, setOnboardingIsReopen] = useState<boolean>(false);
   const [inspectedAircraftReg, setInspectedAircraftReg] = useState<string | null>(null);
   const [livingFleetTickMs, setLivingFleetTickMs] = useState<number>(() => Date.now());
   const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
@@ -177,6 +184,10 @@ export const App: React.FC = () => {
       setLogs(snap.logs);
       setCustomAirports(snap.customAirports);
       setIsReady(true);
+      if (snap.profile.onboardingCompleted === false) {
+        setOnboardingIsReopen(false);
+        setOnboardingModalOpen(true);
+      }
     });
   }, []);
 
@@ -568,9 +579,92 @@ export const App: React.FC = () => {
     );
   };
 
-  const updateRoutes = (next: RoutePair[]) => {
+  const updateRoutes = (next: RoutePair[], purgedSeedRoutes?: boolean) => {
     setRoutes(next);
-    void storageService.saveRoutes(next).then(scheduleCloudPush);
+    void storageService.saveRoutes(next, purgedSeedRoutes).then(scheduleCloudPush);
+  };
+
+  const handleToggleFavoriteRoute = (routeId: string) => {
+    const next = routes.map((r) =>
+      r.id === routeId ? { ...r, isFavorite: !r.isFavorite } : r
+    );
+    updateRoutes(next);
+  };
+
+  const handlePurgeUnflownSeeds = () => {
+    const { nextRoutes, removedCount } = purgeUnflownSeedRoutes(routes, logs, dispatches);
+    updateRoutes(nextRoutes, true);
+    showToast(
+      locale === 'zh-CN'
+        ? `已清理 ${removedCount} 条未飞预设航线，日志与收藏保持不变`
+        : `Removed ${removedCount} unflown preset routes; logs & favorites kept`,
+      'info'
+    );
+  };
+
+  const handleCompleteOnboarding = (res: OnboardingResult) => {
+    const nextFleet =
+      logs.length > 0
+        ? [
+            ...fleet,
+            ...res.starterFleet.filter(
+              (sf) => !fleet.some((f) => f.registration.toUpperCase() === sf.registration.toUpperCase())
+            ),
+          ]
+        : res.starterFleet;
+    const reconciledFleet = reconcileFleetFromLogs(
+      nextFleet,
+      logs,
+      dispatches,
+      res.profile.homeBase || 'VHHH',
+      false
+    );
+
+    const personalExisting =
+      logs.length > 0 || onboardingIsReopen
+        ? routes.filter(
+            (r) =>
+              r.isFavorite ||
+              r.source === 'USER' ||
+              r.source === 'OCC' ||
+              r.source === 'EXPLORE' ||
+              logs.some(
+                (l) =>
+                  (l.depIcao === r.hubIcao && l.arrIcao === r.destIcao) ||
+                  (l.depIcao === r.destIcao && l.arrIcao === r.hubIcao)
+              )
+          )
+        : [];
+
+    const mergedRoutes = [...personalExisting];
+    for (const sr of res.starterRoutes) {
+      if (
+        !mergedRoutes.some(
+          (r) =>
+            r.hubIcao.toUpperCase() === sr.hubIcao.toUpperCase() &&
+            r.destIcao.toUpperCase() === sr.destIcao.toUpperCase()
+        )
+      ) {
+        mergedRoutes.push(sr);
+      }
+    }
+
+    updateProfile(res.profile);
+    updateFleet(reconciledFleet);
+    updateRoutes(mergedRoutes, res.purgedSeedRoutes);
+    setOnboardingModalOpen(false);
+    showToast(
+      locale === 'zh-CN'
+        ? `已就绪 · ${res.profile.airlineName} (${res.profile.homeBase})`
+        : `Ready · ${res.profile.airlineName} (${res.profile.homeBase})`
+    );
+  };
+
+  const handleSkipOnboarding = () => {
+    if (!profile.onboardingCompleted) {
+      updateProfile({ ...profile, onboardingCompleted: true });
+    }
+    setOnboardingModalOpen(false);
   };
 
   const updateDispatches = (next: DispatchTask[]) => {
@@ -715,6 +809,18 @@ export const App: React.FC = () => {
     };
     const nextLogs = [logEntry, ...logs];
     updateLogs(nextLogs);
+
+    // Auto-unlock route into Route Book on outbound landing if not yet present (P17)
+    const unlockedRoutes = ensureRouteUnlockedOnLanding(
+      routes,
+      logEntry,
+      target,
+      profile,
+      customAirports
+    );
+    if (unlockedRoutes !== routes) {
+      updateRoutes(unlockedRoutes);
+    }
 
     // 2. Update Outstation Parked Location & Reconcile Fleet SSOT Stats from Logs
     const locationUpdatedFleet = fleet.map((ac) =>
@@ -939,6 +1045,18 @@ export const App: React.FC = () => {
     };
     const nextLogs = [logEntry, ...logs];
     updateLogs(nextLogs);
+
+    // Auto-unlock inbound leg into Route Book if not yet present (P17)
+    const unlockedInboundRoutes = ensureRouteUnlockedOnLanding(
+      routes,
+      logEntry,
+      target,
+      profile,
+      customAirports
+    );
+    if (unlockedInboundRoutes !== routes) {
+      updateRoutes(unlockedInboundRoutes);
+    }
 
     // 2. Return Aircraft Location & Reconcile Fleet SSOT Stats from Logs
     const locationUpdatedFleet = fleet.map((ac) =>
@@ -1268,6 +1386,7 @@ export const App: React.FC = () => {
           <RoutesView
             routes={routes}
             logs={logs}
+            dispatches={dispatches}
             profile={profile}
             customAirports={customAirports}
             externalFilterIcao={routesMapFilterIcao}
@@ -1281,12 +1400,25 @@ export const App: React.FC = () => {
               setDispatchModalOpen(true);
             }}
             onAddRoute={(newRoute, airportMeta) => {
-              updateRoutes([newRoute, ...routes]);
+              const dup = routes.some(
+                (r) =>
+                  r.hubIcao.toUpperCase() === newRoute.hubIcao.toUpperCase() &&
+                  r.destIcao.toUpperCase() === newRoute.destIcao.toUpperCase()
+              );
+              if (!dup) {
+                updateRoutes([newRoute, ...routes]);
+              }
               const nextAirports = { ...customAirports, [airportMeta.icao]: airportMeta };
               setCustomAirports(nextAirports);
               void storageService.saveCustomAirports(nextAirports);
-              showToast(`已新增自定义航线 ${newRoute.outboundFlightNo}/${newRoute.inboundFlightNo} (${newRoute.city})`);
+              showToast(
+                locale === 'zh-CN'
+                  ? `已收录航线 ${newRoute.outboundFlightNo}/${newRoute.inboundFlightNo} (${newRoute.city})`
+                  : `Saved route ${newRoute.outboundFlightNo}/${newRoute.inboundFlightNo} (${newRoute.city})`
+              );
             }}
+            onToggleFavoriteRoute={handleToggleFavoriteRoute}
+            onPurgeUnflownSeeds={handlePurgeUnflownSeeds}
           />
         )}
 
@@ -1451,6 +1583,21 @@ export const App: React.FC = () => {
           onImportPreset={handleImportPreset}
           onRemovePreset={handleRemovePreset}
           onResetFleetAndRoutes={handleResetFleetAndRoutes}
+          onOpenOnboarding={() => {
+            setOnboardingIsReopen(true);
+            setOnboardingModalOpen(true);
+          }}
+        />
+      )}
+
+      {/* 10-Second Onboarding Wizard Modal (P17) */}
+      {onboardingModalOpen && (
+        <OnboardingModal
+          currentProfile={profile}
+          customAirports={customAirports}
+          isReopen={onboardingIsReopen}
+          onSkip={handleSkipOnboarding}
+          onComplete={handleCompleteOnboarding}
         />
       )}
 

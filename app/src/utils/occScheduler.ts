@@ -1,3 +1,4 @@
+import { getAllGlobalAirportsList } from '../data/airportDb';
 import { DEFAULT_AIRAC_CYCLE } from '../data/seedData';
 import {
   buildSimbriefDispatchUrl,
@@ -2514,6 +2515,95 @@ export function generateOccMissions(
 
     const strandedCandidates = candidates.filter((c) => c.source === 'STRANDED');
     const regularPool = candidates.filter((c) => c.source !== 'STRANDED');
+
+    // Empty-Routes & Freelance Mode Global Fallback (P17):
+    // When routes = [] or pilot departs from an arbitrary freelance hub (e.g. KJFK / EDDF),
+    // dynamically supplement from the 5,203 global airports database if pool has < count matches.
+    if (regularPool.length < count) {
+      const seenExp = new Set<string>([homeBase, ...regularPool.map((c) => c.destIcao)]);
+      const allGlobal = getAllGlobalAirportsList();
+      const origMetaHome = resolveAirportMeta(homeBase, customAirports);
+      const oLat = origMetaHome.lat ?? 22.3089;
+      const oLon = origMetaHome.lon ?? 113.9146;
+      const rad = Math.PI / 180;
+
+      const inferOccRegFast = (ap: AirportMeta): OccRegion => {
+        const c = (ap.country || '').toUpperCase();
+        const tz = (ap.timezone || '').toLowerCase();
+        if (c === 'CN' || /^Z[A-Z]/.test(ap.icao)) return '中国大陆';
+        if (['JP', 'KR', 'TW', 'HK', 'MO'].includes(c)) return '日韩港台';
+        if (['SG', 'MY', 'TH', 'VN', 'PH', 'ID', 'MV'].includes(c)) return '东南亚';
+        if (tz.startsWith('australia/') || tz.startsWith('pacific/auckland') || /^(Y|NZ|NT)/.test(ap.icao)) {
+          return '大洋洲';
+        }
+        if (tz.startsWith('europe/') || /^[ELU]/.test(ap.icao) || c === 'TR') return '欧洲';
+        if (['BR', 'AR', 'CL', 'CO', 'PE', 'MX'].includes(c)) return '拉美/南美';
+        if (tz.startsWith('america/') || /^[KCP]/.test(ap.icao)) return '北美';
+        return '中东/非洲';
+      };
+
+      const inferCatRegFast = (occR: OccRegion): Region => {
+        switch (occR) {
+          case '中国大陆':
+            return '大中华';
+          case '日韩港台':
+            return '日韩';
+          case '东南亚':
+            return '东南亚';
+          case '大洋洲':
+            return '大洋洲';
+          case '欧洲':
+            return '欧洲';
+          case '北美':
+            return '北美';
+          case '拉美/南美':
+            return '南美';
+          default:
+            return '中东';
+        }
+      };
+
+      for (let i = 0; i < allGlobal.length && regularPool.length < count * 4; i += 1) {
+        const ap = allGlobal[i];
+        if (seenExp.has(ap.icao) || !ap.iata || ap.iata.length !== 3) continue;
+        const destTier = getDestinationTier(ap.icao);
+        if (!matchesDestinationTier(destTier)) continue;
+        const occReg = inferOccRegFast(ap);
+        if (!matchesRegion(occReg)) continue;
+
+        const dLat = ((ap.lat as number) - oLat) * rad;
+        const dLon = ((ap.lon as number) - oLon) * rad;
+        const h =
+          Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(oLat * rad) *
+            Math.cos((ap.lat as number) * rad) *
+            Math.sin(dLon / 2) *
+            Math.sin(dLon / 2);
+        const gcNm = Math.round(3440.065 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)));
+        if (gcNm < 220 || gcNm > 8200) continue;
+        const eteMin = estimateFlightMinutesFromNm(gcNm);
+        if (!matchesBucket(eteMin)) continue;
+
+        seenExp.add(ap.icao);
+        const forceCargo = division === 'CARGO';
+        regularPool.push({
+          key: `global-${homeBase}-${ap.icao}`,
+          source: 'TYPE_B',
+          destIcao: ap.icao,
+          cityZh: ap.city || ap.icao,
+          cityEn: ap.city || ap.icao,
+          occRegion: occReg,
+          catalogRegion: inferCatRegFast(occReg),
+          destinationTier: destTier,
+          destTimezone: ap.timezone || 'UTC',
+          distanceNm: gcNm,
+          eteMinutes: eteMin,
+          demandTag: forceCargo ? '货运刚需' : '新航点/第五航权开拓',
+          isCargo: forceCargo,
+          notes: `${ap.city || ap.icao} (${ap.iata})`,
+        });
+      }
+    }
 
     for (const s of strandedCandidates) {
       if (picked.length >= count) break;

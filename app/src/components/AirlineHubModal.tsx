@@ -37,6 +37,7 @@ interface AirlineHubModalProps {
   onImportPreset: (preset: AirlinePreset) => void;
   onRemovePreset: (preset: AirlinePreset) => void;
   onResetFleetAndRoutes: () => void;
+  onOpenOnboarding?: () => void;
 }
 
 export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
@@ -49,6 +50,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   onImportPreset,
   onRemovePreset,
   onResetFleetAndRoutes,
+  onOpenOnboarding,
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -147,12 +149,27 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
               )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenOnboarding && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOnboarding();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-[#38BDF8]/35 text-[11px] font-medium text-[#38BDF8] transition whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{t.hubModal.reopenOnboardingBtn}</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 sm:p-6 space-y-6 max-h-[82vh] overflow-y-auto">

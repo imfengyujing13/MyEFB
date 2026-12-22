@@ -111,3 +111,38 @@ export function searchGlobalAirports(
 export function getGlobalAirportsCount(): number {
   return Object.keys(GLOBAL_MAP).length;
 }
+
+let CACHED_GLOBAL_AIRPORT_LIST: AirportMeta[] | null = null;
+
+/**
+ * Returns a cached flat list of all 5,203 global airports with valid coordinates
+ * for high-speed client-side Network Explorer filtering (zero database writes).
+ */
+export function getAllGlobalAirportsList(): AirportMeta[] {
+  if (CACHED_GLOBAL_AIRPORT_LIST) return CACHED_GLOBAL_AIRPORT_LIST;
+  const list: AirportMeta[] = [];
+  for (const [icao, item] of Object.entries(GLOBAL_MAP)) {
+    if (
+      typeof item.lat !== 'number' ||
+      typeof item.lon !== 'number' ||
+      !Number.isFinite(item.lat) ||
+      !Number.isFinite(item.lon) ||
+      (item.lat === 0 && item.lon === 0)
+    ) {
+      continue;
+    }
+    const builtin = BUILTIN_AIRPORTS[icao];
+    list.push({
+      icao,
+      iata: item.iata || builtin?.iata || icao.slice(1),
+      name: item.name || builtin?.name,
+      city: builtin?.city || item.city || icao,
+      country: item.country || builtin?.country,
+      lat: item.lat,
+      lon: item.lon,
+      timezone: builtin?.timezone || item.tz || 'UTC',
+    });
+  }
+  CACHED_GLOBAL_AIRPORT_LIST = list;
+  return list;
+}

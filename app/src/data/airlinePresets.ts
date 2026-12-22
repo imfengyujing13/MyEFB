@@ -73,6 +73,7 @@ function makeRoute(
     estFlightTimeDisplay: estStr,
     estMinutes,
     notes,
+    source: 'SEED',
   };
 }
 
@@ -95,6 +96,8 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   pilotDivision: 'ALL',
   typeRatings: [],
   livingFleetEnabled: true,
+  pilotMode: 'CAREER',
+  onboardingCompleted: false,
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [
@@ -114,7 +117,7 @@ export const AIRLINE_PRESETS: AirlinePreset[] = [
       airlineIcao: 'CPA',
       airlineName: 'Cathay Pacific',
     })),
-    routes: SEED_ROUTES.map((r) => ({ ...r, airlineIcao: 'CPA' })),
+    routes: SEED_ROUTES.map((r) => ({ ...r, airlineIcao: 'CPA', source: 'SEED' as const })),
   },
 
   // 2. ANA (RJTT)

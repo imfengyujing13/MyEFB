@@ -26,6 +26,8 @@ export interface AirportMeta {
 export type ClockMode = 'SIM' | 'REAL';
 export type CrewRole = 'PIC' | 'DEADHEAD';
 export type PilotDivision = 'PAX' | 'CARGO' | 'ALL';
+export type PilotMode = 'CAREER' | 'FREELANCE';
+export type RouteSource = 'SEED' | 'USER' | 'OCC' | 'EXPLORE';
 export type SimbriefUnits = 'KGS' | 'LBS';
 export type FlightNumberTier =
   | 'TIER1_FLAGSHIP'
@@ -62,6 +64,9 @@ export interface PilotProfile {
   typeRatings?: string[]; // Qualified ICAO types; empty = unrestricted
   // Living Fleet Virtual Airline Ecosystem (P16)
   livingFleetEnabled?: boolean; // Default true; pure deterministic client-side AI fleet ops
+  // Onboarding & Career/Freelance Mode (P17)
+  pilotMode?: PilotMode; // 'CAREER' | 'FREELANCE' (default 'CAREER')
+  onboardingCompleted?: boolean; // Legacy snapshots auto-migrate to true; fresh installs start false
 }
 
 export interface Aircraft {
@@ -100,6 +105,8 @@ export interface RoutePair {
   flightTier?: FlightNumberTier; // 4-Tier CX Flight Numbering Charter (DEC-011)
   destinationTier?: DestinationTier; // 4-Level Destination Diversity Tier (DEC-012)
   airlineIcao?: string;
+  source?: RouteSource; // 'SEED' | 'USER' | 'OCC' | 'EXPLORE' (P17 Route Book tiers)
+  isFavorite?: boolean; // P17 Route Book star favorite
   isCustom?: boolean;
 }
 
@@ -206,6 +213,7 @@ export interface LogbookFilterPreset {
 export interface EfbSnapshot {
   schemaVersion: number;
   syncedSeedCatalogVersion?: number; // Idempotent seed route catalog migration marker
+  purgedSeedRoutes?: boolean; // Prevents purged unflown seed routes from re-appearing on reload (P17)
   exportedAtUtc: string;
   source: 'local' | 'supabase';
   profile: PilotProfile;

@@ -4,6 +4,44 @@
 
 ---
 
+## [P17 新用户 10 秒开局向导、航线簿三态分层与 5,203 机场动态航网探索器完成] 2026-12-22 22:02 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P17_onboarding_routebook_and_network_explorer.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-014`。
+     - 扩展 `PilotProfile`（`pilotMode?: 'CAREER' | 'FREELANCE'`、`onboardingCompleted?: boolean`）、`RoutePair`（`source?: 'SEED' | 'USER' | 'OCC' | 'EXPLORE'`、`isFavorite?: boolean`）与 `EfbSnapshot`（`purgedSeedRoutes?: boolean`）；**不改 Supabase 表结构，旧快照迁移自动标记 `onboardingCompleted: true` 零打扰老用户**。
+  2. **新用户 10 秒开局向导（`OnboardingModal.tsx` & `AirlineHubModal.tsx`）**：
+     - 全新空环境首次打开自动弹出 3 步精简向导（支持右上角跳过）：① 执飞模式（`航司职业` 选 14 家航司+分部+机型签注 vs `自由机长` 任意起点+机型）；② 初始航线簿（`空白起步` / `精选起步包` 8–10 条短中长途代表线 / `完整航司预设`）；③ 运行偏好（`KG/LB` + 可选 `SimBrief Pilot ID` + `航司生态` 开关）。
+     - 在 `AirlineHubModal` 顶栏新增 **`运行模式 / 开局向导`** 快捷入口，随时切换或重开且保留既有飞行日志与收藏航线。
+  3. **界面 2 重塑为「航线簿 / Route Book」（`RoutesView.tsx` & `routeBookUtils.ts` & `App.tsx`）**：
+     - 保持移动端底部 4 Tab 极简结构，界面 2 顶部内置 **`我的航线簿`** | **`探索航网 (5,203)`** 双切页。
+     - `我的航线簿` 采用三态分层胶囊（`已飞 / 收藏`、`未飞预设`、`全部`），每张卡右上角新增 **`★`** 收藏按钮与 SSOT 执飞计数微标；空态提供 **`前往探索航网`** 主按钮；`未飞预设` 提供带二次确认的安全 **`清理未飞预设`**（仅移除未飞未收藏无活跃任务的 `SEED` 并置 `purgedSeedRoutes: true` 防止刷新复活）。
+     - **落地自动解锁入簿**：在 `App.tsx` 的 `handleLandOutbound` 与 `handleLandInbound` 接入 `ensureRouteUnlockedOnLanding`，任意未收录的 OCC/探索/手动航线落地归档时自动补录进航线簿（`source: 'OCC'`），不覆盖已有记录。
+  4. **零云端膨胀的 5,203 机场动态航网探索器（`NetworkExplorerPanel.tsx` & `airportDb.ts` & `routeBookUtils.ts`）**：
+     - 在 `airportDb.ts` 新增缓存导出 `getAllGlobalAirportsList()`，纯前端 5ms 级动态筛选 5,203 座机场，支持起点选择器（`当前位置` / `随机枢纽` / 搜索 5,203 机场）、6 档时长（`Flight / Block`）、大区、目的地级别、`仅看未收录` 与排序，24 条/批流畅加载。
+     - 动态经 `flightNumberGuard.ts` 四级配号器分配 0 黑名单冲突、严格奇偶合规双向航班号（已收录直接复用锁定号并标 `已收录`）；每卡支持 **`★ 收录`**、**`详情`**（直开 `RouteDetailModal` 局部 2D 地图）、**`签派`**（直达 `DispatchModal`，同步修复 `DispatchModal` 对未收录探索航线与空白航线簿的完整兼容）。
+  5. **空航线簿 & 自由机长模式全链路兼容（`occScheduler.ts` & `livingFleetEngine.ts`）**：
+     - 在 `occScheduler.ts` 补充 5,203 全球机场动态后备池：即便 `routes = []` 或自由机长从 `KJFK` / `EDDF` 等任意枢纽出发，OCC 仍可在全部 6 档时长下稳定产出 100% 通过硬门禁的合规方案；Living Fleet 在 `routes = []` 下正常回退合规机场池推演 81 架四态轮转。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：新用户 3 步 10 秒进入驾驶舱，老用户 0 打扰；收藏、清理与落地解锁均即时触发本地与 Supabase 防抖云同步。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：`OnboardingModal` 与 `NetworkExplorerPanel` 均采用 `max-h-[92dvh]` 响应式布局与紧凑控件；「清理未飞预设」仅在 `未飞预设` 切页可见并配明确二次确认。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：探索航网 5,203 机场当地 24h 时间统一读取全局 `Sim Clock`，偏移统一含 `UTC+0`，全部胶囊与按钮加 `whitespace-nowrap`。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：航线执飞计数严格源自 `Logbook` SSOT，探索器新分配航班号 0 黑名单冲突、100% 奇偶合规。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：探索卡采用双行弹性防叠字标题、24 条/批渐进加载、零 `<select>` 图标压字、中英双语简洁航空微文案。
+- **新增/修改文件列表**：
+  - `docs/prompts/P17_onboarding_routebook_and_network_explorer.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/routeBookUtils.ts`, `app/src/components/OnboardingModal.tsx`, `app/src/components/NetworkExplorerPanel.tsx`
+  - `app/src/types/efb.ts`, `app/src/data/airportDb.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/RoutesView.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/utils/occScheduler.ts`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p17.mjs` 6 项核心证明全部通过（新/老用户向导分流与 10 条精选包、航线簿三态与防复活安全清理、空航线簿 `VHHH`/`KJFK` 6 档 OCC + 81 机 Living Fleet、5,203 机场 5ms 探索零黑名单冲突、落地自动解锁入簿、36 组航线/`.fpl`/`.pln`/P15 回归）。
+  - 复测 `verify_p16_1.mjs` 与 `verify_p16.mjs` 全部通过；`npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.17s）；`git grep --cached` 零凭据泄露。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接体验「航司设置 → 运行模式 / 开局向导」、「航线簿」三态分层与清理未飞预设，以及「探索航网 (5,203)」动态选线与 2D 地图预览。
+
+---
+
 ## [P16.1 全端去噪、iPhone 390px 叠字/压字修复、OCC 紧凑折叠卡与专业航空微文案完成] 2026-12-22 21:45 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

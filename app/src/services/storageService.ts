@@ -33,7 +33,7 @@ export interface IEfbDataRepository {
   loadSnapshot(): Promise<EfbSnapshot>;
   saveProfile(profile: PilotProfile): Promise<void>;
   saveFleet(fleet: Aircraft[]): Promise<void>;
-  saveRoutes(routes: RoutePair[]): Promise<void>;
+  saveRoutes(routes: RoutePair[], purgedSeedRoutes?: boolean): Promise<void>;
   saveDispatches(dispatches: DispatchTask[]): Promise<void>;
   saveLogs(logs: FlightLogEntry[]): Promise<void>;
   saveCustomAirports(airports: Record<string, AirportMeta>): Promise<void>;
@@ -47,6 +47,7 @@ function createInitialSnapshot(): EfbSnapshot {
   return {
     schemaVersion: SCHEMA_VERSION,
     syncedSeedCatalogVersion: SEED_CATALOG_VERSION,
+    purgedSeedRoutes: false,
     exportedAtUtc: new Date().toISOString(),
     source: 'local',
     profile: structuredClone(DEFAULT_PILOT_PROFILE),
@@ -58,6 +59,7 @@ function createInitialSnapshot(): EfbSnapshot {
     routes: structuredClone(SEED_ROUTES).map((r) => ({
       ...r,
       airlineIcao: 'CPA',
+      source: 'SEED',
     })),
     dispatches: [],
     logs: [],
@@ -98,6 +100,15 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (typeof profile.livingFleetEnabled !== 'boolean') {
     profile.livingFleetEnabled = true;
   }
+  if (profile.pilotMode !== 'CAREER' && profile.pilotMode !== 'FREELANCE') {
+    profile.pilotMode = 'CAREER';
+  }
+  // Existing saved snapshots without explicit onboardingCompleted are existing users -> NEVER interrupt them
+  if (typeof parsed.profile?.onboardingCompleted !== 'boolean') {
+    profile.onboardingCompleted = true;
+  }
+
+  const purgedSeedRoutes = Boolean(parsed.purgedSeedRoutes);
 
   const fleetBase =
     Array.isArray(parsed.fleet) && parsed.fleet.length > 0
@@ -109,18 +120,32 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
       : createInitialSnapshot().fleet;
 
   const seedOpsByDest = new Map<string, string>();
+  const seedIds = new Set<string>();
   for (const sr of SEED_ROUTES) {
+    seedIds.add(sr.id);
     if (sr.opsRestriction) seedOpsByDest.set(sr.destIcao, sr.opsRestriction);
   }
 
-  const routesBase =
-    Array.isArray(parsed.routes) && parsed.routes.length > 0
-      ? parsed.routes.map((r) => ({
+  // Respect explicit empty routes array (e.g. Blank Start or Purged Seed Routes in P17)
+  const routesBase: RoutePair[] = Array.isArray(parsed.routes)
+    ? parsed.routes.map((r) => {
+        const inferredSource: RoutePair['source'] =
+          r.source ||
+          (r.id.startsWith('occ-route-')
+            ? 'OCC'
+            : r.isCustom
+            ? 'USER'
+            : seedIds.has(r.id) || /^(cpa|ana|dlh|uae|csn|cca|ces|eva|sjx|sia|pal|baw|qtr|qfa)-/i.test(r.id)
+            ? 'SEED'
+            : 'USER');
+        return {
           ...r,
           airlineIcao: r.airlineIcao || 'CPA',
+          source: inferredSource,
           opsRestriction: r.opsRestriction || seedOpsByDest.get(r.destIcao),
-        }))
-      : createInitialSnapshot().routes;
+        };
+      })
+    : createInitialSnapshot().routes;
 
   // Idempotent incremental sync of newly added CPA built-in seed routes & aircraft
   const prevCatalogVersion =
@@ -138,24 +163,27 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
     routesBase.some((r) => (r.airlineIcao || '').toUpperCase() === 'CPA');
 
   if (prevCatalogVersion < SEED_CATALOG_VERSION && hasCpaLoaded) {
-    const existingPairs = new Set(
-      routesBase.map(
-        (r) => `${(r.hubIcao || '').toUpperCase()}->${(r.destIcao || '').toUpperCase()}`
-      )
-    );
-    const routeAdditions: RoutePair[] = [];
-    for (const seedRoute of SEED_ROUTES) {
-      const key = `${seedRoute.hubIcao.toUpperCase()}->${seedRoute.destIcao.toUpperCase()}`;
-      if (!existingPairs.has(key)) {
-        routeAdditions.push({
-          ...structuredClone(seedRoute),
-          airlineIcao: 'CPA',
-        });
-        existingPairs.add(key);
+    if (!purgedSeedRoutes) {
+      const existingPairs = new Set(
+        routesBase.map(
+          (r) => `${(r.hubIcao || '').toUpperCase()}->${(r.destIcao || '').toUpperCase()}`
+        )
+      );
+      const routeAdditions: RoutePair[] = [];
+      for (const seedRoute of SEED_ROUTES) {
+        const key = `${seedRoute.hubIcao.toUpperCase()}->${seedRoute.destIcao.toUpperCase()}`;
+        if (!existingPairs.has(key)) {
+          routeAdditions.push({
+            ...structuredClone(seedRoute),
+            airlineIcao: 'CPA',
+            source: 'SEED',
+          });
+          existingPairs.add(key);
+        }
       }
-    }
-    if (routeAdditions.length > 0) {
-      routes = [...routesBase, ...routeAdditions];
+      if (routeAdditions.length > 0) {
+        routes = [...routesBase, ...routeAdditions];
+      }
     }
 
     // Incremental CPA fleet sync (deduplicated by registration, preserving all existing hours/locations)
@@ -309,6 +337,7 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   return {
     schemaVersion: SCHEMA_VERSION,
     syncedSeedCatalogVersion,
+    purgedSeedRoutes,
     exportedAtUtc: new Date().toISOString(),
     source: parsed.source === 'supabase' ? 'supabase' : 'local',
     profile,
@@ -380,9 +409,13 @@ class LocalStorageEfbRepository implements IEfbDataRepository {
     this.writeStateSync({ ...current, fleet });
   }
 
-  async saveRoutes(routes: RoutePair[]): Promise<void> {
+  async saveRoutes(routes: RoutePair[], purgedSeedRoutes?: boolean): Promise<void> {
     const current = this.readStateSync();
-    this.writeStateSync({ ...current, routes });
+    this.writeStateSync({
+      ...current,
+      routes,
+      ...(typeof purgedSeedRoutes === 'boolean' ? { purgedSeedRoutes } : {}),
+    });
   }
 
   async saveDispatches(dispatches: DispatchTask[]): Promise<void> {
