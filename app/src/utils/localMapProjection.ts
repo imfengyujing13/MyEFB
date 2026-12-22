@@ -139,3 +139,71 @@ export function buildLocalizedRouteMapGeometry(params: {
     polylineCoords: curveCoords,
   };
 }
+
+export interface LocalizedAirportMapGeometry {
+  centerLon: number;
+  centerLat: number;
+  projection: ReturnType<typeof geoNaturalEarth1>;
+  pathGenerator: ReturnType<typeof geoPath>;
+  airportScreen: [number, number] | null;
+}
+
+/**
+ * Computes a localized 2D map projection centered around a single parked airport coordinate
+ * so surrounding regional coastlines are cleanly visible in the Airframe Dossier modal.
+ */
+export function buildLocalizedAirportMapGeometry(params: {
+  airportCoord: [number, number];
+  width?: number;
+  height?: number;
+  padding?: number;
+  haloDeg?: number;
+}): LocalizedAirportMapGeometry {
+  const {
+    airportCoord,
+    width = 640,
+    height = 240,
+    padding = 28,
+    haloDeg = 9.5,
+  } = params;
+
+  const centerLon = Number.isFinite(airportCoord[0]) ? airportCoord[0] : 113.9146;
+  const centerLat = Number.isFinite(airportCoord[1]) ? airportCoord[1] : 22.3089;
+  const clampLat = (v: number) => Math.max(-83, Math.min(83, v));
+  const wrapLon = (v: number) => ((((v + 180) % 360) + 360) % 360) - 180;
+
+  const fitTarget: GeoPermissibleObjects = {
+    type: 'MultiPoint',
+    coordinates: [
+      [centerLon, centerLat],
+      [wrapLon(centerLon - haloDeg * 1.4), clampLat(centerLat - haloDeg * 0.75)],
+      [wrapLon(centerLon + haloDeg * 1.4), clampLat(centerLat + haloDeg * 0.75)],
+      [wrapLon(centerLon - haloDeg * 1.4), clampLat(centerLat + haloDeg * 0.75)],
+      [wrapLon(centerLon + haloDeg * 1.4), clampLat(centerLat - haloDeg * 0.75)],
+    ],
+  };
+
+  const projection = geoNaturalEarth1().rotate([-centerLon, 0]);
+  projection.fitExtent(
+    [
+      [padding, padding],
+      [width - padding, height - padding],
+    ],
+    fitTarget
+  );
+
+  const pathGenerator = geoPath(projection);
+  const rawPt = projection([centerLon, centerLat]);
+  const airportScreen: [number, number] | null =
+    rawPt && Number.isFinite(rawPt[0]) && Number.isFinite(rawPt[1])
+      ? [rawPt[0], rawPt[1]]
+      : null;
+
+  return {
+    centerLon,
+    centerLat,
+    projection,
+    pathGenerator,
+    airportScreen,
+  };
+}

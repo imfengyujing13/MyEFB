@@ -86,6 +86,7 @@ interface DispatchViewProps {
   onMapSelectAirportDepartures: (icao: string) => void;
   onMapSelectAirportArrivals: (icao: string) => void;
   onMapSelectAirportInRoutes: (icao: string) => void;
+  onInspectAircraft?: (registration: string) => void;
   onDepartOutbound: (
     taskId: string,
     atdIso: string,
@@ -2259,6 +2260,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onMapSelectAirportDepartures,
   onMapSelectAirportArrivals,
   onMapSelectAirportInRoutes,
+  onInspectAircraft,
   onDepartOutbound,
   onLandOutbound,
   onUpdateActiveLeg,
@@ -2486,6 +2488,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
       {/* Global Flight Map Overview (Collapsible & Remembered, defaults collapsed on mobile <768px) */}
       <GlobalRouteMap
         profile={profile}
+        fleet={fleet}
         logs={logs}
         dispatches={dispatches}
         routes={routes}
@@ -2495,6 +2498,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         onSelectAirportDepartures={onMapSelectAirportDepartures}
         onSelectAirportArrivals={onMapSelectAirportArrivals}
         onSelectAirportInRoutes={onMapSelectAirportInRoutes}
+        onInspectAircraft={onInspectAircraft}
       />
     </div>
   );

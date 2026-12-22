@@ -94,6 +94,7 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   simbriefAirframesByType: {},
   pilotDivision: 'ALL',
   typeRatings: [],
+  livingFleetEnabled: true,
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [

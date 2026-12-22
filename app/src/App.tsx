@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Info, RefreshCw, X } from 'lucide-react';
+import { AircraftDetailModal } from './components/AircraftDetailModal';
 import { AirlineHubModal } from './components/AirlineHubModal';
 import { DispatchModal } from './components/DispatchModal';
 import { DispatchView } from './components/DispatchView';
@@ -37,8 +38,14 @@ import {
   reconcileFleetFromLogs,
 } from './utils/fleetReconcile';
 import { exportFlightLogsToCsv } from './utils/flightOpsUtils';
+import { computeLivingFleetSnapshot } from './utils/livingFleetEngine';
 import { getPilotLocationState } from './utils/occScheduler';
-import { addMinutesUtc, diffMinutesUtc, formatDurationMinutes } from './utils/timeUtils';
+import {
+  addMinutesUtc,
+  diffMinutesUtc,
+  formatDurationMinutes,
+  getActiveClockDate,
+} from './utils/timeUtils';
 
 function parseTabFromHash(): NavTab {
   const hash = window.location.hash.replace('#/', '').replace('#', '');
@@ -65,6 +72,8 @@ export const App: React.FC = () => {
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
   const [occModalOpen, setOccModalOpen] = useState<boolean>(false);
   const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
+  const [inspectedAircraftReg, setInspectedAircraftReg] = useState<string | null>(null);
+  const [livingFleetTickMs, setLivingFleetTickMs] = useState<number>(() => Date.now());
   const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
   const [routesMapFilterIcao, setRoutesMapFilterIcao] = useState<string | null>(null);
 
@@ -87,6 +96,38 @@ export const App: React.FC = () => {
   );
   const [waitingSwReg, setWaitingSwReg] = useState<ServiceWorkerRegistration | null>(null);
   const [pwaBannerDismissed, setPwaBannerDismissed] = useState<boolean>(false);
+
+  // Refresh Living Fleet live tick when Sim Clock changes or periodically while viewing Fleet / Dossier
+  useEffect(() => {
+    setLivingFleetTickMs(Date.now());
+  }, [
+    profile.clockMode,
+    profile.simAnchorUtc,
+    profile.realAnchorMs,
+    profile.simRate,
+    profile.simPaused,
+    profile.livingFleetEnabled,
+  ]);
+
+  useEffect(() => {
+    if (activeTab !== 'fleet' && !inspectedAircraftReg) return;
+    const timer = window.setInterval(() => setLivingFleetTickMs(Date.now()), 20_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, inspectedAircraftReg]);
+
+  const livingFleetOverview = useMemo(
+    () =>
+      computeLivingFleetSnapshot(
+        fleet,
+        dispatches,
+        logs,
+        routes,
+        profile,
+        getActiveClockDate(profile, livingFleetTickMs).getTime(),
+        customAirports
+      ),
+    [fleet, dispatches, logs, routes, profile, livingFleetTickMs, customAirports]
+  );
 
   useEffect(() => {
     const onSwUpdate = (e: Event) => {
@@ -1210,6 +1251,7 @@ export const App: React.FC = () => {
               setRoutesMapFilterIcao(icao);
               handleSelectTab('routes');
             }}
+            onInspectAircraft={(registration) => setInspectedAircraftReg(registration)}
             onDepartOutbound={handleDepartOutbound}
             onLandOutbound={handleLandOutbound}
             onUpdateActiveLeg={handleUpdateActiveLeg}
@@ -1254,6 +1296,22 @@ export const App: React.FC = () => {
             dispatches={dispatches}
             profile={profile}
             customAirports={customAirports}
+            livingFleet={livingFleetOverview}
+            onToggleLivingFleet={(enabled) => {
+              const nextProfile: PilotProfile = { ...profile, livingFleetEnabled: enabled };
+              updateProfile(nextProfile);
+              showToast(
+                locale === 'zh-CN'
+                  ? enabled
+                    ? '已开启虚拟航司生态（AI 机队实时轮转）'
+                    : '已切换为静态个人停场模式'
+                  : enabled
+                  ? 'Living Fleet AI Operations enabled'
+                  : 'Switched to static personal fleet mode',
+                'info'
+              );
+            }}
+            onInspectAircraft={(registration) => setInspectedAircraftReg(registration)}
             onSyncFromLogs={handleSyncFleetFromLogs}
             onDispatchWithAircraft={(registration) => {
               setModalRoute(routes[0] || null);
@@ -1439,6 +1497,58 @@ export const App: React.FC = () => {
           onExportBackup={handleExportBackup}
         />
       )}
+
+      {/* Airframe Dual-Track Dossier Modal (Living Fleet P16) */}
+      {inspectedAircraftReg && (() => {
+        const targetAc = fleet.find(
+          (a) => a.registration.toUpperCase() === inspectedAircraftReg.toUpperCase()
+        );
+        if (!targetAc) return null;
+        const activeUserTask = dispatches.find((d) => {
+          if (d.status === 'COMPLETED') return false;
+          const regU = targetAc.registration.toUpperCase();
+          return (
+            d.aircraftReg.toUpperCase() === regU ||
+            d.outbound?.aircraftReg?.toUpperCase() === regU ||
+            d.inbound?.aircraftReg?.toUpperCase() === regU
+          );
+        });
+        return (
+          <AircraftDetailModal
+            aircraft={targetAc}
+            liveSnapshot={livingFleetOverview.byRegistration[targetAc.registration.toUpperCase()]}
+            livingFleetEnabled={profile.livingFleetEnabled !== false}
+            profile={profile}
+            activeTask={activeUserTask}
+            customAirports={customAirports}
+            onClose={() => setInspectedAircraftReg(null)}
+            onViewAircraftLogs={(registration) => {
+              setLogbookMapFilter({ mode: 'aircraft', aircraftReg: registration });
+              handleSelectTab('logbook');
+            }}
+            onDispatchWithAircraft={(registration) => {
+              setModalOutstationIcao(null);
+              setModalRoute(routes[0] || null);
+              setModalTripType('ROUND_TRIP');
+              setModalAircraftReg(registration);
+              setDispatchModalOpen(true);
+            }}
+            onSaveAirframeId={(registration, airframeId) => {
+              updateFleet(
+                fleet.map((ac) =>
+                  ac.registration === registration ? { ...ac, simbriefAirframeId: airframeId } : ac
+                )
+              );
+              showToast(
+                locale === 'zh-CN'
+                  ? `已保存 ${registration} 的 SimBrief Airframe ID`
+                  : `Saved SimBrief Airframe ID for ${registration}`,
+                'info'
+              );
+            }}
+          />
+        );
+      })()}
 
       {/* OCC Smart Mission Dispatcher Modal */}
       {occModalOpen && (

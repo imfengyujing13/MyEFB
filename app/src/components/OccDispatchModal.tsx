@@ -36,6 +36,7 @@ import {
   buildDispatchFromOccProposal,
   buildOccContextForAi,
   buildSimbriefDispatchUrl,
+  buildTailHandoverSummary,
   computeLoadsheetForMission,
   DestinationTierFilter,
   DurationBucket,
@@ -180,20 +181,21 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     ]
   );
 
-  const { ftl, pilotLocation, effectiveDepartureIcao, isOutstationMode, proposals } = useMemo(
-    () =>
-      generateOccMissions(
-        profile,
-        routes,
-        fleet,
-        dispatches,
-        logs,
-        customAirports,
-        filterOptions,
-        4
-      ),
-    [profile, routes, fleet, dispatches, logs, customAirports, filterOptions]
-  );
+  const { ftl, pilotLocation, effectiveDepartureIcao, isOutstationMode, proposals, livingFleet } =
+    useMemo(
+      () =>
+        generateOccMissions(
+          profile,
+          routes,
+          fleet,
+          dispatches,
+          logs,
+          customAirports,
+          filterOptions,
+          4
+        ),
+      [profile, routes, fleet, dispatches, logs, customAirports, filterOptions]
+    );
 
   const handleReroll = () => {
     const currentNonReturnIcaos = proposals
@@ -208,13 +210,22 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     const pool = basePool.length > 0 ? basePool : fleet;
     const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
     return [...pool].sort((a, b) => {
+      if (livingFleet) {
+        const sa = livingFleet.byRegistration[a.registration.toUpperCase()];
+        const sb = livingFleet.byRegistration[b.registration.toUpperCase()];
+        const rank = (st?: string) =>
+          st === 'IDLE_READY' ? 0 : st === 'AI_TURNAROUND' ? 1 : st === 'AI_IN_FLIGHT' ? 2 : 3;
+        const ra = rank(sa?.liveState);
+        const rb = rank(sb?.liveState);
+        if (ra !== rb) return ra - rb;
+      }
       const aHome = a.currentLocation.toUpperCase() === homeBase ? 0 : 1;
       const bHome = b.currentLocation.toUpperCase() === homeBase ? 0 : 1;
       if (aHome !== bHome) return aHome - bHome;
       if (a.type !== b.type) return a.type.localeCompare(b.type);
       return a.registration.localeCompare(b.registration);
     });
-  }, [fleet, profile, ignoreQualification]);
+  }, [fleet, profile, ignoreQualification, livingFleet]);
 
   const qualificationSummaryTag = useMemo(() => {
     const div = profile.pilotDivision || 'ALL';
@@ -239,7 +250,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       dispatches,
       ftl,
       filterOptions,
-      pilotLocation
+      pilotLocation,
+      livingFleet
     );
     try {
       await navigator.clipboard.writeText(text);
@@ -1234,19 +1246,56 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                             }
                             className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 pl-8 pr-2 text-xs font-mono text-slate-100"
                           >
-                            {selectableFleet.map((ac) => (
-                              <option key={ac.registration} value={ac.registration}>
-                                {ac.registration} · {ac.type} (
-                                {ac.totalMinutes === 0
-                                  ? '00h00m'
-                                  : formatDurationMinutes(ac.totalMinutes)}
-                                {' · '}
-                                {ac.currentLocation})
-                              </option>
-                            ))}
+                            {selectableFleet.map((ac) => {
+                              const snap = livingFleet?.byRegistration[ac.registration.toUpperCase()];
+                              const liveTag = snap
+                                ? snap.liveState === 'IDLE_READY'
+                                  ? t.occ.tailStateReady
+                                  : snap.liveState === 'AI_IN_FLIGHT'
+                                  ? t.occ.tailStateAiFlying
+                                  : snap.liveState === 'AI_TURNAROUND'
+                                  ? t.occ.tailStateAiTurn
+                                  : t.occ.tailStateUserActive
+                                : null;
+                              const locDisplay = snap?.currentAirportIcao || ac.currentLocation;
+                              return (
+                                <option key={ac.registration} value={ac.registration}>
+                                  {ac.registration} · {ac.type} (
+                                  {liveTag ? `${liveTag} · ` : ''}
+                                  {locDisplay})
+                                </option>
+                              );
+                            })}
                           </select>
                         </div>
                       </div>
+
+                      {/* 1-Line Living Fleet Handover Status Note */}
+                      {(() => {
+                        const liveSnap = livingFleet?.byRegistration[effectiveReg.toUpperCase()];
+                        const note = buildTailHandoverSummary(
+                          liveSnap,
+                          p.originIcao,
+                          profile.homeBase || 'VHHH'
+                        );
+                        if (!note) return null;
+                        return (
+                          <div
+                            className={`text-[11px] px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${
+                              note.isTakeover
+                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                : 'bg-sky-500/8 border-sky-500/25 text-sky-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                note.isTakeover ? 'bg-amber-400' : 'bg-emerald-400'
+                              }`}
+                            />
+                            <span className="truncate">{isZh ? note.zh : note.en}</span>
+                          </div>
+                        );
+                      })()}
 
                       {/* Optional Checkboxes: Save New Route & Optional Previous Flown Route */}
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">

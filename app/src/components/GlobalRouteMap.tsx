@@ -15,12 +15,14 @@ import {
   PlaneLanding,
   PlaneTakeoff,
   Plus,
+  Radio,
   RotateCcw,
   Unlock,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  Aircraft,
   AirportMeta,
   CrewRole,
   DispatchTask,
@@ -28,6 +30,10 @@ import {
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import {
+  AircraftLiveSnapshot,
+  computeLivingFleetSnapshot,
+} from '../utils/livingFleetEngine';
 import {
   computeSafeHeadingDeg,
   resolveTrackPolyline,
@@ -44,6 +50,7 @@ import {
 
 interface GlobalRouteMapProps {
   profile: PilotProfile;
+  fleet: Aircraft[];
   logs: FlightLogEntry[];
   dispatches: DispatchTask[];
   routes: RoutePair[];
@@ -53,6 +60,7 @@ interface GlobalRouteMapProps {
   onSelectAirportDepartures: (icao: string) => void;
   onSelectAirportArrivals: (icao: string) => void;
   onSelectAirportInRoutes: (icao: string) => void;
+  onInspectAircraft?: (registration: string) => void;
 }
 
 interface RouteSegmentDatum {
@@ -85,6 +93,15 @@ interface AirportNodeDatum {
 const SVG_WIDTH = 1000;
 const SVG_HEIGHT = 480;
 const MAP_COLLAPSED_STORAGE_KEY = 'myefb_map_collapsed_v2';
+const COMPANY_RADAR_STORAGE_KEY = 'myefb_company_radar_v1';
+
+function getInitialCompanyRadar(): boolean {
+  try {
+    return window.localStorage.getItem(COMPANY_RADAR_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function getInitialMapCollapsed(): boolean {
   try {
@@ -99,6 +116,7 @@ function getInitialMapCollapsed(): boolean {
 
 export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   profile,
+  fleet,
   logs,
   dispatches,
   routes,
@@ -108,8 +126,10 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   onSelectAirportDepartures,
   onSelectAirportArrivals,
   onSelectAirportInRoutes,
+  onInspectAircraft,
 }) => {
   const { t } = useI18n();
+  const livingEnabled = profile.livingFleetEnabled !== false;
   const [collapsed, setCollapsed] = useState<boolean>(() => getInitialMapCollapsed());
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -124,6 +144,25 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   };
   // Default blueprint overlay ON when user has no logs yet so the map looks rich immediately
   const [showBlueprint, setShowBlueprint] = useState<boolean>(() => logs.length === 0);
+  // Optional Company Live Radar layer (defaults OFF, persisted in localStorage)
+  const [showCompanyRadar, setShowCompanyRadar] = useState<boolean>(() => getInitialCompanyRadar());
+  const toggleCompanyRadar = () => {
+    setShowCompanyRadar((prev) => {
+      const next = !prev;
+      if (!next) {
+        setHoveredAiReg(null);
+        setSelectedAiReg(null);
+      }
+      try {
+        window.localStorage.setItem(COMPANY_RADAR_STORAGE_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+  const [hoveredAiReg, setHoveredAiReg] = useState<string | null>(null);
+  const [selectedAiReg, setSelectedAiReg] = useState<string | null>(null);
   // Default false: page scroll takes priority; user can unlock map zoom or hold Ctrl/Cmd
   const [mapInteractive, setMapInteractive] = useState<boolean>(false);
   const [selectedAirportIcao, setSelectedAirportIcao] = useState<string | null>(null);
@@ -137,16 +176,17 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   const hasAirborneDispatch = dispatches.some(
     (d) => d.status === 'OUTBOUND' || d.status === 'INBOUND'
   );
+  const radarActive = livingEnabled && showCompanyRadar;
 
   useEffect(() => {
     setNowTickMs(Date.now());
   }, [profile.clockMode, profile.simAnchorUtc, profile.realAnchorMs, profile.simRate, profile.simPaused]);
 
   useEffect(() => {
-    if (!hasAirborneDispatch || collapsed) return;
+    if ((!hasAirborneDispatch && !radarActive) || collapsed) return;
     const timer = window.setInterval(() => setNowTickMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
-  }, [hasAirborneDispatch, collapsed]);
+  }, [hasAirborneDispatch, radarActive, collapsed]);
 
   // Pan & Zoom state
   const [transform, setTransform] = useState<{ k: number; x: number; y: number }>({
@@ -569,6 +609,74 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
     return markers;
   }, [activeSegments, customAirports, projection]);
 
+  // Optional Company Live Radar markers (same-airline AI_IN_FLIGHT aircraft only; low-noise, zero web of lines)
+  const companyRadarData = useMemo(() => {
+    if (!radarActive || collapsed) {
+      return {
+        blips: [] as Array<{
+          snap: AircraftLiveSnapshot;
+          x: number;
+          y: number;
+          headingDeg: number;
+          routeD: string;
+        }>,
+      };
+    }
+    const activeAirline = (profile.airlineIcao || 'CPA').toUpperCase();
+    const activeClockMs = getActiveClockDate(profile, nowTickMs).getTime();
+    const overview = computeLivingFleetSnapshot(
+      fleet,
+      dispatches,
+      logs,
+      routes,
+      profile,
+      activeClockMs,
+      customAirports
+    );
+
+    const blips: Array<{
+      snap: AircraftLiveSnapshot;
+      x: number;
+      y: number;
+      headingDeg: number;
+      routeD: string;
+    }> = [];
+
+    for (const snap of overview.aiAirborneList) {
+      if (snap.airlineIcao.toUpperCase() !== activeAirline) continue;
+      const f = snap.activeAiFlight;
+      if (!f) continue;
+      const oCoord = getAirportCoord(f.originIcao);
+      const dCoord = getAirportCoord(f.destIcao);
+      const poly = resolveTrackPolyline(oCoord, dCoord, undefined, true);
+      if (!poly) continue;
+      const split = sampleAndSplitPolyline(poly, f.progress);
+      if (!split) continue;
+      const currPt = projection(split.point);
+      if (!currPt || !Number.isFinite(currPt[0]) || !Number.isFinite(currPt[1])) continue;
+      const beforePt = projection(split.beforePoint);
+      const afterPt = projection(split.afterPoint);
+      const headingDeg = computeSafeHeadingDeg(currPt, beforePt, afterPt);
+      const routeD = coordsToSvgPath(poly);
+      blips.push({
+        snap,
+        x: currPt[0],
+        y: currPt[1],
+        headingDeg,
+        routeD,
+      });
+    }
+    return { blips };
+  }, [radarActive, collapsed, fleet, dispatches, logs, routes, profile, nowTickMs, customAirports, projection]);
+
+  const focusedAiReg = selectedAiReg || hoveredAiReg;
+  const focusedAiBlip = focusedAiReg
+    ? companyRadarData.blips.find((b) => b.snap.registration === focusedAiReg) || null
+    : null;
+  const selectedAiBlip = selectedAiReg
+    ? companyRadarData.blips.find((b) => b.snap.registration === selectedAiReg) || null
+    : null;
+
   const handleRouteHover = (e: React.MouseEvent, seg: RouteSegmentDatum) => {
     if (!svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
@@ -657,6 +765,28 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                 <span className="hidden sm:inline">{t.map.showBlueprint}</span>
                 <span className="sm:hidden">{t.map.legendBlueprint}</span>
               </button>
+
+              {livingEnabled && (
+                <button
+                  type="button"
+                  onClick={toggleCompanyRadar}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition ${
+                    showCompanyRadar
+                      ? 'bg-sky-500/20 text-sky-200 border-sky-400/50 font-medium'
+                      : 'bg-[#0B0F19] text-slate-400 border-slate-700 hover:text-slate-200'
+                  }`}
+                >
+                  <Radio
+                    className={`w-3.5 h-3.5 ${showCompanyRadar ? 'text-sky-300' : 'text-slate-500'}`}
+                  />
+                  <span>{t.map.companyRadarToggle}</span>
+                  {showCompanyRadar && (
+                    <span className="font-mono text-[10px] px-1 py-0.2 rounded bg-sky-400/20 text-sky-300">
+                      {companyRadarData.blips.length}
+                    </span>
+                  )}
+                </button>
+              )}
             </>
           )}
 
@@ -951,6 +1081,68 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                 })}
               </g>
 
+              {/* LAYER 3B: Optional Low-Noise Company Live Radar (AI_IN_FLIGHT blips only; single arc on hover/select) */}
+              {radarActive && (
+                <g>
+                  {focusedAiBlip && focusedAiBlip.routeD && (
+                    <path
+                      d={focusedAiBlip.routeD}
+                      fill="none"
+                      stroke="#7DD3FC"
+                      strokeWidth={1.6 / Math.sqrt(transform.k)}
+                      strokeOpacity={0.72}
+                      strokeDasharray={`${4 / transform.k} ${4 / transform.k}`}
+                      strokeLinecap="round"
+                      pointerEvents="none"
+                    />
+                  )}
+                  {companyRadarData.blips.map((b) => {
+                    const invScale = 1 / Math.sqrt(transform.k);
+                    const isFocused = focusedAiReg === b.snap.registration;
+                    return (
+                      <g
+                        key={`ai-blip-${b.snap.registration}`}
+                        transform={`translate(${b.x}, ${b.y})`}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setHoveredAiReg(b.snap.registration)}
+                        onMouseLeave={() =>
+                          setHoveredAiReg((prev) => (prev === b.snap.registration ? null : prev))
+                        }
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (dragRef.current.moved > 5) return;
+                          setSelectedAirportIcao(null);
+                          setSelectedAiReg(b.snap.registration);
+                        }}
+                      >
+                        <circle r={9 * invScale} fill="transparent" />
+                        {isFocused && (
+                          <circle
+                            r={9 * invScale}
+                            fill="none"
+                            stroke="#7DD3FC"
+                            strokeWidth={1.2 * invScale}
+                            strokeOpacity={0.85}
+                          />
+                        )}
+                        <g
+                          transform={`rotate(${b.headingDeg}) scale(${(isFocused ? 0.72 : 0.58) * invScale})`}
+                          opacity={isFocused ? 0.96 : 0.62}
+                        >
+                          <path
+                            d="M0,-9.5 L2.1,-3 L9.5,1.2 L9.5,3.2 L2.1,1.4 L1.5,6.6 L4.6,8.7 L4.6,10.2 L0,8.7 L-4.6,10.2 L-4.6,8.7 L-1.5,6.6 L-2.1,1.4 L-9.5,3.2 L-9.5,1.2 L-2.1,-3 Z"
+                            fill="#93C5FD"
+                            stroke="#0B0F19"
+                            strokeWidth={1.1}
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
+
               {/* LAYER 3: Live Aircraft SVG Icon with Auto-Aligned Heading & Compact Label */}
               <g>
                 {liveAircraftMarkers.map((m) => {
@@ -1075,6 +1267,14 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                 <span>{t.map.legendBlueprint}</span>
               </span>
             )}
+            {radarActive && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-sky-300/75" />
+                <span>
+                  {t.map.legendCompanyRadar} ({companyRadarData.blips.length})
+                </span>
+              </span>
+            )}
             {!mapInteractive && (
               <span className="hidden lg:inline text-[10px] text-slate-400 border-l border-slate-700 pl-2">
                 {t.map.scrollHintLocked}
@@ -1109,6 +1309,57 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
               <span>{t.map.resetView}</span>
             </button>
           </div>
+
+          {/* Company Radar Hover / Click Tag Card (Top Left when an AI aircraft blip is focused) */}
+          {radarActive && focusedAiBlip && focusedAiBlip.snap.activeAiFlight && (
+            <div className="absolute top-3 left-3 z-30 max-w-[300px] sm:max-w-xs rounded-xl bg-[#0B0F19]/95 backdrop-blur-md border border-sky-400/50 shadow-2xl px-3.5 py-2.5 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span className="font-bold text-white">
+                      {focusedAiBlip.snap.registration}
+                    </span>
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">
+                      {focusedAiBlip.snap.aircraftType}
+                    </span>
+                    <span className="text-[11px] font-bold text-sky-300">
+                      {focusedAiBlip.snap.activeAiFlight.flightNumber}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-200 mt-1">
+                    {focusedAiBlip.snap.activeAiFlight.originIcao} →{' '}
+                    {focusedAiBlip.snap.activeAiFlight.destIcao} ·{' '}
+                    <span className="text-emerald-300">
+                      {Math.round(focusedAiBlip.snap.activeAiFlight.progress * 100)}%
+                    </span>{' '}
+                    · <span className="text-slate-400">{focusedAiBlip.snap.activeAiFlight.cruiseFl}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                    {focusedAiBlip.snap.activeAiFlight.crewLabel}
+                  </div>
+                </div>
+                {selectedAiBlip && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAiReg(null)}
+                    className="p-0.5 rounded text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              {onInspectAircraft && (
+                <button
+                  type="button"
+                  onClick={() => onInspectAircraft(focusedAiBlip.snap.registration)}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-[#006564]/50 hover:bg-[#006564] border border-sky-400/35 text-[11px] font-semibold text-white transition"
+                >
+                  {t.map.radarInspectDossier}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Airport Situation Card Overlay (Right Side when an airport is clicked) */}
           {selectedAirportNode && selectedLocalTime && (
@@ -1234,6 +1485,14 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-0.5 border-b border-dashed border-sky-300/60" />
               <span>{t.map.legendBlueprint}</span>
+            </span>
+          )}
+          {radarActive && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-sky-300/75" />
+              <span>
+                {t.map.legendCompanyRadar} ({companyRadarData.blips.length})
+              </span>
             </span>
           )}
         </div>

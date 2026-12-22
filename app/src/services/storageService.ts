@@ -95,6 +95,9 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (!profile.simbriefAirframesByType || typeof profile.simbriefAirframesByType !== 'object') {
     profile.simbriefAirframesByType = {};
   }
+  if (typeof profile.livingFleetEnabled !== 'boolean') {
+    profile.livingFleetEnabled = true;
+  }
 
   const fleetBase =
     Array.isArray(parsed.fleet) && parsed.fleet.length > 0

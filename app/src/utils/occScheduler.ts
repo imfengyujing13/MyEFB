@@ -29,12 +29,19 @@ import {
   normalizeFlightNumber,
   suggestSafeFlightPair,
 } from './flightNumberGuard';
+import {
+  AircraftLiveSnapshot,
+  AircraftLiveState,
+  computeLivingFleetSnapshot,
+  LivingFleetOverview,
+} from './livingFleetEngine';
 import { isPolarRoute } from './flightOpsUtils';
 import {
   addMinutesUtc,
   calculateGreatCircleNm,
   diffMinutesUtc,
   formatDurationMinutes,
+  getActiveClockDate,
   getActiveClockIso,
   getAirportLocalParts,
   resolveAirportMeta,
@@ -466,6 +473,10 @@ export interface OccMissionProposal {
   ftlRecommendedDhReason?: string;
   recommendedAircraftReg: string;
   recommendedAircraftType: string;
+  recommendedAircraftLiveState?: AircraftLiveState;
+  recommendedAircraftTakeover?: boolean;
+  handoverSummaryZh?: string;
+  handoverSummaryEn?: string;
   reportUtc: string;
   outboundEtdUtc: string;
   outboundEtaUtc: string;
@@ -1673,7 +1684,75 @@ export function getQualifiedFleetPool(
   return pool;
 }
 
-export function pickRecommendedAircraft(
+export function buildTailHandoverSummary(
+  snap: AircraftLiveSnapshot | undefined,
+  departureIcao: string,
+  homeBase: string
+): { zh: string; en: string; isTakeover: boolean } | null {
+  if (!snap) return null;
+  const dep = departureIcao.toUpperCase();
+  const home = homeBase.toUpperCase();
+  const loc = snap.currentAirportIcao.toUpperCase();
+
+  if (snap.liveState === 'AI_IN_FLIGHT' && snap.activeAiFlight) {
+    const fn = snap.activeAiFlight.flightNumber;
+    const pct = Math.round(snap.activeAiFlight.progress * 100);
+    return {
+      zh: `AI 执飞中 (${fn} · ${pct}%) · 接单即自动接管`,
+      en: `AI Airborne (${fn} · ${pct}%) · Instant takeover on accept`,
+      isTakeover: true,
+    };
+  }
+  if (snap.liveState === 'AI_TURNAROUND') {
+    const fn = snap.turnaroundInfo?.prevFlightNumber || '';
+    return {
+      zh: `AI 过站中 (@${loc}${fn ? ` · ${fn}` : ''}) · 接单即自动接管`,
+      en: `AI Turnaround (@${loc}${fn ? ` · ${fn}` : ''}) · Instant takeover on accept`,
+      isTakeover: true,
+    };
+  }
+  if (snap.liveState === 'USER_ACTIVE') {
+    return {
+      zh: `当前由你执勤中 · 请核对任务衔接`,
+      en: `Currently on your active duty · Verify turn timing`,
+      isTakeover: false,
+    };
+  }
+  // IDLE_READY
+  const prev = snap.lastHandover;
+  if (loc !== home && loc === dep) {
+    return {
+      zh: prev
+        ? `外站 ${loc} 待命 · 前序 ${prev.by === 'AI' ? 'AI' : '我'}执飞 ${prev.flightNumber} 抵达`
+        : `外站 ${loc} 待命可派`,
+      en: prev
+        ? `Ready @ ${loc} · Arrived via ${prev.by === 'AI' ? 'AI' : 'your'} ${prev.flightNumber}`
+        : `Ready at outstation ${loc}`,
+      isTakeover: false,
+    };
+  }
+  if (prev?.by === 'AI') {
+    return {
+      zh: `待命可派 · 前序 AI 执飞 ${prev.flightNumber} 抵港交机`,
+      en: `Ready · Handed over by AI (${prev.flightNumber})`,
+      isTakeover: false,
+    };
+  }
+  if (prev?.by === 'USER') {
+    return {
+      zh: `待命可派 · 前序我执飞 ${prev.flightNumber} 抵港整备`,
+      en: `Ready · Last flown by you (${prev.flightNumber})`,
+      isTakeover: false,
+    };
+  }
+  return {
+    zh: `待命可派 · 驻港 ${loc} 整备就绪`,
+    en: `Ready · Parked at ${loc}`,
+    isTakeover: false,
+  };
+}
+
+function pickRecommendedAircraft(
   fleet: Aircraft[],
   dispatches: DispatchTask[],
   profile: PilotProfile,
@@ -1681,12 +1760,15 @@ export function pickRecommendedAircraft(
   demandTag: DemandTag,
   isCargo: boolean,
   excludeRegs: Set<string>,
-  ignoreQualification = false
+  ignoreQualification = false,
+  livingFleet?: LivingFleetOverview,
+  departureIcao?: string
 ): Aircraft | undefined {
   const qualifiedFleet = getQualifiedFleetPool(fleet, profile, ignoreQualification);
   if (qualifiedFleet.length === 0) return undefined;
 
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
+  const targetDep = (departureIcao || homeBase).toUpperCase();
   const airlineIcao = (profile.airlineIcao || 'CPA').toUpperCase();
   const busyRegs = new Set<string>();
   for (const d of dispatches) {
@@ -1701,10 +1783,85 @@ export function pickRecommendedAircraft(
     (a) => getAircraftMaxEteMinutes(a.type) >= eteMinutes
   );
   const baseEligible = rangeCapable.length > 0 ? rangeCapable : qualifiedFleet;
+  const preferredTypes = getPreferredTypesForMission(eteMinutes, demandTag, isCargo);
+
+  // Living Fleet Aware Selection: strictly prefer IDLE_READY (never deadlocks if all AI-busy)
+  if (livingFleet) {
+    const notUserBusy = baseEligible.filter((a) => {
+      const reg = a.registration.toUpperCase();
+      if (busyRegs.has(reg) || excludeRegs.has(reg)) return false;
+      const snap = livingFleet.byRegistration[reg];
+      return snap?.liveState !== 'USER_ACTIVE';
+    });
+    const sameAirlineCandidates = notUserBusy.filter(
+      (a) => (a.airlineIcao || '').toUpperCase() === airlineIcao
+    );
+    const workingPool =
+      sameAirlineCandidates.length > 0
+        ? sameAirlineCandidates
+        : notUserBusy.length > 0
+        ? notUserBusy
+        : baseEligible;
+
+    const getSnap = (a: Aircraft) => livingFleet.byRegistration[a.registration.toUpperCase()];
+
+    const sortIdleReady = (list: Aircraft[]) =>
+      [...list].sort((a, b) => {
+        const sa = getSnap(a);
+        const sb = getSnap(b);
+        // 1. Parked at departure airport first
+        const aAtDep = (sa?.currentAirportIcao || a.currentLocation).toUpperCase() === targetDep ? 0 : 1;
+        const bAtDep = (sb?.currentAirportIcao || b.currentLocation).toUpperCase() === targetDep ? 0 : 1;
+        if (aAtDep !== bAtDep) return aAtDep - bAtDep;
+        // 2. Recently handed over by AI / fresh ready
+        const aAiHandover = sa?.lastHandover?.by === 'AI' ? 0 : 1;
+        const bAiHandover = sb?.lastHandover?.by === 'AI' ? 0 : 1;
+        if (aAiHandover !== bAiHandover) return aAiHandover - bAiHandover;
+        // 3. Unflown by user first to spread fleet utilization
+        const aZero = a.totalMinutes === 0 ? 0 : 1;
+        const bZero = b.totalMinutes === 0 ? 0 : 1;
+        if (aZero !== bZero) return aZero - bZero;
+        return a.registration.localeCompare(b.registration);
+      });
+
+    const sortSoonestAvailable = (list: Aircraft[]) =>
+      [...list].sort((a, b) => {
+        const sa = getSnap(a);
+        const sb = getSnap(b);
+        const aRank = sa?.liveState === 'AI_TURNAROUND' ? 0 : 1;
+        const bRank = sb?.liveState === 'AI_TURNAROUND' ? 0 : 1;
+        if (aRank !== bRank) return aRank - bRank;
+        const aEta =
+          sa?.turnaroundInfo?.readyAtUtc || sa?.activeAiFlight?.etaUtc || '9999-12-31T00:00:00Z';
+        const bEta =
+          sb?.turnaroundInfo?.readyAtUtc || sb?.activeAiFlight?.etaUtc || '9999-12-31T00:00:00Z';
+        const diff = new Date(aEta).getTime() - new Date(bEta).getTime();
+        if (Number.isFinite(diff) && diff !== 0) return diff;
+        return a.registration.localeCompare(b.registration);
+      });
+
+    const idleReadyPool = workingPool.filter((a) => getSnap(a)?.liveState === 'IDLE_READY');
+
+    // Tier 1: IDLE_READY of preferred type
+    for (const t of preferredTypes) {
+      const matched = idleReadyPool.filter((a) => a.type.toUpperCase() === t);
+      if (matched.length > 0) return sortIdleReady(matched)[0];
+    }
+    // Tier 2: Any IDLE_READY in workingPool
+    if (idleReadyPool.length > 0) {
+      return sortIdleReady(idleReadyPool)[0];
+    }
+    // Tier 3: All matching tails are currently in AI ops -> pick soonest-arriving for instant takeover (never deadlocks)
+    for (const t of preferredTypes) {
+      const matched = workingPool.filter((a) => a.type.toUpperCase() === t);
+      if (matched.length > 0) return sortSoonestAvailable(matched)[0];
+    }
+    return sortSoonestAvailable(workingPool)[0];
+  }
 
   const idleBase = baseEligible.filter(
     (a) =>
-      a.currentLocation.toUpperCase() === homeBase &&
+      a.currentLocation.toUpperCase() === targetDep &&
       !busyRegs.has(a.registration.toUpperCase()) &&
       !excludeRegs.has(a.registration.toUpperCase())
   );
@@ -1730,7 +1887,6 @@ export function pickRecommendedAircraft(
       return a.registration.localeCompare(b.registration);
     });
 
-  const preferredTypes = getPreferredTypesForMission(eteMinutes, demandTag, isCargo);
   for (const t of preferredTypes) {
     const matched = pool.filter((a) => a.type.toUpperCase() === t);
     if (matched.length > 0) {
@@ -1871,9 +2027,22 @@ export function generateOccMissions(
   effectiveDepartureIcao: string;
   isOutstationMode: boolean;
   proposals: OccMissionProposal[];
+  livingFleet?: LivingFleetOverview;
 } {
   const ftl = computeFtlSummary(logs, fleet, dispatches, profile, options.standard, routes);
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
+  const livingFleet =
+    profile.livingFleetEnabled !== false
+      ? computeLivingFleetSnapshot(
+          fleet,
+          dispatches,
+          logs,
+          routes,
+          profile,
+          getActiveClockDate(profile).getTime(),
+          customAirports
+        )
+      : undefined;
   const pilotLocation = getPilotLocationState(dispatches, logs, homeBase);
   const isOutstationMode = pilotLocation.isAtOutstation && !options.forceHomeBase;
   const effectiveDepartureIcao = isOutstationMode
@@ -2444,10 +2613,14 @@ export function generateOccMissions(
         cand.demandTag,
         cand.isCargo,
         batchUsedRegs,
-        ignoreQual
+        ignoreQual,
+        livingFleet,
+        effectiveDepartureIcao
       );
     if (!recommendedAc) continue;
     batchUsedRegs.add(recommendedAc.registration.toUpperCase());
+    const recLiveSnap = livingFleet?.byRegistration[recommendedAc.registration.toUpperCase()];
+    const handoverNote = buildTailHandoverSummary(recLiveSnap, effectiveDepartureIcao, homeBase);
 
     let dutyMode: OccMissionDutyMode;
     let ftlRecommendedDhReason: string | undefined;
@@ -2675,6 +2848,10 @@ export function generateOccMissions(
       ftlRecommendedDhReason,
       recommendedAircraftReg: recommendedAc.registration,
       recommendedAircraftType: recommendedAc.type,
+      recommendedAircraftLiveState: recLiveSnap?.liveState,
+      recommendedAircraftTakeover: handoverNote?.isTakeover,
+      handoverSummaryZh: handoverNote?.zh,
+      handoverSummaryEn: handoverNote?.en,
       reportUtc: sched.reportUtc,
       outboundEtdUtc: sched.outboundEtdUtc,
       outboundEtaUtc: sched.outboundEtaUtc,
@@ -2701,6 +2878,7 @@ export function generateOccMissions(
     effectiveDepartureIcao,
     isOutstationMode,
     proposals,
+    livingFleet,
   };
 }
 
@@ -2853,7 +3031,8 @@ export function buildOccContextForAi(
   dispatches: DispatchTask[],
   ftl: FtlSummary,
   filters: OccFilterOptions,
-  pilotLocation?: PilotLocationState
+  pilotLocation?: PilotLocationState,
+  livingFleet?: LivingFleetOverview
 ): string {
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
   const effectiveDep =
@@ -2918,6 +3097,11 @@ export function buildOccContextForAi(
         .map(([t, c]) => `${t}×${c}`)
         .join(', ') || 'None'
     }`,
+    ...(livingFleet
+      ? [
+          `Company Fleet Live Readiness: Ready=${livingFleet.counts.IDLE_READY}, AI_Airborne=${livingFleet.counts.AI_IN_FLIGHT}, AI_Turnaround=${livingFleet.counts.AI_TURNAROUND}, UserActive=${livingFleet.counts.USER_ACTIVE}`,
+        ]
+      : []),
     `Stranded Outstation Aircraft: ${
       ftl.strandedAircraft.length > 0
         ? ftl.strandedAircraft.map((a) => `${a.registration}(${a.type})@${a.currentLocation}`).join(', ')

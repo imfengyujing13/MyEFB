@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   BookOpen,
   Clock,
+  History,
   MapPin,
   Plane,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
@@ -17,6 +21,12 @@ import {
   AircraftOpStatus,
   getAircraftOperationalStatus,
 } from '../utils/fleetReconcile';
+import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
+import {
+  AircraftLiveSnapshot,
+  AircraftLiveState,
+  LivingFleetOverview,
+} from '../utils/livingFleetEngine';
 import { formatDurationMinutes, resolveAirportMeta } from '../utils/timeUtils';
 
 interface FleetViewProps {
@@ -24,6 +34,9 @@ interface FleetViewProps {
   dispatches: DispatchTask[];
   profile: PilotProfile;
   customAirports: Record<string, AirportMeta>;
+  livingFleet: LivingFleetOverview;
+  onToggleLivingFleet: (enabled: boolean) => void;
+  onInspectAircraft: (registration: string) => void;
   onSyncFromLogs: () => void;
   onDispatchWithAircraft: (registration: string) => void;
   onViewAircraftLogs: (registration: string) => void;
@@ -41,15 +54,21 @@ const PRESET_TYPES: { code: string; name: string }[] = [
   { code: 'B77W', name: 'Boeing 777-300ER' },
   { code: 'B789', name: 'Boeing 787-9 Dreamliner' },
   { code: 'B78X', name: 'Boeing 787-10 Dreamliner' },
-  { code: 'B748', name: 'Boeing 747-8i / 8F' },
+  { code: 'B748F', name: 'Boeing 747-8F Freighter' },
   { code: 'A388', name: 'Airbus A380-800' },
   { code: 'A21N', name: 'Airbus A321neo' },
-  { code: 'A339', name: 'Airbus A330-900neo' },
+  { code: 'A333', name: 'Airbus A330-300' },
   { code: 'C919', name: 'COMAC C919' },
 ];
 
-type FleetSortMode = 'LAST_FLOWN_DESC' | 'LAST_FLOWN_ASC' | 'HOURS_DESC' | 'REG_ASC';
-type StatusFilterMode = 'ALL' | AircraftOpStatus;
+type FleetSortMode =
+  | 'RECENT_HANDOVER'
+  | 'AIRFRAME_HOURS_DESC'
+  | 'LAST_FLOWN_DESC'
+  | 'HOURS_DESC'
+  | 'REG_ASC';
+type LiveFilterMode = 'ALL' | AircraftLiveState;
+type StaticFilterMode = 'ALL' | AircraftOpStatus;
 
 function formatShortUtcDate(iso?: string): string {
   if (!iso) return '';
@@ -66,6 +85,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
   dispatches,
   profile,
   customAirports,
+  livingFleet,
+  onToggleLivingFleet,
+  onInspectAircraft,
   onSyncFromLogs,
   onDispatchWithAircraft,
   onViewAircraftLogs,
@@ -75,14 +97,20 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
   const homeBase = profile.homeBase || 'VHHH';
+  const livingEnabled = profile.livingFleetEnabled !== false;
 
   const [selectedAirline, setSelectedAirline] = useState<string>('ALL');
   const [selectedType, setSelectedType] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<StatusFilterMode>('ALL');
-  const [sortBy, setSortBy] = useState<FleetSortMode>('LAST_FLOWN_DESC');
+  const [liveFilter, setLiveFilter] = useState<LiveFilterMode>('ALL');
+  const [staticFilter, setStaticFilter] = useState<StaticFilterMode>('ALL');
+  const [sortBy, setSortBy] = useState<FleetSortMode>('RECENT_HANDOVER');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [repositionTarget, setRepositionTarget] = useState<Aircraft | null>(null);
+  const [takeoverTarget, setTakeoverTarget] = useState<{
+    ac: Aircraft;
+    snap: AircraftLiveSnapshot;
+  } | null>(null);
   const [newLocationInput, setNewLocationInput] = useState<string>(homeBase);
   const [editAirframeInput, setEditAirframeInput] = useState<string>('');
 
@@ -94,18 +122,25 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const [notesInput, setNotesInput] = useState<string>('');
   const [addAirframeInput, setAddAirframeInput] = useState<string>('');
 
-  // Enrich each aircraft with its strictly mutually-exclusive operational status
   const enrichedFleet = useMemo(() => {
-    return fleet.map((ac) => ({
-      ac,
-      airline: (ac.airlineIcao || 'CPA').toUpperCase(),
-      opStatus: getAircraftOperationalStatus(ac, homeBase, dispatches),
-      lastFlownMs: ac.lastFlownAt ? new Date(ac.lastFlownAt).getTime() || 0 : 0,
-    }));
-  }, [fleet, homeBase, dispatches]);
+    return fleet.map((ac) => {
+      const snap = livingFleet.byRegistration[ac.registration.toUpperCase()];
+      const lastHandoverIso =
+        snap?.activeAiFlight?.atdUtc || snap?.lastHandover?.ataUtc || ac.lastFlownAt;
+      return {
+        ac,
+        airline: (ac.airlineIcao || 'CPA').toUpperCase(),
+        opStatus: getAircraftOperationalStatus(ac, homeBase, dispatches),
+        snap,
+        lastFlownMs: ac.lastFlownAt ? new Date(ac.lastFlownAt).getTime() || 0 : 0,
+        lastHandoverMs: lastHandoverIso ? new Date(lastHandoverIso).getTime() || 0 : 0,
+        airframeMinutes: snap?.airframeLifetime.estimatedTotalMinutes ?? ac.totalMinutes,
+      };
+    });
+  }, [fleet, homeBase, dispatches, livingFleet]);
 
-  // Exact mutually-exclusive status counts (sum ALWAYS equals fleet.length)
-  const statusCounts = useMemo(() => {
+  // Static personal operational status counts (used when Living Fleet is OFF)
+  const staticCounts = useMemo(() => {
     const counts: Record<AircraftOpStatus, number> = {
       AIRBORNE: 0,
       TURNAROUND: 0,
@@ -118,7 +153,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
     return counts;
   }, [enrichedFleet]);
 
-  // Dynamic airline & type distributions
+  // Strict Captain PIC SSOT totals & distributions (never polluted by AI flights)
   const {
     totalMinutes,
     totalCycles,
@@ -126,7 +161,6 @@ export const FleetView: React.FC<FleetViewProps> = ({
     typeCounts,
     topTypeDistribution,
     leaderboard,
-    activeOrOutItems,
   } = useMemo(() => {
     let mins = 0;
     let cycs = 0;
@@ -156,10 +190,6 @@ export const FleetView: React.FC<FleetViewProps> = ({
       .sort((a, b) => b.ac.totalMinutes - a.ac.totalMinutes)
       .slice(0, 5);
 
-    const nonIdle = enrichedFleet.filter(
-      (item) => item.opStatus === 'AIRBORNE' || item.opStatus === 'TURNAROUND'
-    );
-
     return {
       totalMinutes: mins,
       totalCycles: cycs,
@@ -167,7 +197,6 @@ export const FleetView: React.FC<FleetViewProps> = ({
       typeCounts: types,
       topTypeDistribution: sortedTypes,
       leaderboard: topBoard,
-      activeOrOutItems: nonIdle,
     };
   }, [enrichedFleet]);
 
@@ -177,32 +206,51 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const filteredFleet = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
     return enrichedFleet
-      .filter(({ ac, airline, opStatus }) => {
+      .filter(({ ac, airline, opStatus, snap }) => {
         if (selectedAirline !== 'ALL' && airline !== selectedAirline) return false;
         if (selectedType !== 'ALL' && ac.type !== selectedType) return false;
-        if (statusFilter !== 'ALL' && opStatus !== statusFilter) return false;
+        if (livingEnabled) {
+          if (liveFilter !== 'ALL' && (snap?.liveState || 'IDLE_READY') !== liveFilter) {
+            return false;
+          }
+        } else if (staticFilter !== 'ALL' && opStatus !== staticFilter) {
+          return false;
+        }
         if (!q) return true;
+        const aiFlightNo = snap?.activeAiFlight?.flightNumber?.toUpperCase() || '';
+        const aiDest = snap?.activeAiFlight?.destIcao?.toUpperCase() || '';
+        const liveLoc = snap?.currentAirportIcao?.toUpperCase() || '';
         return (
           ac.registration.toUpperCase().includes(q) ||
           ac.type.toUpperCase().includes(q) ||
           airline.includes(q) ||
           ac.currentLocation.toUpperCase().includes(q) ||
+          liveLoc.includes(q) ||
+          aiFlightNo.includes(q) ||
+          aiDest.includes(q) ||
           (ac.lastFlightNumber || '').toUpperCase().includes(q)
         );
       })
       .sort((a, b) => {
+        // Always float USER_ACTIVE tails to top when viewing ALL in Living Fleet mode
+        if (livingEnabled && liveFilter === 'ALL' && sortBy === 'RECENT_HANDOVER') {
+          const aUser = a.snap?.liveState === 'USER_ACTIVE' ? 0 : 1;
+          const bUser = b.snap?.liveState === 'USER_ACTIVE' ? 0 : 1;
+          if (aUser !== bUser) return aUser - bUser;
+          if (b.lastHandoverMs !== a.lastHandoverMs) return b.lastHandoverMs - a.lastHandoverMs;
+          return a.ac.registration.localeCompare(b.ac.registration);
+        }
+        if (sortBy === 'AIRFRAME_HOURS_DESC') {
+          if (b.airframeMinutes !== a.airframeMinutes) {
+            return b.airframeMinutes - a.airframeMinutes;
+          }
+          return a.ac.registration.localeCompare(b.ac.registration);
+        }
         if (sortBy === 'LAST_FLOWN_DESC') {
           if (b.lastFlownMs !== a.lastFlownMs) return b.lastFlownMs - a.lastFlownMs;
           if (b.ac.totalMinutes !== a.ac.totalMinutes) {
             return b.ac.totalMinutes - a.ac.totalMinutes;
           }
-          return a.ac.registration.localeCompare(b.ac.registration);
-        }
-        if (sortBy === 'LAST_FLOWN_ASC') {
-          // Aircraft with logs sorted oldest-first; never-flown placed after logged ones
-          if (a.lastFlownMs > 0 && b.lastFlownMs === 0) return -1;
-          if (a.lastFlownMs === 0 && b.lastFlownMs > 0) return 1;
-          if (a.lastFlownMs !== b.lastFlownMs) return a.lastFlownMs - b.lastFlownMs;
           return a.ac.registration.localeCompare(b.ac.registration);
         }
         if (sortBy === 'HOURS_DESC') {
@@ -215,7 +263,16 @@ export const FleetView: React.FC<FleetViewProps> = ({
         }
         return a.ac.registration.localeCompare(b.ac.registration);
       });
-  }, [enrichedFleet, selectedAirline, selectedType, statusFilter, sortBy, searchQuery]);
+  }, [
+    enrichedFleet,
+    selectedAirline,
+    selectedType,
+    livingEnabled,
+    liveFilter,
+    staticFilter,
+    sortBy,
+    searchQuery,
+  ]);
 
   const handleCreateAircraft = (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,7 +299,36 @@ export const FleetView: React.FC<FleetViewProps> = ({
     setAddAirframeInput('');
   };
 
-  const statusMeta = (st: AircraftOpStatus) => {
+  const liveStateBadge = (st: AircraftLiveState) => {
+    switch (st) {
+      case 'USER_ACTIVE':
+        return {
+          label: t.fleet.liveStateUserActive,
+          badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45',
+          dotClass: 'bg-emerald-400 animate-pulse',
+        };
+      case 'AI_IN_FLIGHT':
+        return {
+          label: t.fleet.liveStateAiInFlight,
+          badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/45',
+          dotClass: 'bg-sky-400 animate-pulse',
+        };
+      case 'AI_TURNAROUND':
+        return {
+          label: t.fleet.liveStateAiTurnaround,
+          badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/45',
+          dotClass: 'bg-amber-400',
+        };
+      default:
+        return {
+          label: t.fleet.liveStateIdleReady,
+          badgeClass: 'bg-slate-800/90 text-slate-300 border-slate-700',
+          dotClass: 'bg-emerald-400/80',
+        };
+    }
+  };
+
+  const staticStatusBadge = (st: AircraftOpStatus) => {
     switch (st) {
       case 'AIRBORNE':
         return {
@@ -283,6 +369,30 @@ export const FleetView: React.FC<FleetViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Living Fleet Virtual Airline Toggle */}
+          <button
+            type="button"
+            onClick={() => onToggleLivingFleet(!livingEnabled)}
+            title={t.fleet.livingFleetActiveHint}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+              livingEnabled
+                ? 'bg-sky-500/15 text-sky-200 border-sky-500/45 hover:bg-sky-500/25'
+                : 'bg-[#111827] text-slate-400 border-slate-700 hover:text-slate-200'
+            }`}
+          >
+            <Radio className={`w-3.5 h-3.5 ${livingEnabled ? 'text-sky-400' : 'text-slate-500'}`} />
+            <span>{t.fleet.livingFleetToggleLabel}</span>
+            <span
+              className={`ml-0.5 px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                livingEnabled
+                  ? 'bg-sky-400/20 text-sky-300'
+                  : 'bg-slate-800 text-slate-500'
+              }`}
+            >
+              {livingEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onSyncFromLogs}
@@ -303,13 +413,15 @@ export const FleetView: React.FC<FleetViewProps> = ({
         </div>
       </div>
 
-      {/* Dynamic Generic Summary Cards (SSOT from Logbook + Exact Status Partition) */}
+      {/* Summary Row (100% Pure Captain PIC SSOT + 4-State Mutually-Exclusive Live Operations) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Card 1: Total Hours & Cycles */}
+        {/* Card 1: Total Captain PIC Hours & Cycles (Strictly SSOT) */}
         <div className="rounded-2xl bg-gradient-to-br from-[#006564]/35 via-[#111827] to-[#111827] border border-[#006564]/60 p-4 sm:p-5 flex flex-col justify-between shadow-lg">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-slate-300 font-medium">{t.fleet.totalHours}</span>
-            <Clock className="w-4 h-4 text-[#38BDF8]" />
+            <span className="text-[10px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 rounded whitespace-nowrap">
+              {t.fleet.captainPicOnlyNote}
+            </span>
           </div>
           <div className="mt-3">
             <div className="font-mono text-3xl font-bold text-white tracking-tight">
@@ -334,7 +446,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
           </div>
         </div>
 
-        {/* Card 2: Dynamic Top Active Aircraft Types */}
+        {/* Card 2: Captain PIC Hours by Aircraft Type (Strictly SSOT) */}
         <div className="rounded-2xl bg-[#111827] border border-slate-800 p-4 sm:p-5 space-y-2.5 shadow-lg">
           <div className="flex items-center justify-between text-xs">
             <span className="text-slate-300 font-medium">{t.fleet.typeDistributionTitle}</span>
@@ -373,58 +485,147 @@ export const FleetView: React.FC<FleetViewProps> = ({
           </div>
         </div>
 
-        {/* Card 3: Exact Mutually-Exclusive Operational Deployment */}
+        {/* Card 3: Mutually-Exclusive Live Fleet Status Partition */}
         <div className="rounded-2xl bg-[#111827] border border-slate-800 p-4 sm:p-5 flex flex-col justify-between shadow-lg">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs text-slate-300 font-medium">{t.fleet.deploymentTitle}</span>
-            <MapPin className="w-4 h-4 text-amber-400" />
+            <span className="text-xs text-slate-300 font-medium flex items-center gap-1.5">
+              {livingEnabled ? (
+                <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+              ) : (
+                <MapPin className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span>{t.fleet.deploymentTitle}</span>
+            </span>
+            <span className="text-[10px] font-mono text-slate-500">
+              {fleet.length} {t.hubModal.aircraftCountUnit}
+            </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
-            <div className="rounded-lg bg-[#0B0F19] border border-emerald-500/25 py-2 px-1">
-              <div className="text-sm font-bold text-emerald-400">{statusCounts.AIRBORNE}</div>
-              <div className="text-[10px] text-slate-400 truncate">{t.fleet.statusAirborne}</div>
-            </div>
-            <div className="rounded-lg bg-[#0B0F19] border border-amber-500/25 py-2 px-1">
-              <div className="text-sm font-bold text-amber-300">{statusCounts.TURNAROUND}</div>
-              <div className="text-[10px] text-slate-400 truncate">{t.fleet.statusTurnaround}</div>
-            </div>
-            <div className="rounded-lg bg-[#0B0F19] border border-[#38BDF8]/25 py-2 px-1">
-              <div className="text-sm font-bold text-[#38BDF8]">{statusCounts.SCHEDULED}</div>
-              <div className="text-[10px] text-slate-400 truncate">{t.fleet.statusScheduled}</div>
-            </div>
-            <div className="rounded-lg bg-[#0B0F19] border border-slate-800 py-2 px-1">
-              <div className="text-sm font-bold text-slate-200">{statusCounts.IDLE_BASE}</div>
-              <div className="text-[10px] text-slate-400 truncate">{t.fleet.statusIdleBase}</div>
-            </div>
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {activeOrOutItems.length === 0 ? (
-              <span className="text-[11px] text-slate-500">
-                {t.fleet.allInBase} ({homeBase})
-              </span>
-            ) : (
-              activeOrOutItems.slice(0, 6).map(({ ac, opStatus }) => (
+          {livingEnabled ? (
+            <>
+              <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
                 <button
-                  key={ac.registration}
                   type="button"
-                  onClick={() => setSearchQuery(ac.registration)}
-                  className={`font-mono text-[11px] px-2 py-0.5 rounded border transition ${
-                    opStatus === 'AIRBORNE'
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                      : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                  onClick={() =>
+                    setLiveFilter((prev) => (prev === 'USER_ACTIVE' ? 'ALL' : 'USER_ACTIVE'))
+                  }
+                  className={`rounded-lg bg-[#0B0F19] border py-2 px-1 transition ${
+                    liveFilter === 'USER_ACTIVE'
+                      ? 'border-emerald-400 bg-emerald-500/10'
+                      : 'border-emerald-500/25 hover:border-emerald-500/50'
                   }`}
                 >
-                  {ac.registration}@{ac.currentLocation}
+                  <div className="text-sm font-bold text-emerald-400">
+                    {livingFleet.counts.USER_ACTIVE}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.liveStateUserActive}
+                  </div>
                 </button>
-              ))
-            )}
-          </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLiveFilter((prev) => (prev === 'AI_IN_FLIGHT' ? 'ALL' : 'AI_IN_FLIGHT'))
+                  }
+                  className={`rounded-lg bg-[#0B0F19] border py-2 px-1 transition ${
+                    liveFilter === 'AI_IN_FLIGHT'
+                      ? 'border-sky-400 bg-sky-500/10'
+                      : 'border-sky-500/25 hover:border-sky-500/50'
+                  }`}
+                >
+                  <div className="text-sm font-bold text-sky-300">
+                    {livingFleet.counts.AI_IN_FLIGHT}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.liveStateAiInFlight}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLiveFilter((prev) => (prev === 'AI_TURNAROUND' ? 'ALL' : 'AI_TURNAROUND'))
+                  }
+                  className={`rounded-lg bg-[#0B0F19] border py-2 px-1 transition ${
+                    liveFilter === 'AI_TURNAROUND'
+                      ? 'border-amber-400 bg-amber-500/10'
+                      : 'border-amber-500/25 hover:border-amber-500/50'
+                  }`}
+                >
+                  <div className="text-sm font-bold text-amber-300">
+                    {livingFleet.counts.AI_TURNAROUND}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.liveStateAiTurnaround}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLiveFilter((prev) => (prev === 'IDLE_READY' ? 'ALL' : 'IDLE_READY'))
+                  }
+                  className={`rounded-lg bg-[#0B0F19] border py-2 px-1 transition ${
+                    liveFilter === 'IDLE_READY'
+                      ? 'border-slate-400 bg-slate-800'
+                      : 'border-slate-800 hover:border-slate-600'
+                  }`}
+                >
+                  <div className="text-sm font-bold text-slate-200">
+                    {livingFleet.counts.IDLE_READY}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.liveStateIdleReady}
+                  </div>
+                </button>
+              </div>
+              <div className="mt-2 text-[11px] text-slate-500 truncate">
+                {t.fleet.livingFleetActiveHint}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-4 gap-1.5 text-center font-mono">
+                <div className="rounded-lg bg-[#0B0F19] border border-emerald-500/25 py-2 px-1">
+                  <div className="text-sm font-bold text-emerald-400">
+                    {staticCounts.AIRBORNE}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.statusAirborne}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#0B0F19] border border-amber-500/25 py-2 px-1">
+                  <div className="text-sm font-bold text-amber-300">
+                    {staticCounts.TURNAROUND}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.statusTurnaround}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#0B0F19] border border-[#38BDF8]/25 py-2 px-1">
+                  <div className="text-sm font-bold text-[#38BDF8]">
+                    {staticCounts.SCHEDULED}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.statusScheduled}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-[#0B0F19] border border-slate-800 py-2 px-1">
+                  <div className="text-sm font-bold text-slate-200">
+                    {staticCounts.IDLE_BASE}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {t.fleet.statusIdleBase}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-2 text-[11px] text-slate-500">
+                {isZh ? '静态个人停场模式（开启虚拟航司生态可查看 AI 轮转）' : 'Static parked mode (enable Living Fleet for AI ops)'}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Compact Top Active Airframes Strip (Only when logged hours exist) */}
+      {/* Compact Top Active Airframes Strip (Only when logged PIC hours exist) */}
       {leaderboard.length > 0 && (
         <div className="rounded-2xl bg-[#111827] border border-slate-800 p-3.5 sm:p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 mb-2.5">
@@ -436,7 +637,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
               <button
                 key={ac.registration}
                 type="button"
-                onClick={() => onViewAircraftLogs(ac.registration)}
+                onClick={() => onInspectAircraft(ac.registration)}
                 className="rounded-xl bg-[#0B0F19] hover:bg-slate-900 border border-slate-800 hover:border-[#38BDF8]/40 px-3 py-2 flex items-center justify-between text-left transition"
               >
                 <div>
@@ -460,31 +661,72 @@ export const FleetView: React.FC<FleetViewProps> = ({
       <div className="rounded-2xl bg-[#111827] border border-slate-800 p-3.5 space-y-2.5">
         {/* Row 1: Mutually-Exclusive Operational Status Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'ALL', label: `${t.fleet.filterAll} (${fleet.length})` },
-              { id: 'AIRBORNE', label: `${t.fleet.statusAirborne} (${statusCounts.AIRBORNE})` },
-              {
-                id: 'TURNAROUND',
-                label: `${t.fleet.statusTurnaround} (${statusCounts.TURNAROUND})`,
-              },
-              { id: 'SCHEDULED', label: `${t.fleet.statusScheduled} (${statusCounts.SCHEDULED})` },
-              { id: 'IDLE_BASE', label: `${t.fleet.statusIdleBase} (${statusCounts.IDLE_BASE})` },
-            ] as { id: StatusFilterMode; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-                statusFilter === tab.id
-                  ? 'bg-[#006564] text-white border border-[#38BDF8]/45'
-                  : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          {livingEnabled
+            ? (
+                [
+                  { id: 'ALL', label: `${t.fleet.filterAll} (${fleet.length})` },
+                  {
+                    id: 'USER_ACTIVE',
+                    label: `${t.fleet.liveStateUserActive} (${livingFleet.counts.USER_ACTIVE})`,
+                  },
+                  {
+                    id: 'AI_IN_FLIGHT',
+                    label: `${t.fleet.liveStateAiInFlight} (${livingFleet.counts.AI_IN_FLIGHT})`,
+                  },
+                  {
+                    id: 'AI_TURNAROUND',
+                    label: `${t.fleet.liveStateAiTurnaround} (${livingFleet.counts.AI_TURNAROUND})`,
+                  },
+                  {
+                    id: 'IDLE_READY',
+                    label: `${t.fleet.liveStateIdleReady} (${livingFleet.counts.IDLE_READY})`,
+                  },
+                ] as { id: LiveFilterMode; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLiveFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                    liveFilter === tab.id
+                      ? 'bg-[#006564] text-white border border-[#38BDF8]/45'
+                      : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))
+            : (
+                [
+                  { id: 'ALL', label: `${t.fleet.filterAll} (${fleet.length})` },
+                  { id: 'AIRBORNE', label: `${t.fleet.statusAirborne} (${staticCounts.AIRBORNE})` },
+                  {
+                    id: 'TURNAROUND',
+                    label: `${t.fleet.statusTurnaround} (${staticCounts.TURNAROUND})`,
+                  },
+                  {
+                    id: 'SCHEDULED',
+                    label: `${t.fleet.statusScheduled} (${staticCounts.SCHEDULED})`,
+                  },
+                  {
+                    id: 'IDLE_BASE',
+                    label: `${t.fleet.statusIdleBase} (${staticCounts.IDLE_BASE})`,
+                  },
+                ] as { id: StaticFilterMode; label: string }[]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStaticFilter(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                    staticFilter === tab.id
+                      ? 'bg-[#006564] text-white border border-[#38BDF8]/45'
+                      : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
         </div>
 
         {/* Row 2: Airline Select, Dynamic Type Select, Sort Select & Search */}
@@ -527,9 +769,10 @@ export const FleetView: React.FC<FleetViewProps> = ({
             aria-label="Sort Fleet"
             className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-sans text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
           >
-            <option value="LAST_FLOWN_DESC">{t.fleet.sortRecentDesc}</option>
-            <option value="LAST_FLOWN_ASC">{t.fleet.sortRecentAsc}</option>
+            <option value="RECENT_HANDOVER">{t.fleet.sortRecentHandover}</option>
+            <option value="AIRFRAME_HOURS_DESC">{t.fleet.sortAirframeHoursDesc}</option>
             <option value="HOURS_DESC">{t.fleet.sortHoursDesc}</option>
+            <option value="LAST_FLOWN_DESC">{t.fleet.sortRecentDesc}</option>
             <option value="REG_ASC">{t.fleet.sortRegAsc}</option>
           </select>
 
@@ -555,115 +798,279 @@ export const FleetView: React.FC<FleetViewProps> = ({
         </div>
       </div>
 
-      {/* Minimalist Aircraft Selection Grid (5 High-Signal Fields Only) */}
+      {/* Dual-Track Aircraft Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-        {filteredFleet.map(({ ac, airline, opStatus }) => {
-          const meta = statusMeta(opStatus);
-          const locMeta = resolveAirportMeta(ac.currentLocation, customAirports);
+        {filteredFleet.map(({ ac, airline, opStatus, snap }) => {
+          const badge =
+            livingEnabled && snap
+              ? liveStateBadge(snap.liveState)
+              : staticStatusBadge(opStatus);
+          const displayIcao =
+            (livingEnabled && snap?.currentAirportIcao) || ac.currentLocation;
+          const locMeta = resolveAirportMeta(displayIcao, customAirports);
+          const aiFlight = livingEnabled ? snap?.activeAiFlight : undefined;
+          const aiTurn = livingEnabled ? snap?.turnaroundInfo : undefined;
+          const isAiBusy =
+            livingEnabled &&
+            snap &&
+            (snap.liveState === 'AI_IN_FLIGHT' || snap.liveState === 'AI_TURNAROUND');
+          const lifetimeHours = snap
+            ? Math.round(snap.airframeLifetime.estimatedTotalMinutes / 60).toLocaleString()
+            : null;
           const lastDateTag = formatShortUtcDate(ac.lastFlownAt);
+
+          const cardBorderClass =
+            livingEnabled && snap
+              ? snap.liveState === 'USER_ACTIVE'
+                ? 'border-emerald-500/45'
+                : snap.liveState === 'AI_IN_FLIGHT'
+                ? 'border-sky-500/40'
+                : snap.liveState === 'AI_TURNAROUND'
+                ? 'border-amber-500/40'
+                : 'border-slate-800 hover:border-slate-700'
+              : opStatus === 'AIRBORNE'
+              ? 'border-emerald-500/45'
+              : opStatus === 'TURNAROUND'
+              ? 'border-amber-500/45'
+              : opStatus === 'SCHEDULED'
+              ? 'border-[#38BDF8]/40'
+              : 'border-slate-800 hover:border-slate-700';
 
           return (
             <div
               key={ac.registration}
-              className={`rounded-2xl bg-[#111827] border p-4 flex flex-col justify-between transition shadow-md ${
-                opStatus === 'AIRBORNE'
-                  ? 'border-emerald-500/45'
-                  : opStatus === 'TURNAROUND'
-                  ? 'border-amber-500/45'
-                  : opStatus === 'SCHEDULED'
-                  ? 'border-[#38BDF8]/40'
-                  : 'border-slate-800 hover:border-slate-700'
-              }`}
+              className={`rounded-2xl bg-[#111827] border p-3.5 flex flex-col justify-between transition shadow-md ${cardBorderClass}`}
             >
               <div className="space-y-2.5">
-                {/* 1. Registration + Airline Badge & Live Operational Status */}
+                {/* 1. Registration + Airline Badge + Live Status Pill */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-base font-bold text-white tracking-wide">
+                      <button
+                        type="button"
+                        onClick={() => onInspectAircraft(ac.registration)}
+                        className="font-mono text-base font-bold text-white hover:text-[#38BDF8] tracking-wide transition text-left"
+                      >
                         {ac.registration}
-                      </span>
+                      </button>
                       <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-[#38BDF8] border border-slate-700 shrink-0">
                         {airline}
                       </span>
                     </div>
-                    {/* 2. Aircraft Type */}
                     <div className="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
                       {ac.type} · <span className="font-sans text-slate-500">{ac.typeName}</span>
                     </div>
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${meta.badgeClass}`}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${badge.badgeClass}`}
                   >
-                    <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />
-                    <span>{meta.label}</span>
+                    <span className={`w-1.5 h-1.5 rounded-full ${badge.dotClass}`} />
+                    <span>{badge.label}</span>
                   </span>
                 </div>
 
-                {/* 3. Current Parked Location + 4. Last Flown Flight */}
+                {/* 2. Middle Dynamic Body: AI Airborne Progress OR Parked + 1-Line Handover Summary */}
                 <div className="rounded-xl bg-[#0B0F19] border border-slate-800/90 px-3 py-2 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500">{t.fleet.currentLocation}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRepositionTarget(ac);
-                        setNewLocationInput(ac.currentLocation);
-                        setEditAirframeInput(ac.simbriefAirframeId || '');
-                      }}
-                      title={isZh ? '点击手动调整停场位置' : 'Click to reposition aircraft'}
-                      className={`font-mono text-xs font-bold hover:underline flex items-center gap-1 whitespace-nowrap ${
-                        ac.currentLocation !== homeBase ? 'text-amber-300' : 'text-emerald-400'
-                      }`}
-                    >
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{ac.currentLocation}</span>
-                      <span className="font-sans text-[10px] font-normal text-slate-400">
-                        ({locMeta.city})
-                      </span>
-                    </button>
-                  </div>
+                  {aiFlight ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                        <span className="text-sky-300 font-bold whitespace-nowrap">
+                          {aiFlight.flightNumber}
+                        </span>
+                        <span className="text-slate-200 truncate">
+                          {aiFlight.originIcao} → {aiFlight.destIcao}
+                        </span>
+                        <span className="text-slate-400 whitespace-nowrap">
+                          ETA {formatUtcHhMmZ(aiFlight.etaUtc)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-sky-500 to-cyan-300"
+                            style={{
+                              width: `${Math.max(4, Math.round(aiFlight.progress * 100))}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="font-mono text-[10px] text-sky-300 w-8 text-right">
+                          {Math.round(aiFlight.progress * 100)}%
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">{t.fleet.currentLocation}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRepositionTarget(ac);
+                            setNewLocationInput(displayIcao);
+                            setEditAirframeInput(ac.simbriefAirframeId || '');
+                          }}
+                          title={isZh ? '点击手动调整停场位置或 Airframe ID' : 'Reposition or edit Airframe ID'}
+                          className={`font-mono text-xs font-bold hover:underline flex items-center gap-1 whitespace-nowrap ${
+                            displayIcao !== homeBase ? 'text-amber-300' : 'text-emerald-400'
+                          }`}
+                        >
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span>{displayIcao}</span>
+                          <span className="font-sans text-[10px] font-normal text-slate-400">
+                            ({locMeta.city})
+                          </span>
+                        </button>
+                      </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
-                    <span className="text-[11px] text-slate-500">{t.fleet.lastFlightLabel}</span>
-                    {ac.lastFlightNumber ? (
-                      <span className="font-mono text-xs text-slate-200 whitespace-nowrap">
-                        <strong className="text-[#38BDF8]">{ac.lastFlightNumber}</strong>
-                        {lastDateTag ? (
-                          <span className="text-slate-500 ml-1">· {lastDateTag}</span>
-                        ) : null}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-slate-500">{t.fleet.noFlightYet}</span>
-                    )}
-                  </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-[11px]">
+                        {aiTurn ? (
+                          <span className="text-amber-300/90 font-mono truncate">
+                            {isZh ? '过站' : 'Turn'} · {aiTurn.prevFlightNumber} →{' '}
+                            {aiTurn.nextFlightNumber} ({formatUtcHhMmZ(aiTurn.readyAtUtc)})
+                          </span>
+                        ) : livingEnabled && snap?.lastHandover ? (
+                          <span className="text-slate-300 truncate font-mono">
+                            <span
+                              className={
+                                snap.lastHandover.by === 'USER'
+                                  ? 'text-emerald-300 font-sans mr-1'
+                                  : 'text-slate-400 font-sans mr-1'
+                              }
+                            >
+                              {snap.lastHandover.by === 'USER'
+                                ? t.fleet.handoverByUser
+                                : t.fleet.handoverByAi}
+                            </span>
+                            <strong className="text-[#38BDF8]">
+                              {snap.lastHandover.flightNumber}
+                            </strong>{' '}
+                            {snap.lastHandover.originIcao}→{snap.lastHandover.destIcao}
+                          </span>
+                        ) : ac.lastFlightNumber ? (
+                          <span className="font-mono text-slate-200 whitespace-nowrap">
+                            <strong className="text-[#38BDF8]">{ac.lastFlightNumber}</strong>
+                            {lastDateTag ? (
+                              <span className="text-slate-500 ml-1">· {lastDateTag}</span>
+                            ) : null}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">{t.fleet.noFlightYet}</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* 3. Dual-Track Micro Stats Row */}
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 px-0.5">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-emerald-400 shrink-0" />
+                    <span>
+                      {t.fleet.myHoursShort}:{' '}
+                      <strong className="text-slate-200">
+                        {formatDurationMinutes(ac.totalMinutes)}
+                      </strong>
+                    </span>
+                  </span>
+                  {lifetimeHours && (
+                    <span className="text-slate-500 whitespace-nowrap">
+                      {t.fleet.airframeTotalShort}:{' '}
+                      <span className="text-slate-300">{lifetimeHours}h</span>
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {/* 5. Bottom 2 Clean Actions */}
-              <div className="mt-3 pt-2.5 border-t border-slate-800/80 grid grid-cols-2 gap-2">
+              {/* 4. Bottom 3 Crisp Actions: Dossier / Logs / Dispatch or Takeover */}
+              <div className="mt-3 pt-2.5 border-t border-slate-800/80 grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onViewAircraftLogs(ac.registration)}
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-slate-200 transition whitespace-nowrap"
+                  onClick={() => onInspectAircraft(ac.registration)}
+                  className="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-slate-200 transition whitespace-nowrap"
                 >
-                  <BookOpen className="w-3 h-3 text-[#38BDF8]" />
-                  <span>{t.fleet.viewAircraftLogs}</span>
+                  <History className="w-3 h-3 text-[#38BDF8] shrink-0" />
+                  <span>{t.fleet.dossierBtn}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => onDispatchWithAircraft(ac.registration)}
-                  className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#006564]/45 hover:bg-[#006564] border border-[#006564] text-[11px] font-semibold text-white transition whitespace-nowrap"
+                  onClick={() => onViewAircraftLogs(ac.registration)}
+                  className="inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700/80 text-[11px] font-medium text-slate-300 transition whitespace-nowrap"
                 >
-                  <Send className="w-3 h-3" />
-                  <span>{t.fleet.assignFlight}</span>
+                  <BookOpen className="w-3 h-3 text-slate-400 shrink-0" />
+                  <span>{t.fleet.logsShortBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAiBusy && snap) {
+                      setTakeoverTarget({ ac, snap });
+                    } else {
+                      onDispatchWithAircraft(ac.registration);
+                    }
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition whitespace-nowrap border ${
+                    isAiBusy
+                      ? 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-500/45 text-amber-200'
+                      : 'bg-[#006564]/45 hover:bg-[#006564] border-[#006564] text-white'
+                  }`}
+                >
+                  <Send className="w-3 h-3 shrink-0" />
+                  <span>{isAiBusy ? t.fleet.takeoverFlight : t.fleet.assignFlight}</span>
                 </button>
               </div>
             </div>
           );
         })}
       </div>
+
+      {/* Lightweight Takeover Confirmation Modal (when taking over an AI airborne/turnaround jet) */}
+      {takeoverTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl bg-[#111827] border border-amber-500/45 shadow-2xl p-5 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">
+                  {takeoverTarget.ac.registration} · {t.fleet.takeoverConfirmTitle}
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {t.fleet.takeoverConfirmDesc}
+                </p>
+                {takeoverTarget.snap.activeAiFlight && (
+                  <div className="mt-2 rounded-lg bg-[#0B0F19] border border-slate-800 px-2.5 py-1.5 text-[11px] font-mono text-sky-300">
+                    {takeoverTarget.snap.activeAiFlight.flightNumber} ·{' '}
+                    {takeoverTarget.snap.activeAiFlight.originIcao}→
+                    {takeoverTarget.snap.activeAiFlight.destIcao} (
+                    {Math.round(takeoverTarget.snap.activeAiFlight.progress * 100)}%)
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTakeoverTarget(null)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300 hover:text-white"
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const reg = takeoverTarget.ac.registration;
+                  setTakeoverTarget(null);
+                  onDispatchWithAircraft(reg);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-bold text-slate-950 transition"
+              >
+                {t.fleet.takeoverConfirmBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Custom Aircraft Modal */}
       {showAddModal && (
@@ -749,7 +1156,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
 
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
-                  {isZh ? 'SimBrief Saved Airframe ID (可选 · 单机覆盖)' : 'SimBrief Saved Airframe ID (Optional)'}
+                  {isZh
+                    ? 'SimBrief Saved Airframe ID (可选 · 单机覆盖)'
+                    : 'SimBrief Saved Airframe ID (Optional)'}
                 </label>
                 <input
                   type="text"
@@ -824,13 +1233,19 @@ export const FleetView: React.FC<FleetViewProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1">
-                  {isZh ? 'SimBrief Airframe ID (可选 · 单机覆盖)' : 'SimBrief Airframe ID (Optional Override)'}
+                  {isZh
+                    ? 'SimBrief Airframe ID (可选 · 单机覆盖)'
+                    : 'SimBrief Airframe ID (Optional Override)'}
                 </label>
                 <input
                   type="text"
                   value={editAirframeInput}
                   onChange={(e) => setEditAirframeInput(e.target.value)}
-                  placeholder={isZh ? '如 349674_1661382482154（留空跟随机型）' : 'Leave blank to follow type binding'}
+                  placeholder={
+                    isZh
+                      ? '如 349674_1661382482154（留空跟随机型）'
+                      : 'Leave blank to follow type binding'
+                  }
                   className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-white placeholder:font-sans placeholder:text-slate-600"
                 />
               </div>

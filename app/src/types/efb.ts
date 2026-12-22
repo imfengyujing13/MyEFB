@@ -60,6 +60,8 @@ export interface PilotProfile {
   // Pilot Qualification (P14)
   pilotDivision?: PilotDivision; // 'PAX' | 'CARGO' | 'ALL' (default 'ALL')
   typeRatings?: string[]; // Qualified ICAO types; empty = unrestricted
+  // Living Fleet Virtual Airline Ecosystem (P16)
+  livingFleetEnabled?: boolean; // Default true; pure deterministic client-side AI fleet ops
 }
 
 export interface Aircraft {

@@ -108,3 +108,12 @@
   2. **航线库交互精简与局部 2D 航线地图详情弹窗（`RouteDetailModal`）**：航线卡片去/回程航班号可点击切换方向，底部合并为「签派任务」+「航线详情」；零新增依赖复用 `d3-geo` + `world-atlas` 实现动态经度居中（`projection.rotate([-centerLon, 0])`）+ `fitExtent` 自适应局部 2D 地图（跨 180° 国际日期变更线与高纬极区零割裂），统一服务 `RoutesView` 蓝图详情与 `LogbookView` 执飞轨迹回放。
   3. **目的地四级分类与防重复多样化发牌**：引入 `MEGA_HUB / METRO / REGIONAL_CITY / HIDDEN_GEM` 四级分类并扩充 14 个精选 MSFS 宝藏/度假航点；OCC 维护最近 3 批展示冷却池并实行跨级别/跨大区均衡抽样，全矩阵继续 100% 强制通过四级航班号与硬门禁校验。
 - **确认人**：决策者（用户）
+
+## DEC-013：零云端膨胀的确定性 Living Fleet 虚拟航司引擎、机身双轨档案、公司实时雷达与 OCC 交接调度（2026-12-22）
+- **背景**：玩家扩编至 81 架国泰全主力机库（并支持 14 家航司预设）后，传统静态机队页面在玩家仅执飞单一注册号时其余 80 架飞机长期静止在基地，缺乏真实航司运转氛围；同时必须严守 100% 免费零付费 API、不改动 Supabase 表结构、绝不向 `Logbook` 或云端写入海量 AI 数据、以及机长纯血 `PIC` 工时 SSOT 不可被污染的架构底线。
+- **决策**：
+  1. **确定性纯前端 Living Fleet 轮转引擎（`livingFleetEngine.ts`）**：采用 `FNV-1a + Mulberry32` 确定性伪随机，以 `registration + cycleIndex` 为种子按 `SimNow` 实时推演全机队四态互斥运行（`USER_ACTIVE` / `AI_IN_FLIGHT` / `AI_TURNAROUND` / `IDLE_READY`），跨设备 100% 一致；绝不向 `Logbook` 或 Supabase `payload` 写入任何 AI 记录，仅在 `PilotProfile` 增加轻量可选开关 `livingFleetEnabled?: boolean`（默认 `true`）。
+  2. **用户最高权威与时间线防穿帮连续性**：用户活跃任务强制锁定为 `USER_ACTIVE`；以该机在 `Logbook` 中最近一条 `ataUtc <= simNowMs` 记录为锚点，落地后 2.5 小时整备冷却期内保持 `IDLE_READY` 且不瞬移；若停放外站超冷却期，AI 首腿必须由该外站执飞返港，且历史 AI 航段严禁与用户真实 `Logbook` 区间重叠；AI 航班号严格遵循四级无冲突配号规范（`B748F` 严格使用 `TIER4_CARGO` `CX0xx`）。
+  3. **机队中心双轨展示与「机身双轨历程档案」弹窗（`AircraftDetailModal`）**：顶部机长累计工时与机型分布保持 100% 纯血 `PIC` SSOT；每架飞机支持查看左右双轨指标（「我的纯血执飞」vs「机身全生命周期估算」）、复用 `localMapProjection.ts` 的局部 2D 实时态势地图与 6–8 腿人机混合交接时间线，玩家随时可一键接管任意 AI 执飞/过站飞机。
+  4. **首页可选「公司实时雷达」与 OCC 交接调度联动**：首页地图新增默认关闭的低噪点 `公司实时雷达` 图层（仅呈现同航司空中 AI 飞机小机头，悬停/点击显示单条柔和虚线航迹与标牌并直通机身档案）；OCC 排班优先指派 `IDLE_READY` 待命机并在方案卡展示 1 行前序 AI 交机摘要，全忙时选取最快抵港/过站机支持一键接管，永不死锁。
+- **确认人**：决策者（用户）

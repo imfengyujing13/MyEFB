@@ -4,6 +4,52 @@
 
 ---
 
+## [P16 确定性 Living Fleet 虚拟航司生态、机身双轨历程档案、公司实时雷达与 OCC 交接调度完成] 2026-12-22 21:25 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P16_living_fleet_virtual_airline_ecosystem.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-013`。
+     - 仅在 `PilotProfile` 新增轻量可选字段 `livingFleetEnabled?: boolean`（默认 `true`，`storageService.ts` 自动无损补齐旧快照），**零 Supabase 表结构改动、绝不向 `Logbook` 或云端写入任何 AI 航班**。
+  2. **确定性 Living Fleet 虚拟航司轮转引擎（`app/src/utils/livingFleetEngine.ts`）**：
+     - 采用 `FNV-1a + Mulberry32` 确定性伪随机，以 `registration + cycleIndex` 为种子按 `SimNow` 推演全机队四态互斥运行（`USER_ACTIVE` / `AI_IN_FLIGHT` / `AI_TURNAROUND` / `IDLE_READY`），跨设备 100% 一致。
+     - **用户最高权威与时间线防穿帮连续性**：用户活跃任务强制锁为 `USER_ACTIVE`；以该机 `Logbook` 最近一条 `ataUtc <= simNowMs` 记录为锚点，落地后 2.5 小时整备冷却期保持 `IDLE_READY` 于用户落地机场；外站停靠超冷却期时，AI 首腿强制由该外站执飞返港（绝不瞬移），且全部历史 AI 航段与用户 `Logbook` 起降区间零重叠。
+     - **按机型分化的运行节拍与合规配号**：区分 `A21N`（短途快返）、`A333`（中短途）、`A359/A35K/B77W`（中远程/洲际）与 `B748F`（全货机干线，严格使用 `TIER4_CARGO` `CX0xx` 号段）；AI 航班号全部经 `flightNumberGuard` 核验，确保 0 黑名单跨站冲突与严格奇偶方向合规；内置多航司通用国际化 AI 机组池（零个人化硬编码）。
+  3. **机队中心双轨升级（`FleetView.tsx`）与「机身双轨历程档案」弹窗（`AircraftDetailModal.tsx`）**：
+     - 机队中心顶部增加 **`虚拟航司生态（AI 轮转）`** 开关并同步云端；顶部机长累计工时与机型分布严格维持 100% 用户纯血 `PIC` SSOT 并标注「仅计入本人主驾（PIC）工时」。
+     - 开启时展示四态互斥可点击统计条（`我的活跃 / AI 执飞中 / AI 过站中 / 待命可派`），新增「最近交接（最新优先）」与「机身总龄（高到低）」排序；卡片采用双轨微指标（`我的` vs `机身总龄`），AI 执飞中显示进度条与 24h `ETA`，支持一键「接管执飞」（带轻量确认弹窗，绝不阻塞用户）。
+     - 新建 `AircraftDetailModal.tsx`（并扩展 `localMapProjection.ts` 支持单机场局部地图 `buildLocalizedAirportMapGeometry`，零新增 npm 依赖）：包含铭牌与左右双轨统计卡 + 行内编辑 SimBrief Saved Airframe ID、局部 2D 实时航迹/停场态势地图（含 Sim Clock 24h 当地时间与下程 AI 预告）、6–8 腿人机混合交接时间线（`⭐ 我执飞 PIC/DH` vs `🤖 AI 机组`）及「查看我的该机日志 / 立即指派或接管」入口。
+  4. **首页全球地图新增可选低噪点「公司实时雷达」图层（`GlobalRouteMap.tsx`、`DispatchView.tsx`、`App.tsx`）**：
+     - 工具栏新增 **`公司实时雷达 / Company Radar`** 开关（默认关闭，`localStorage` 持久化，`livingFleetEnabled` 关闭时自动隐藏）。
+     - 仅渲染同航司 `AI_IN_FLIGHT` 飞机为 62% 不透明度方向小机头，不铺满屏连线；悬停/点击单架飞机仅高亮该机单条柔和虚线航迹，弹出精简雷达标牌并可一键直通 `AircraftDetailModal`。
+  5. **OCC 交接调度联动（`occScheduler.ts`、`OccDispatchModal.tsx`）**：
+     - 开启 Living Fleet 时，OCC 选机优先分配同机型 **`IDLE_READY`** 待命机（优先停靠出发机场及刚完成 AI 交机者）；若该机型全数在飞，则选取最快抵港/过站的一架并标注「接单即自动接管」，永不死锁。
+     - 方案卡选机下拉附带实时状态标签（`待命 / AI 执飞中 / AI 过站 / 我的活跃`）并在下方展示 1 行动态交机摘要；AI 态势复制文本补充 1 行 `Company Fleet Live Readiness` 概览。
+- **15 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：`FleetView` 保持我的活跃任务置顶、四态统计条可一键筛选；`GlobalRouteMap` 公司雷达默认关闭且不铺全屏杂乱连线；切换 `livingFleetEnabled` 与单机 Airframe ID 即时同步本地与云端。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：390px 下 `FleetView` 卡片三按钮紧凑单行、`AircraftDetailModal` 自适应 `max-h-[92vh]` 滚动抽屉；接管 AI 执飞/过站飞机设有轻量二次确认防止误触。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：AI 轮转进度、雷达机位、停场当地 24h 时间与 OCC 交接均严格以 `Sim Clock` 为唯一时钟源；状态徽章与按钮均加 `whitespace-nowrap`，完整双语词典（`zh-CN.ts` / `en.ts`）。
+  - ✅ #11–#14 SSOT 单源真相、可逆预设、严格 24h 航空制、通用化与信息密度分级：顶部机长总工时、机型分布与单机「我的纯血执飞」100% 源自 `Logbook` PIC SSOT，绝不被 AI 数据污染；全站严格 24h（`HH:MMZ` / `HH:MM LT`），AI 机组池完全通用无个人硬编码，历史 6–8 腿交接时间线收纳在 `AircraftDetailModal` 按需查看。
+  - ✅ #15 航班号现实零冲突与四级分级原则：81 架机队 1,944 条 AI 航段（含 96 条 `B748F` 货运 `CX0xx` 航段）自动化审计 0 黑名单跨站冲突、100% 奇偶合规。
+- **新增/修改文件列表**：
+  - `docs/prompts/P16_living_fleet_virtual_airline_ecosystem.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/livingFleetEngine.ts`, `app/src/components/AircraftDetailModal.tsx`
+  - `app/src/utils/localMapProjection.ts`, `app/src/types/efb.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`
+  - `app/src/components/FleetView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/DispatchView.tsx`, `app/src/utils/occScheduler.ts`, `app/src/components/OccDispatchModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p16.mjs` 6 项核心断言全部通过：
+    1. 同时间戳多次调用 100% 确定性一致，`Logbook` 与机队 SSOT 零污染；
+    2. 81 架机队跨 4 个时间戳四态计数之和严格等于 `81`；
+    3. `B-LXS` 落地 `PHNL` 后 +1h 保持 `IDLE_READY @ PHNL`（前序为我执飞 `CX809`），+18h 首条 AI 航段从 `PHNL` 飞返 `VHHH`（`CX808`）且与 `Logbook` 零重叠；
+    4. 81 架全机队 × 3 时间戳共 1,944 条 AI 航段（含 96 条 `B748F` 货运 `CX0xx`）0 黑名单冲突、100% 奇偶与货机号段合规；
+    5. 35 架在飞 AI 雷达标牌坐标/进度/航向全部有限无 `NaN`，跨 ±180°（`VHHH→PHNL`）与单机场局部投影均正常渲染；
+    6. OCC 开启 Living Fleet 后优先选派 `IDLE_READY` 待命机并附交机摘要、全忙机队自动接管不死锁，且 36 组航线、P15 外站引擎及 `.fpl`/`.pln` 解析零回退。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.22s）。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接体验机队中心 Living Fleet 开关、机身双轨历程档案（含局部 2D 态势图与 6–8 腿混合交接时间线）、首页「公司实时雷达」及 OCC 交接选机。
+
+---
+
 ## [P15 机长外站位置感知 OCC、局部 2D 航线地图详情弹窗与目的地四级多样化发牌完成] 2026-12-21 23:55 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：
