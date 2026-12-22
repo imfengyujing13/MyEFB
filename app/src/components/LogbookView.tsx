@@ -436,7 +436,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             {t.logbook.title}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.logbook.subtitle}</p>
+          {t.logbook.subtitle && (
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.logbook.subtitle}</p>
+          )}
         </div>
 
         <button

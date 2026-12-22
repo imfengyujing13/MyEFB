@@ -4,6 +4,41 @@
 
 ---
 
+## [P16.1 全端去噪、iPhone 390px 叠字/压字修复、OCC 紧凑折叠卡与专业航空微文案完成] 2026-12-22 21:45 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与永久 UX 原则扩充**：
+     - 归档本轮任务指令至 `docs/prompts/P16_1_ui_declutter_overlap_fix_and_pro_copy.md`。
+     - 在 `docs/06_ux_design_principles.md` 新增 **原则 16 — 零重叠、渐进折叠与专业航空微文案**。
+  2. **根治 iPhone 390px 叠字、`<select>` 压字与零时区显示瑕疵（`OccDispatchModal.tsx` & `timeUtils.ts`）**：
+     - **航线标题行叠字修复**：将 OCC 卡片标题改为双行弹性布局——第 1 行 `[A]` + `VHHH ↔ EGLL` 与右侧 `shrink-0` 等宽航班号（如 `CX2297/98`），第 2 行 `flex-wrap` 排列城市名 + 距离/航时 + 单枚精炼 Tier/来源徽章，彻底消除 390px 下城市名与 `T2 加班`/`T3 支线` 叠字。
+     - **全站 `<select>` 图标压字清零**：排查全部 15 个组件文件，移除 `OccDispatchModal.tsx` 中覆盖在机号 `<select>` 左侧的绝对定位飞机图标，改为外置标签，杜绝 iOS Safari 下压住 `B-LXA`/`B-HPA` 的问题。
+     - **零时区统一 `UTC+0` 与载荷不截断**：修复 `timeUtils.ts` `getAirportLocalParts` 对冬令时 `Europe/London`（`EGLL`）、`BIKF`、`LPPT` 等零偏移时区输出 `UTC` 的问题，统一规范为 `UTC+0`；载荷条由 `truncate` 改为 `flex-wrap` 柔和换行不截断。
+  3. **OCC 方案卡「默认紧凑 + 按需展开详情」重构（`OccDispatchModal.tsx`）**：
+     - 默认折叠态仅保留航线/航班号/城市/距离航时/精炼徽章、单行 `机型 · 注册号 + ETD`、柔和换行载荷条及底部紧凑操作行（`接单签派` + `SimBrief` + `▾ 详情`），在 390px iPhone 竖屏上约可同屏扫视 2 张卡。
+     - 完整 24h 时刻表（报到/去程/过站/回程/FDP）、执勤模式与机号选择（含实时交接状态）、走廊建议、宵禁/运行限制、`存入航线簿` / `带入历史航路` 复选框均收于默认折叠的 `▾ 详情` 区。
+     - 移除每卡重复的 FTL 休息长句蓝框（改为精简 `推荐 DH→PIC` 徽章）与卡底 2 行未绑定 Airframe 说明书提示（移至展开区单行静默提示）。
+  4. **全站清理开发期说明书废话并升级简洁专业航空微文案（`zh-CN.ts`、`en.ts` 及多视图组件）**：
+     - 清理顶栏与各页/弹窗长副标题，中英双语同步精炼：`运行看板 / Ops Board`、`OCC 排班 / OCC Roster`、`航线簿 / Routes`、`机队 / Fleet`、`日志 / Logbook`、`接单签派 / Accept`、`SimBrief`、`存入航线簿 / Save Route`、`展开 / Expand`、`收起 / Collapse`、`确认落地 / Confirm Landing`、`拉取 OFP / Fetch OFP`、`航司生态 / Living Fleet`、`公司雷达 / Fleet Radar`、`复制态势 / Copy Context`、`导入派单 / Import JSON`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：OCC 方案卡去除重复 FTL 蓝框与冗余 4 枚徽章，高频操作一键可达。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：390px 下卡片高度瘦身约一半，无 `<select>` 图标压字，危险确认保留简明干脆文案。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：所有时间跟随全局 Sim Clock，城市/时区/按钮均加 `whitespace-nowrap`。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：零逻辑变更，`verify_p16.mjs` 6 项核心证明全绿。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：自动化扫描 15 个组件零 `<select>` 图标覆盖、39 个源码文件零旧说明书残留、`EGLL/BIKF/LPPT` 零时区 100% 输出 `UTC+0`、OCC 方案卡默认折叠可按需展开。
+- **新增/修改文件列表**：
+  - `docs/prompts/P16_1_ui_declutter_overlap_fix_and_pro_copy.md`, `docs/06_ux_design_principles.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/timeUtils.ts`, `app/src/components/OccDispatchModal.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/FlightPlanDropzone.tsx`, `app/src/components/HeaderBar.tsx`, `app/src/components/FleetView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/AirlineHubModal.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p16_1.mjs` 4 项审计（`UTC+0` 零时区、15 组件零 `<select>` 叠图、39 源码文件零旧废话、OCC 折叠与不截断载荷）全部通过。
+  - 复测 `verify_p16.mjs` 全部 6 项核心证明（确定性、81 机四态互斥、PHNL 冷却与返港零重叠、1,944 条 AI 航段零冲突、雷达与 ±180° 投影、OCC/P15/`.fpl`/`.pln` 回归）全部通过。
+  - `npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.14s）；`git grep --cached` 确认零凭据泄露。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可在 iPhone 390px 与桌面端直接复核 OCC 紧凑折叠卡片与全站清爽航空文案。
+
+---
+
 ## [P16 确定性 Living Fleet 虚拟航司生态、机身双轨历程档案、公司实时雷达与 OCC 交接调度完成] 2026-12-22 21:25 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

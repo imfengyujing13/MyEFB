@@ -89,7 +89,7 @@ export const FlightPlanDropzone: React.FC<FlightPlanDropzoneProps> = ({
       onParsed(parsed);
       setStatus({
         type: 'success',
-        text: `${isZh ? '已拉取 SimBrief 最新计划' : 'Fetched SimBrief OFP'}: ${
+        text: `${isZh ? '已拉取 OFP' : 'Fetched OFP'}: ${
           parsed.flightNo ? `${parsed.flightNo} · ` : ''
         }${parsed.depIcao} → ${parsed.arrIcao}${
           parsed.altnIcao ? ` (ALTN ${parsed.altnIcao})` : ''
@@ -139,7 +139,7 @@ export const FlightPlanDropzone: React.FC<FlightPlanDropzoneProps> = ({
           ) : (
             <CloudDownload className="w-3.5 h-3.5" />
           )}
-          <span>{isZh ? '拉取 SimBrief 最新计划' : 'Fetch SimBrief OFP'}</span>
+          <span>{isZh ? '拉取 OFP' : 'Fetch OFP'}</span>
         </button>
       </div>
 

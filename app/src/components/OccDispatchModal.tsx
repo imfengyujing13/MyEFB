@@ -5,6 +5,8 @@ import {
   Bot,
   Briefcase,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
   Copy,
@@ -17,7 +19,6 @@ import {
   Radio,
   Send,
   ShieldCheck,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
@@ -91,16 +92,6 @@ const REGION_EN_LABELS: Record<OccRegion, string> = {
   '中东/非洲': 'ME / Africa',
 };
 
-const DEMAND_EN_LABELS: Record<string, string> = {
-  日常客运刚需: 'Core Passenger',
-  干线高峰加密: 'Trunk Peak Boost',
-  旅游旺季加班: 'Leisure Peak',
-  商旅会议加密: 'Business Surge',
-  货运刚需: 'Cargo Demand',
-  '新航点/第五航权开拓': 'New / 5th Freedom',
-  外站滞留接机: 'Tail Recovery',
-};
-
 const CARD_LETTERS = ['A', 'B', 'C', 'D'];
 
 export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
@@ -131,7 +122,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   // Keep last 3 shown destination batches to strongly suppress repeats when rerolling
   const [recentBatches, setRecentBatches] = useState<string[][]>([]);
 
-  // Per-card user overrides
+  // Per-card user overrides & progressive disclosure collapse state (defaults collapsed so ~2 cards fit on iPhone 390px)
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [cardDutyOverrides, setCardDutyOverrides] = useState<Record<string, OccMissionDutyMode>>({});
   const [cardRegOverrides, setCardRegOverrides] = useState<Record<string, string>>({});
   const [cardSaveRoute, setCardSaveRoute] = useState<Record<string, boolean>>({});
@@ -309,10 +301,14 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const formatShort24hTime = (iso: string, icao: string) => {
     const utcStr = formatUtcZulu(iso);
     const local = getAirportLocalParts(new Date(iso), icao, customAirports);
+    const offset =
+      !local.offsetLabel || local.offsetLabel.toUpperCase() === 'UTC'
+        ? 'UTC+0'
+        : local.offsetLabel;
     return {
       utc: utcStr,
       local: `${local.dateStr} ${local.timeShort} LT`,
-      offset: local.offsetLabel,
+      offset,
     };
   };
 
@@ -396,9 +392,11 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-white truncate">
                 {t.occ.modalTitle}
               </h2>
-              <p className="text-[11px] text-slate-400 truncate hidden sm:block">
-                {t.occ.modalSubtitle}
-              </p>
+              {t.occ.modalSubtitle && (
+                <p className="text-[11px] text-slate-400 truncate hidden sm:block">
+                  {t.occ.modalSubtitle}
+                </p>
+              )}
             </div>
           </div>
 
@@ -988,14 +986,15 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Mission Proposal Cards */}
+          {/* 4. Mission Proposal Cards (Default Compact + Progressive Disclosure Details) */}
           {proposals.length === 0 ? (
             <div className="rounded-xl bg-[#111827] border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
               {t.occ.noProposals}
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               {proposals.map((p, idx) => {
+                const isExpanded = Boolean(expandedCards[p.id]);
                 const effectiveDuty: OccMissionDutyMode = cardDutyOverrides[p.id] || p.dutyMode;
                 const effectiveReg: string = cardRegOverrides[p.id] || p.recommendedAircraftReg;
                 const shouldSaveRoute = cardSaveRoute[p.id] ?? true;
@@ -1024,6 +1023,21 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                 const repFmt = formatUtcZulu(p.reportUtc);
                 const isRoundTrip = effectiveDuty !== 'ONE_WAY_PIC';
 
+                const liveSnap = livingFleet?.byRegistration[effectiveReg.toUpperCase()];
+                const handoverNote = buildTailHandoverSummary(
+                  liveSnap,
+                  p.originIcao,
+                  profile.homeBase || 'VHHH'
+                );
+
+                // Pick ONE concise primary pill (prioritize special mission source over generic tier)
+                const primaryPill =
+                  p.source === 'OUTSTATION_RETURN' ||
+                  p.source === 'FIFTH_FREEDOM' ||
+                  p.source === 'STRANDED'
+                    ? { label: srcBadge.label, cls: srcBadge.cls, title: tierBadge.tooltip }
+                    : { label: tierBadge.label, cls: tierBadge.cls, title: tierBadge.tooltip };
+
                 const simbriefRes = buildSimbriefDispatchUrl({
                   airlineIcao: profile.airlineIcao || 'CPA',
                   flightNo: p.outboundFlightNo,
@@ -1049,328 +1063,362 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                 return (
                   <div
                     key={p.id}
-                    className="rounded-2xl bg-[#111827] border border-slate-800 hover:border-[#38BDF8]/45 transition p-4 flex flex-col justify-between gap-3"
+                    className="rounded-2xl bg-[#111827] border border-slate-800 hover:border-[#38BDF8]/45 transition p-3.5 flex flex-col justify-between gap-2.5"
                   >
-                    <div className="space-y-2.5">
-                      {/* Card Header */}
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-md bg-[#38BDF8]/20 text-[#38BDF8] font-mono text-[11px] font-bold flex items-center justify-center">
-                            {CARD_LETTERS[idx] || idx + 1}
-                          </span>
-                          <span
-                            className={`text-[10px] font-medium px-2 py-0.5 rounded border ${srcBadge.cls}`}
-                          >
-                            {srcBadge.label}
-                          </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 whitespace-nowrap">
-                            {isZh ? p.demandTag : DEMAND_EN_LABELS[p.demandTag] || p.demandTag}
-                          </span>
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded border whitespace-nowrap ${
-                              p.destinationTier === 'HIDDEN_GEM'
-                                ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
-                                : 'bg-slate-800/70 text-slate-400 border-slate-700/70'
-                            }`}
-                          >
-                            {isZh
-                              ? getDestinationTierMeta(p.destinationTier).labelZh
-                              : getDestinationTierMeta(p.destinationTier).labelEn}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-400">
-                          ~{p.distanceNm.toLocaleString()} NM ·{' '}
-                          <span className="text-slate-200 font-semibold">
-                            {formatDurationMinutes(
-                              timeMetric === 'BLOCK' ? p.blockMinutes : p.eteMinutes
+                    <div className="space-y-2">
+                      {/* Zero-Overlap 2-Line Route Header */}
+                      <div className="space-y-1.5">
+                        {/* Line 1: [A] + ICAO ↔ ICAO + shrink-0 mono Flight Numbers */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-5 h-5 rounded-md bg-[#38BDF8]/20 text-[#38BDF8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
+                              {CARD_LETTERS[idx] || idx + 1}
+                            </span>
+                            <div className="flex items-center gap-1 font-mono text-sm sm:text-base font-bold text-white whitespace-nowrap">
+                              <span>{p.originIcao}</span>
+                              <span className="text-slate-500">{isRoundTrip ? '↔' : '→'}</span>
+                              <span className="text-[#38BDF8]">{p.destIcao}</span>
+                            </div>
+                          </div>
+
+                          <span className="font-mono text-xs font-bold text-[#38BDF8] whitespace-nowrap shrink-0">
+                            {p.outboundFlightNo}
+                            {isRoundTrip && (
+                              <span className="text-slate-400">/{p.inboundFlightNo.replace(/^[A-Z]+/, '')}</span>
                             )}
                           </span>
                         </div>
-                      </div>
 
-                      {/* Route & Flight Numbers */}
-                      <div className="flex items-center justify-between gap-2 bg-[#0B0F19] rounded-xl px-3.5 py-2.5 border border-slate-800/90">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 font-mono text-base font-bold text-white">
-                            <span>{p.originIcao}</span>
-                            <span className="text-slate-500">
-                              {isRoundTrip ? '↔' : '→'}
-                            </span>
-                            <span className="text-[#38BDF8]">{p.destIcao}</span>
-                            <span className="text-xs font-sans font-medium text-slate-300 whitespace-nowrap">
-                              {isZh ? p.cityZh : p.cityEn}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                            {p.notes}
-                          </div>
-                        </div>
-
-                        <div className="text-right shrink-0">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <span
-                              title={tierBadge.tooltip}
-                              className={`text-[10px] font-sans font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${tierBadge.cls}`}
-                            >
-                              {tierBadge.label}
-                            </span>
-                            <span className="font-mono text-xs font-bold text-[#38BDF8] whitespace-nowrap">
-                              {p.outboundFlightNo}
-                              {isRoundTrip && (
-                                <span className="text-slate-400"> / {p.inboundFlightNo}</span>
-                              )}
-                            </span>
-                          </div>
-                          <div className="font-mono text-[10px] text-slate-500 mt-0.5">
-                            {effectiveType} · {effectiveReg}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Commercial Loadsheet & Fuel Policy Instrumentation Line */}
-                      <div className="rounded-lg bg-emerald-500/8 border border-emerald-500/25 px-3 py-1.5 flex items-center gap-1.5 text-[11px] font-mono text-emerald-200">
-                        <Package className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span className="truncate">
-                          {formatLoadsheetSummary(effectiveLoadsheet, simbriefUnits, isZh)}
-                        </span>
-                      </div>
-
-                      {/* 1-Line Route Corridor Advisory */}
-                      <div className="flex items-start gap-1.5 text-[11px] text-slate-400 px-0.5">
-                        <Compass className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 mt-0.5" />
-                        <span>{isZh ? p.corridorGuidanceZh : p.corridorGuidanceEn}</span>
-                      </div>
-
-                      {/* Special Advisories */}
-                      {(p.ftlRecommendedDhReason ||
-                        p.fifthFreedomStop ||
-                        p.curfewAdjusted ||
-                        p.opsRestriction) && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          {p.ftlRecommendedDhReason && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/35">
-                              <Sparkles className="w-3 h-3 shrink-0" />
-                              <span>{p.ftlRecommendedDhReason}</span>
-                            </span>
-                          )}
-                          {p.fifthFreedomStop && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/35 font-mono">
-                              {t.occ.fifthFreedomVia} {p.fifthFreedomStop}
-                            </span>
-                          )}
-                          {p.curfewAdjusted && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
-                              <Clock className="w-3 h-3 shrink-0" />
-                              <span>{t.occ.curfewAvoided}</span>
-                            </span>
-                          )}
-                          {p.opsRestriction && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                              <AlertTriangle className="w-3 h-3 shrink-0" />
-                              <span>{p.opsRestriction}</span>
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 24h Schedule Strip */}
-                      <div className="rounded-lg bg-[#0B0F19]/80 border border-slate-800/80 px-3 py-2 space-y-1 text-[11px] font-mono">
-                        <div className="flex items-center justify-between text-slate-400">
-                          <span>
-                            {t.occ.reportLabel}: <strong className="text-slate-200">{repFmt}</strong>
+                        {/* Line 2: City + Distance/Time + Single Refined Badge (flex-wrap, never overlaps) */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                          <span className="font-medium text-slate-200 whitespace-nowrap">
+                            {isZh ? p.cityZh : p.cityEn}
                           </span>
-                          <span>
-                            {t.occ.fdpLabel}:{' '}
+                          <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                            ~{p.distanceNm.toLocaleString()} NM ·{' '}
                             <strong className="text-slate-200">
-                              {formatDurationMinutes(p.fdpMinutes)}
+                              {formatDurationMinutes(
+                                timeMetric === 'BLOCK' ? p.blockMinutes : p.eteMinutes
+                              )}
                             </strong>
                           </span>
+                          <span
+                            title={primaryPill.title}
+                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${primaryPill.cls}`}
+                          >
+                            {primaryPill.label}
+                          </span>
+                          {p.destinationTier === 'HIDDEN_GEM' && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded border bg-emerald-500/12 text-emerald-300 border-emerald-500/30 whitespace-nowrap">
+                              {isZh
+                                ? getDestinationTierMeta(p.destinationTier).labelZh
+                                : getDestinationTierMeta(p.destinationTier).labelEn}
+                            </span>
+                          )}
+                          {p.ftlRecommendedDhReason && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-sky-500/15 text-sky-300 border-sky-500/35 whitespace-nowrap">
+                              {isZh ? '推荐 DH→PIC' : 'Rec. DH→PIC'}
+                            </span>
+                          )}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-slate-300">
+                      </div>
+
+                      {/* Compact Key Summary Row (Tail + ETD + Wrap-Safe Loadsheet) */}
+                      <div className="rounded-xl bg-[#0B0F19] border border-slate-800/90 px-3 py-2 space-y-1.5 text-[11px] font-mono">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                          <span className="inline-flex items-center gap-1.5 text-slate-200 whitespace-nowrap">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                handoverNote?.isTakeover ? 'bg-amber-400' : 'bg-emerald-400'
+                              }`}
+                            />
+                            <strong className="text-white">{effectiveType}</strong>
+                            <span className="text-slate-500">·</span>
+                            <span className="text-[#38BDF8]">{effectiveReg}</span>
+                          </span>
+                          <span className="text-slate-300 whitespace-nowrap">
+                            ETD <strong className="text-white">{outEtdFmt.utc}</strong>
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-emerald-200/95 leading-snug pt-1 border-t border-slate-800/70">
+                          <Package className="w-3 h-3 text-emerald-400 shrink-0" />
                           <span>
-                            <span className="text-slate-500 mr-1">{t.occ.outboundLabel}</span>
-                            {outEtdFmt.utc} → {outEtaFmt.utc}
-                          </span>
-                          <span className="text-slate-400 whitespace-nowrap">
-                            ({outEtaFmt.local} {outEtaFmt.offset})
+                            {formatLoadsheetSummary(effectiveLoadsheet, simbriefUnits, isZh)}
                           </span>
                         </div>
-                        {isRoundTrip && (
-                          <>
-                            <div className="flex items-center justify-between text-amber-300/90">
+                      </div>
+
+                      {/* Progressive Disclosure Details (Collapsed by Default) */}
+                      {isExpanded && (
+                        <div className="space-y-2.5 pt-1">
+                          {/* Full 24h Schedule Strip */}
+                          <div className="rounded-lg bg-[#0B0F19]/80 border border-slate-800/80 px-3 py-2 space-y-1 text-[11px] font-mono">
+                            <div className="flex items-center justify-between text-slate-400">
                               <span>
-                                {t.occ.turnaroundLabel} @ {p.destIcao}:{' '}
-                                <strong>{formatDurationMinutes(p.turnaroundMinutes)}</strong>
+                                {t.occ.reportLabel}:{' '}
+                                <strong className="text-slate-200">{repFmt}</strong>
+                              </span>
+                              <span>
+                                {t.occ.fdpLabel}:{' '}
+                                <strong className="text-slate-200">
+                                  {formatDurationMinutes(p.fdpMinutes)}
+                                </strong>
                               </span>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-1 text-slate-300">
                               <span>
-                                <span className="text-slate-500 mr-1">{t.occ.inboundLabel}</span>
-                                {inEtdFmt.utc} → {inEtaFmt.utc}
+                                <span className="text-slate-500 mr-1">{t.occ.outboundLabel}</span>
+                                {outEtdFmt.utc} → {outEtaFmt.utc}
                               </span>
                               <span className="text-slate-400 whitespace-nowrap">
-                                ({inEtdFmt.local} {inEtdFmt.offset})
+                                ({outEtaFmt.local} · {outEtaFmt.offset})
                               </span>
                             </div>
-                          </>
-                        )}
-                      </div>
-
-                      {/* Inline Duty Mode + Tail Selector */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          value={effectiveDuty}
-                          onChange={(e) =>
-                            setCardDutyOverrides((prev) => ({
-                              ...prev,
-                              [p.id]: e.target.value as OccMissionDutyMode,
-                            }))
-                          }
-                          className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-                        >
-                          <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
-                          <option value="DH_PIC">{t.occ.dutyDhPic}</option>
-                          <option value="PIC_DH">{t.occ.dutyPicDh}</option>
-                          <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
-                        </select>
-
-                        <div className="relative flex items-center">
-                          <Plane className="w-3.5 h-3.5 text-[#38BDF8] absolute left-2.5 pointer-events-none" />
-                          <select
-                            value={effectiveReg}
-                            onChange={(e) =>
-                              setCardRegOverrides((prev) => ({
-                                ...prev,
-                                [p.id]: e.target.value,
-                              }))
-                            }
-                            className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 pl-8 pr-2 text-xs font-mono text-slate-100"
-                          >
-                            {selectableFleet.map((ac) => {
-                              const snap = livingFleet?.byRegistration[ac.registration.toUpperCase()];
-                              const liveTag = snap
-                                ? snap.liveState === 'IDLE_READY'
-                                  ? t.occ.tailStateReady
-                                  : snap.liveState === 'AI_IN_FLIGHT'
-                                  ? t.occ.tailStateAiFlying
-                                  : snap.liveState === 'AI_TURNAROUND'
-                                  ? t.occ.tailStateAiTurn
-                                  : t.occ.tailStateUserActive
-                                : null;
-                              const locDisplay = snap?.currentAirportIcao || ac.currentLocation;
-                              return (
-                                <option key={ac.registration} value={ac.registration}>
-                                  {ac.registration} · {ac.type} (
-                                  {liveTag ? `${liveTag} · ` : ''}
-                                  {locDisplay})
-                                </option>
-                              );
-                            })}
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* 1-Line Living Fleet Handover Status Note */}
-                      {(() => {
-                        const liveSnap = livingFleet?.byRegistration[effectiveReg.toUpperCase()];
-                        const note = buildTailHandoverSummary(
-                          liveSnap,
-                          p.originIcao,
-                          profile.homeBase || 'VHHH'
-                        );
-                        if (!note) return null;
-                        return (
-                          <div
-                            className={`text-[11px] px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${
-                              note.isTakeover
-                                ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-                                : 'bg-sky-500/8 border-sky-500/25 text-sky-200'
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                note.isTakeover ? 'bg-amber-400' : 'bg-emerald-400'
-                              }`}
-                            />
-                            <span className="truncate">{isZh ? note.zh : note.en}</span>
+                            {isRoundTrip && (
+                              <>
+                                <div className="flex items-center justify-between text-amber-300/90">
+                                  <span>
+                                    {t.occ.turnaroundLabel} @ {p.destIcao}:{' '}
+                                    <strong>{formatDurationMinutes(p.turnaroundMinutes)}</strong>
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-1 text-slate-300">
+                                  <span>
+                                    <span className="text-slate-500 mr-1">
+                                      {t.occ.inboundLabel}
+                                    </span>
+                                    {inEtdFmt.utc} → {inEtaFmt.utc}
+                                  </span>
+                                  <span className="text-slate-400 whitespace-nowrap">
+                                    ({inEtdFmt.local} · {inEtdFmt.offset})
+                                  </span>
+                                </div>
+                              </>
+                            )}
                           </div>
-                        );
-                      })()}
 
-                      {/* Optional Checkboxes: Save New Route & Optional Previous Flown Route */}
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                        {p.isNewRoute && (
-                          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={shouldSaveRoute}
-                              onChange={(e) =>
-                                setCardSaveRoute((prev) => ({
-                                  ...prev,
-                                  [p.id]: e.target.checked,
-                                }))
-                              }
-                              className="rounded border-slate-600 bg-[#0B0F19] text-[#006564] focus:ring-0"
-                            />
-                            <span>{t.occ.saveToCatalogLabel}</span>
-                          </label>
-                        )}
-                        {p.previousLoggedRoute && (
-                          <label className="inline-flex items-center gap-1.5 text-[11px] text-sky-300 cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={includePrevRoute}
-                              onChange={(e) =>
-                                setCardIncludePrevRoute((prev) => ({
-                                  ...prev,
-                                  [p.id]: e.target.checked,
-                                }))
-                              }
-                              className="rounded border-slate-600 bg-[#0B0F19] text-[#38BDF8] focus:ring-0"
-                            />
-                            <span>
-                              {t.occ.includePrevRouteLabel} ({p.previousLoggedRoute.flightNo} ·{' '}
-                              {p.previousLoggedRoute.airacCycle})
-                            </span>
-                          </label>
-                        )}
-                      </div>
-                    </div>
+                          {/* Duty Mode + Tail Selector (Zero Icon-Over-Select Overlap on iOS Safari) */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <label className="block text-[10px] text-slate-400">
+                                {t.occ.dutyModeLabel}
+                              </label>
+                              <select
+                                value={effectiveDuty}
+                                onChange={(e) =>
+                                  setCardDutyOverrides((prev) => ({
+                                    ...prev,
+                                    [p.id]: e.target.value as OccMissionDutyMode,
+                                  }))
+                                }
+                                className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+                              >
+                                <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
+                                <option value="DH_PIC">{t.occ.dutyDhPic}</option>
+                                <option value="PIC_DH">{t.occ.dutyPicDh}</option>
+                                <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
+                              </select>
+                            </div>
 
-                    {/* Action Buttons + Airframe Fallback Advisory */}
-                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleDispatchProposal(
-                              p,
-                              effectiveDuty,
-                              effectiveReg,
-                              p.isNewRoute && shouldSaveRoute,
-                              effectiveLoadsheet
-                            )
-                          }
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>{t.occ.acceptDispatchBtn}</span>
-                        </button>
-                        <a
-                          href={simbriefRes.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8]" />
-                          <span>{t.occ.openSimbriefBtn}</span>
-                        </a>
-                      </div>
-                      {!simbriefRes.usedCustomAirframe && (
-                        <div className="text-[10px] text-slate-500 leading-tight">
-                          {t.occ.airframeFallbackHint}
+                            <div className="space-y-1">
+                              <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                                <Plane className="w-3 h-3 text-[#38BDF8] shrink-0" />
+                                <span>{t.occ.aircraftLabel}</span>
+                              </label>
+                              <select
+                                value={effectiveReg}
+                                onChange={(e) =>
+                                  setCardRegOverrides((prev) => ({
+                                    ...prev,
+                                    [p.id]: e.target.value,
+                                  }))
+                                }
+                                className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs font-mono text-slate-100"
+                              >
+                                {selectableFleet.map((ac) => {
+                                  const snap =
+                                    livingFleet?.byRegistration[ac.registration.toUpperCase()];
+                                  const liveTag = snap
+                                    ? snap.liveState === 'IDLE_READY'
+                                      ? t.occ.tailStateReady
+                                      : snap.liveState === 'AI_IN_FLIGHT'
+                                      ? t.occ.tailStateAiFlying
+                                      : snap.liveState === 'AI_TURNAROUND'
+                                      ? t.occ.tailStateAiTurn
+                                      : t.occ.tailStateUserActive
+                                    : null;
+                                  const locDisplay =
+                                    snap?.currentAirportIcao || ac.currentLocation;
+                                  return (
+                                    <option key={ac.registration} value={ac.registration}>
+                                      {ac.registration} · {ac.type} (
+                                      {liveTag ? `${liveTag} · ` : ''}
+                                      {locDisplay})
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                          </div>
+
+                          {/* 1-Line Living Fleet Handover Status Note */}
+                          {handoverNote && (
+                            <div
+                              className={`text-[11px] px-2.5 py-1 rounded-lg border flex items-center gap-1.5 ${
+                                handoverNote.isTakeover
+                                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                                  : 'bg-sky-500/8 border-sky-500/25 text-sky-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  handoverNote.isTakeover ? 'bg-amber-400' : 'bg-emerald-400'
+                                }`}
+                              />
+                              <span className="leading-snug">
+                                {isZh ? handoverNote.zh : handoverNote.en}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Corridor Advisory & Operational Tags */}
+                          <div className="flex items-start gap-1.5 text-[11px] text-slate-400 px-0.5">
+                            <Compass className="w-3.5 h-3.5 text-[#38BDF8] shrink-0 mt-0.5" />
+                            <span>{isZh ? p.corridorGuidanceZh : p.corridorGuidanceEn}</span>
+                          </div>
+
+                          {(p.fifthFreedomStop || p.curfewAdjusted || p.opsRestriction) && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {p.fifthFreedomStop && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/35 font-mono">
+                                  {t.occ.fifthFreedomVia} {p.fifthFreedomStop}
+                                </span>
+                              )}
+                              {p.curfewAdjusted && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span>{t.occ.curfewAvoided}</span>
+                                </span>
+                              )}
+                              {p.opsRestriction && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                                  <span>{p.opsRestriction}</span>
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Save Route / Previous Flown Route Checkboxes + Generic Airframe Note */}
+                          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                              {p.isNewRoute && (
+                                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={shouldSaveRoute}
+                                    onChange={(e) =>
+                                      setCardSaveRoute((prev) => ({
+                                        ...prev,
+                                        [p.id]: e.target.checked,
+                                      }))
+                                    }
+                                    className="rounded border-slate-600 bg-[#0B0F19] text-[#006564] focus:ring-0"
+                                  />
+                                  <span>{t.occ.saveToCatalogLabel}</span>
+                                </label>
+                              )}
+                              {p.previousLoggedRoute && (
+                                <label className="inline-flex items-center gap-1.5 text-[11px] text-sky-300 cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={includePrevRoute}
+                                    onChange={(e) =>
+                                      setCardIncludePrevRoute((prev) => ({
+                                        ...prev,
+                                        [p.id]: e.target.checked,
+                                      }))
+                                    }
+                                    className="rounded border-slate-600 bg-[#0B0F19] text-[#38BDF8] focus:ring-0"
+                                  />
+                                  <span>
+                                    {t.occ.includePrevRouteLabel} ({p.previousLoggedRoute.flightNo}{' '}
+                                    · {p.previousLoggedRoute.airacCycle})
+                                  </span>
+                                </label>
+                              )}
+                            </div>
+
+                            {!simbriefRes.usedCustomAirframe && (
+                              <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                {t.occ.airframeFallbackHint}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       )}
+                    </div>
+
+                    {/* Compact Action Row: Accept + SimBrief + Details Toggle */}
+                    <div className="pt-2 border-t border-slate-800/80 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDispatchProposal(
+                            p,
+                            effectiveDuty,
+                            effectiveReg,
+                            p.isNewRoute && shouldSaveRoute,
+                            effectiveLoadsheet
+                          )
+                        }
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition whitespace-nowrap"
+                      >
+                        <Send className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t.occ.acceptDispatchBtn}</span>
+                      </button>
+                      <a
+                        href={simbriefRes.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={
+                          !simbriefRes.usedCustomAirframe
+                            ? isZh
+                              ? '未绑定自定义 Airframe，将使用通用机型'
+                              : 'Generic ICAO type (no custom Airframe bound)'
+                            : undefined
+                        }
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        <span>{t.occ.openSimbriefBtn}</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedCards((prev) => ({
+                            ...prev,
+                            [p.id]: !prev[p.id],
+                          }))
+                        }
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 transition whitespace-nowrap"
+                      >
+                        <span>
+                          {isExpanded
+                            ? isZh
+                              ? '收起'
+                              : 'Less'
+                            : isZh
+                            ? '详情'
+                            : 'Details'}
+                        </span>
+                        {isExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                      </button>
                     </div>
                   </div>
                 );

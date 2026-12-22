@@ -142,7 +142,9 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-white">{t.hubModal.title}</h2>
-              <p className="text-xs text-slate-400">{t.hubModal.subtitle}</p>
+              {t.hubModal.subtitle && (
+                <p className="text-xs text-slate-400">{t.hubModal.subtitle}</p>
+              )}
             </div>
           </div>
           <button
@@ -225,7 +227,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
               <div className="sm:col-span-3">
                 <label className="block text-[11px] text-slate-400 mb-1">
                   {isZh
-                    ? 'SimBrief Pilot ID / Username（用于一键在线拉取最新 OFP 计划）'
+                    ? 'SimBrief Pilot ID / 用户名'
                     : 'SimBrief Pilot ID / Username (for one-click online OFP fetch)'}
                 </label>
                 <input

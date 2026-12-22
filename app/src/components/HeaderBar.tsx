@@ -231,7 +231,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   </button>
                 </div>
                 <p className="text-xs text-slate-400 hidden sm:block truncate">
-                  {profile.airlineName} · {t.app.subtitle}
+                  {profile.airlineName}
                 </p>
               </div>
             </div>

@@ -807,11 +807,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               <span>
                 {expandedDetails
                   ? isZh
-                    ? '收起操作详情'
-                    : 'Hide Details'
+                    ? '收起'
+                    : 'Collapse'
                   : isZh
-                  ? '展开操作 & 详情'
-                  : 'Details & Edit'}
+                  ? '展开'
+                  : 'Expand'}
               </span>
               {expandedDetails ? (
                 <ChevronUp className="w-3.5 h-3.5" />
@@ -1876,11 +1876,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         <span>
                           {task.tripType === 'ROUND_TRIP'
                             ? isZh
-                              ? `确认去程落地 · 停靠 ${activeLeg.arrIcao}`
-                              : `Land at ${activeLeg.arrIcao}`
+                              ? `确认落地 · ${activeLeg.arrIcao}`
+                              : `Land · ${activeLeg.arrIcao}`
                             : isZh
-                            ? '确认落地 · 完结归档'
-                            : 'Land & Archive'}
+                            ? '确认落地'
+                            : 'Confirm Landing'}
                         </span>
                       </button>
                     )}
@@ -1932,7 +1932,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/20"
                       >
                         <CheckCircle2 className="w-4 h-4" />
-                        <span>{isZh ? '确认返港落地 · 完结归档' : 'Land & Complete'}</span>
+                        <span>{isZh ? '确认落地' : 'Confirm Landing'}</span>
                       </button>
                     )}
                   </div>

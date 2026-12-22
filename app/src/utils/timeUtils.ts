@@ -124,13 +124,15 @@ export function getAirportLocalParts(
   const hour = get('hour') === '24' ? '00' : get('hour');
   const minute = get('minute');
   const second = get('second');
-  const offsetRaw = get('timeZoneName').replace('GMT', 'UTC');
+  const offsetRaw = get('timeZoneName').trim().replace(/^GMT/i, 'UTC');
+  const offsetLabel =
+    !offsetRaw || offsetRaw.toUpperCase() === 'UTC' ? 'UTC+0' : offsetRaw;
 
   return {
     time24: `${hour}:${minute}:${second}`,
     timeShort: `${hour}:${minute}`,
     dateStr: `${month}-${day}`,
-    offsetLabel: offsetRaw || 'UTC',
+    offsetLabel,
   };
 }
 

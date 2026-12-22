@@ -365,7 +365,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
             {t.fleet.title}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.fleet.subtitle}</p>
+          {t.fleet.subtitle && (
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{t.fleet.subtitle}</p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
