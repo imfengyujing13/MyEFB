@@ -175,6 +175,10 @@ export interface DispatchTask {
   currentParkedIcao?: string;
   outbound?: DispatchLegPlan;
   inbound?: DispatchLegPlan;
+  // P18.2 Timetable Bidding & Slot Claim Lock (purely optional, lossless backward compatible)
+  scheduledSlotId?: string;
+  scheduledInboundSlotId?: string;
+  plannedHandoverNote?: string;
   createdAtUtc: string;
   updatedAtUtc: string;
 }

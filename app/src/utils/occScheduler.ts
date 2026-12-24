@@ -41,6 +41,10 @@ import {
   computeLivingFleetSnapshot,
   LivingFleetOverview,
 } from './livingFleetEngine';
+import {
+  AirlineTimetableSnapshot,
+  ScheduledFlightSlot,
+} from './scheduleTimetableEngine';
 import { isPolarRoute } from './flightOpsUtils';
 import {
   addMinutesUtc,
@@ -258,6 +262,12 @@ export const OCC_REGIONS: OccRegion[] = [
   '中东/非洲',
 ];
 
+export type OccBiddingCategoryFilter = 'ALL' | 'PAX' | 'CARGO';
+export type TimetableReadinessKind =
+  | 'READY_NOW'
+  | 'AI_INBOUND_HANDOVER'
+  | 'FUTURE_SCHEDULED';
+
 export interface OccFilterOptions {
   standard: FtlStandard;
   durationBucket: DurationBucket;
@@ -265,6 +275,7 @@ export interface OccFilterOptions {
   regions: OccRegion[]; // empty = all regions
   source: RouteSourceFilter;
   destinationTier?: DestinationTierFilter;
+  category?: OccBiddingCategoryFilter; // P18.2 Timetable Bidding PAX/CARGO filter
   dutyMode: DutyModeFilter;
   seedOffset: number;
   /** Temporary override to relax pilotDivision & typeRatings for exploratory flying */
@@ -483,6 +494,14 @@ export interface OccMissionProposal {
   recommendedAircraftTakeover?: boolean;
   handoverSummaryZh?: string;
   handoverSummaryEn?: string;
+  // P18.2 Timetable Bidding metadata (present when bidding from live hosted timetable)
+  scheduledSlotId?: string;
+  scheduledInboundSlotId?: string;
+  readinessKind?: TimetableReadinessKind;
+  readinessLabelZh?: string;
+  readinessLabelEn?: string;
+  prevLegSummary?: string;
+  hoursUntilEtd?: number;
   reportUtc: string;
   outboundEtdUtc: string;
   outboundEtaUtc: string;
@@ -3094,6 +3113,12 @@ export function buildDispatchFromOccProposal(
     turnaroundMinutes: proposal.turnaroundMinutes,
     outbound: outboundPlan,
     inbound: inboundPlan,
+    scheduledSlotId: proposal.scheduledSlotId,
+    scheduledInboundSlotId:
+      tripType === 'ROUND_TRIP' ? proposal.scheduledInboundSlotId : undefined,
+    plannedHandoverNote: proposal.prevLegSummary
+      ? `接自 ${proposal.prevLegSummary}`
+      : proposal.handoverSummaryZh,
     createdAtUtc: nowIso,
     updatedAtUtc: nowIso,
   };
@@ -3380,4 +3405,406 @@ export function parseAiMissionJson(
   };
 
   return { proposal, warnings };
+}
+
+// ============================================================================
+// P18.2 Timetable Bidding Engine (OCC 班表接班) & Unified Slot Claim Builder
+// ============================================================================
+
+export function generateTimetableBiddingMissions(
+  profile: PilotProfile,
+  routes: RoutePair[],
+  fleet: Aircraft[],
+  dispatches: DispatchTask[],
+  logs: FlightLogEntry[],
+  customAirports: Record<string, AirportMeta>,
+  options: OccFilterOptions,
+  count = 6
+): {
+  ftl: FtlSummary;
+  pilotLocation: PilotLocationState;
+  effectiveDepartureIcao: string;
+  isOutstationMode: boolean;
+  proposals: OccMissionProposal[];
+  livingFleet: LivingFleetOverview;
+  totalMatchingSlots: number;
+} {
+  const ftl = computeFtlSummary(logs, fleet, dispatches, profile, options.standard, routes);
+  const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
+  const simNowMs = getActiveClockDate(profile).getTime();
+  const livingFleet = computeLivingFleetSnapshot(
+    fleet,
+    dispatches,
+    logs,
+    routes,
+    profile,
+    simNowMs,
+    customAirports
+  );
+  const timetable = livingFleet.timetable;
+  const pilotLocation = getPilotLocationState(dispatches, logs, homeBase);
+  const isOutstationMode = pilotLocation.isAtOutstation && !options.forceHomeBase;
+  const effectiveDepartureIcao = isOutstationMode
+    ? pilotLocation.currentOrProjectedIcao
+    : homeBase;
+
+  const ignoreQual = Boolean(options.ignoreQualification);
+  const division: PilotDivision = ignoreQual ? 'ALL' : profile.pilotDivision || 'ALL';
+  const ratings = ignoreQual
+    ? []
+    : (profile.typeRatings || []).map((r) => r.trim().toUpperCase()).filter(Boolean);
+  const categoryFilter: OccBiddingCategoryFilter = options.category || 'ALL';
+  const bucketDef =
+    OCC_DURATION_BUCKETS.find((b) => b.id === options.durationBucket) || OCC_DURATION_BUCKETS[0];
+
+  const earliestWindowMs = simNowMs - 10 * 60_000;
+  const latestWindowMs = simNowMs + 48 * 3600_000;
+
+  // Candidate unclaimed timetable slots departing effectiveDepartureIcao within next 48h
+  const matchingSlots = timetable.slots.filter((slot) => {
+    if (slot.status !== 'AI_SCHEDULED') return false;
+    if (slot.originIcao.toUpperCase() !== effectiveDepartureIcao) return false;
+    if (slot.etdMs < earliestWindowMs || slot.etdMs > latestWindowMs) return false;
+
+    // Pilot Division & Category Filters
+    if (division === 'PAX' && slot.isCargo) return false;
+    if (division === 'CARGO' && !slot.isCargo) return false;
+    if (categoryFilter === 'PAX' && slot.isCargo) return false;
+    if (categoryFilter === 'CARGO' && !slot.isCargo) return false;
+
+    // Type Rating Filter
+    if (ratings.length > 0 && !ratings.includes(slot.aircraftType.toUpperCase())) return false;
+
+    // Duration Bucket Filter
+    if (options.durationBucket !== 'ALL') {
+      const metricVal = options.timeMetric === 'BLOCK' ? slot.durationMin + 30 : slot.durationMin;
+      if (metricVal < bucketDef.minMinutes || metricVal > bucketDef.maxMinutes) return false;
+    }
+
+    // Region Filter
+    const occReg = mapCatalogRegionToOccRegion(slot.region, slot.destIcao);
+    if (options.regions.length > 0 && !options.regions.includes(occReg)) return false;
+
+    return true;
+  });
+
+  // Classify each slot by true operational handover readiness
+  interface ClassifiedSlot {
+    slot: ScheduledFlightSlot;
+    readinessKind: TimetableReadinessKind;
+    readinessLabelZh: string;
+    readinessLabelEn: string;
+    hoursUntilEtd: number;
+  }
+
+  const classified: ClassifiedSlot[] = matchingSlots.map((slot) => {
+    const snap = livingFleet.byRegistration[slot.aircraftReg.toUpperCase()];
+    const hoursUntilEtd = Math.max(0, Math.round(((slot.etdMs - simNowMs) / 3600_000) * 10) / 10);
+    const hrsInt = Math.max(1, Math.round(hoursUntilEtd));
+    const isTailReadyAtOrigin =
+      snap?.liveState === 'IDLE_READY' &&
+      snap.currentAirportIcao.toUpperCase() === effectiveDepartureIcao;
+    const isTailInboundToOrigin =
+      Boolean(slot.prevLegSummary) ||
+      (snap?.liveState === 'AI_IN_FLIGHT' &&
+        snap.activeAiFlight?.destIcao.toUpperCase() === effectiveDepartureIcao) ||
+      (snap?.liveState === 'AI_TURNAROUND' &&
+        snap.currentAirportIcao.toUpperCase() === effectiveDepartureIcao);
+
+    let readinessKind: TimetableReadinessKind;
+    let readinessLabelZh: string;
+    let readinessLabelEn: string;
+
+    if (isTailReadyAtOrigin && hoursUntilEtd <= 6) {
+      readinessKind = 'READY_NOW';
+      readinessLabelZh = '即时可飞';
+      readinessLabelEn = 'Ready Now';
+    } else if (isTailInboundToOrigin && hoursUntilEtd <= 18) {
+      readinessKind = 'AI_INBOUND_HANDOVER';
+      readinessLabelZh = 'AI 抵港接班';
+      readinessLabelEn = 'AI Inbound Handover';
+    } else {
+      readinessKind = 'FUTURE_SCHEDULED';
+      readinessLabelZh = `${hrsInt}h 后起飞`;
+      readinessLabelEn = `ETD +${hrsInt}h`;
+    }
+
+    return { slot, readinessKind, readinessLabelZh, readinessLabelEn, hoursUntilEtd };
+  });
+
+  // Balance across the 3 readiness buckets & support smooth reroll pagination via seedOffset
+  const readyBucket = classified.filter((c) => c.readinessKind === 'READY_NOW');
+  const handoverBucket = classified.filter((c) => c.readinessKind === 'AI_INBOUND_HANDOVER');
+  const futureBucket = classified.filter((c) => c.readinessKind === 'FUTURE_SCHEDULED');
+
+  const selected: ClassifiedSlot[] = [];
+  const usedIds = new Set<string>();
+  const usedDestsInBatch = new Set<string>();
+
+  const pullFrom = (list: ClassifiedSlot[], maxTake: number, rotateOffset: number) => {
+    if (list.length === 0 || maxTake <= 0) return;
+    let taken = 0;
+    const start = (rotateOffset * 2) % list.length;
+    // Pass 1: prefer distinct destinations in the same batch
+    for (let i = 0; i < list.length && taken < maxTake && selected.length < count; i += 1) {
+      const item = list[(start + i) % list.length];
+      if (usedIds.has(item.slot.slotId) || usedDestsInBatch.has(item.slot.destIcao)) continue;
+      selected.push(item);
+      usedIds.add(item.slot.slotId);
+      usedDestsInBatch.add(item.slot.destIcao);
+      taken += 1;
+    }
+    // Pass 2: allow same destination at different wave if needed
+    for (let i = 0; i < list.length && taken < maxTake && selected.length < count; i += 1) {
+      const item = list[(start + i) % list.length];
+      if (usedIds.has(item.slot.slotId)) continue;
+      selected.push(item);
+      usedIds.add(item.slot.slotId);
+      taken += 1;
+    }
+  };
+
+  // Aim for balanced mix: up to 2 READY_NOW + 2 AI_INBOUND_HANDOVER + 2 FUTURE_SCHEDULED, then fill remaining
+  pullFrom(readyBucket, 2, options.seedOffset);
+  pullFrom(handoverBucket, 2, options.seedOffset);
+  pullFrom(futureBucket, 2, options.seedOffset);
+  if (selected.length < count) {
+    pullFrom(classified, count - selected.length, options.seedOffset);
+  }
+
+  selected.sort((a, b) => a.slot.etdMs - b.slot.etdMs);
+
+  const proposals: OccMissionProposal[] = selected.map((item) => {
+    const { slot, readinessKind, readinessLabelZh, readinessLabelEn, hoursUntilEtd } = item;
+    const originMeta = resolveAirportMeta(slot.originIcao, customAirports);
+    const destMeta = resolveAirportMeta(slot.destIcao, customAirports);
+    const pairedSlot = slot.pairedSlotId ? timetable.slotsById[slot.pairedSlotId] : undefined;
+    const isOutstationReturnLeg = isOutstationMode && slot.destIcao.toUpperCase() === homeBase;
+    const hasPairedReturn = Boolean(pairedSlot && slot.legDirection === 'OUTBOUND');
+
+    const defaultDutyMode: OccMissionDutyMode =
+      options.dutyMode !== 'SMART'
+        ? options.dutyMode
+        : isOutstationReturnLeg || !hasPairedReturn
+        ? 'ONE_WAY_PIC'
+        : 'PIC_PIC';
+    const { outboundCrewRole, inboundCrewRole } = resolveDutyRoles(defaultDutyMode);
+
+    const occRegion = mapCatalogRegionToOccRegion(slot.region, slot.destIcao);
+    const demandTag: DemandTag = slot.isCargo ? '货运刚需' : '日常客运刚需';
+    const flightTier = slot.flightTier || (slot.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP');
+    const tierMeta = getTierEconomicMeta(flightTier);
+    const loadsheet = computeLoadsheetForMission(
+      slot.aircraftType,
+      slot.durationMin,
+      demandTag,
+      `tt-${slot.slotId}`
+    );
+    const corridor = generateCorridorGuidance(slot.originIcao, slot.destIcao, occRegion, customAirports);
+    const previousLoggedRoute = findLatestLoggedRoute(logs, slot.originIcao, slot.destIcao);
+
+    const turnaroundMinutes =
+      pairedSlot && pairedSlot.etdMs > slot.etaMs
+        ? Math.max(45, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
+        : slot.turnaroundMinAfter || (slot.durationMin >= 360 ? 180 : 90);
+    const inboundEtdUtc = pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
+    const inboundEtaUtc = pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
+    const reportUtc = addMinutesUtc(slot.etdUtc, -75);
+    const blockMinutes = slot.durationMin + 30;
+    const fdpMinutes =
+      slot.durationMin >= 360 || !hasPairedReturn
+        ? 75 + blockMinutes
+        : 75 + blockMinutes * 2 + turnaroundMinutes;
+
+    const snap = livingFleet.byRegistration[slot.aircraftReg.toUpperCase()];
+    const handoverSummaryZh = slot.prevLegSummary
+      ? `前序 ${slot.prevLegSummary} → 交接 ${slot.aircraftReg}`
+      : readinessKind === 'READY_NOW'
+      ? `驻场 ${slot.originIcao} 待命 · 即时交机`
+      : `计划班次 · ${Math.max(1, Math.round(hoursUntilEtd))}h 后起飞`;
+    const handoverSummaryEn = slot.prevLegSummary
+      ? `Prev ${slot.prevLegSummary} → Handover ${slot.aircraftReg}`
+      : readinessKind === 'READY_NOW'
+      ? `Ready at ${slot.originIcao} · Immediate dispatch`
+      : `Scheduled slot · ETD in ${Math.max(1, Math.round(hoursUntilEtd))}h`;
+
+    return {
+      id: `tt-bid-${slot.slotId}`,
+      source: isOutstationReturnLeg ? 'OUTSTATION_RETURN' : 'CATALOG',
+      originIcao: slot.originIcao,
+      originIata: originMeta.iata || slot.originIcao.slice(1),
+      destIcao: slot.destIcao,
+      destIata: destMeta.iata || slot.destIcao.slice(1),
+      cityZh: slot.destCity || destMeta.city || slot.destIcao,
+      cityEn: destMeta.city || slot.destCity || slot.destIcao,
+      occRegion,
+      catalogRegion: slot.region,
+      destinationTier: getDestinationTier(slot.destIcao),
+      destTimezone: destMeta.timezone || 'UTC',
+      distanceNm: slot.distanceNm,
+      eteMinutes: slot.durationMin,
+      blockMinutes,
+      outboundFlightNo: slot.flightNumber,
+      inboundFlightNo: pairedSlot?.flightNumber || slot.pairedFlightNumber,
+      flightTier,
+      tierEconLabelZh: tierMeta.econZh,
+      tierEconLabelEn: tierMeta.econEn,
+      demandTag,
+      isCargo: slot.isCargo,
+      isOutstationReturn: isOutstationReturnLeg,
+      dutyMode: defaultDutyMode,
+      outboundCrewRole,
+      inboundCrewRole,
+      recommendedAircraftReg: slot.aircraftReg,
+      recommendedAircraftType: slot.aircraftType,
+      recommendedAircraftLiveState: snap?.liveState,
+      recommendedAircraftTakeover: false,
+      handoverSummaryZh,
+      handoverSummaryEn,
+      scheduledSlotId: slot.slotId,
+      scheduledInboundSlotId: hasPairedReturn ? pairedSlot?.slotId : undefined,
+      readinessKind,
+      readinessLabelZh,
+      readinessLabelEn,
+      prevLegSummary: slot.prevLegSummary,
+      hoursUntilEtd,
+      reportUtc,
+      outboundEtdUtc: slot.etdUtc,
+      outboundEtaUtc: slot.etaUtc,
+      turnaroundMinutes,
+      inboundEtdUtc,
+      inboundEtaUtc,
+      fdpMinutes,
+      curfewAdjusted: false,
+      opsRestriction: slot.opsRestriction,
+      corridorGuidanceZh: corridor.zh,
+      corridorGuidanceEn: corridor.en,
+      loadsheet,
+      previousLoggedRoute,
+      notes: slot.prevLegSummary ? `接班 ${slot.prevLegSummary}` : '公司托管班表接班',
+      existingRouteId: slot.routeId,
+      isNewRoute: !slot.inRouteBook && !slot.isCargo,
+    };
+  });
+
+  return {
+    ftl,
+    pilotLocation,
+    effectiveDepartureIcao,
+    isOutstationMode,
+    proposals,
+    livingFleet,
+    totalMatchingSlots: matchingSlots.length,
+  };
+}
+
+/**
+ * Single-Source-of-Truth slot claim builder used by FIDS Board & Aircraft Detail Dossier.
+ * Creates a clean SCHEDULED DispatchTask locked via scheduledSlotId without overwriting any active task.
+ */
+export function buildDispatchFromScheduledSlot(
+  slot: ScheduledFlightSlot,
+  timetable: AirlineTimetableSnapshot,
+  options: {
+    profile: PilotProfile;
+    fleet: Aircraft[];
+    customAirports: Record<string, AirportMeta>;
+    roundTripIfAvailable?: boolean;
+    saveRoute?: boolean;
+  }
+): {
+  task: DispatchTask;
+  newRoute?: RoutePair;
+  destAirportMeta?: AirportMeta;
+} {
+  const pairedSlot = slot.pairedSlotId ? timetable.slotsById[slot.pairedSlotId] : undefined;
+  const useRoundTrip = Boolean(
+    options.roundTripIfAvailable &&
+      slot.legDirection === 'OUTBOUND' &&
+      pairedSlot &&
+      pairedSlot.status === 'AI_SCHEDULED'
+  );
+  const units: SimbriefUnits = options.profile.simbriefUnits === 'LBS' ? 'LBS' : 'KGS';
+  const demandTag: DemandTag = slot.isCargo ? '货运刚需' : '日常客运刚需';
+  const loadsheet = computeLoadsheetForMission(
+    slot.aircraftType,
+    slot.durationMin,
+    demandTag,
+    `tt-claim-${slot.slotId}`
+  );
+  const occRegion = mapCatalogRegionToOccRegion(slot.region, slot.destIcao);
+  const corridor = generateCorridorGuidance(
+    slot.originIcao,
+    slot.destIcao,
+    occRegion,
+    options.customAirports
+  );
+  const originMeta = resolveAirportMeta(slot.originIcao, options.customAirports);
+  const destMeta = resolveAirportMeta(slot.destIcao, options.customAirports);
+  const turnaroundMinutes =
+    pairedSlot && pairedSlot.etdMs > slot.etaMs
+      ? Math.max(45, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
+      : slot.turnaroundMinAfter || (slot.durationMin >= 360 ? 180 : 90);
+  const inboundEtdUtc = pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
+  const inboundEtaUtc = pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
+  const flightTier = slot.flightTier || (slot.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP');
+  const tierMeta = getTierEconomicMeta(flightTier);
+
+  const syntheticProposal: OccMissionProposal = {
+    id: `claim-${slot.slotId}`,
+    source: 'CATALOG',
+    originIcao: slot.originIcao,
+    originIata: originMeta.iata || slot.originIcao.slice(1),
+    destIcao: slot.destIcao,
+    destIata: destMeta.iata || slot.destIcao.slice(1),
+    cityZh: slot.destCity || destMeta.city || slot.destIcao,
+    cityEn: destMeta.city || slot.destCity || slot.destIcao,
+    occRegion,
+    catalogRegion: slot.region,
+    destinationTier: getDestinationTier(slot.destIcao),
+    destTimezone: destMeta.timezone || 'UTC',
+    distanceNm: slot.distanceNm,
+    eteMinutes: slot.durationMin,
+    blockMinutes: slot.durationMin + 30,
+    outboundFlightNo: slot.flightNumber,
+    inboundFlightNo: pairedSlot?.flightNumber || slot.pairedFlightNumber,
+    flightTier,
+    tierEconLabelZh: tierMeta.econZh,
+    tierEconLabelEn: tierMeta.econEn,
+    demandTag,
+    isCargo: slot.isCargo,
+    dutyMode: useRoundTrip ? 'PIC_PIC' : 'ONE_WAY_PIC',
+    outboundCrewRole: 'PIC',
+    inboundCrewRole: 'PIC',
+    recommendedAircraftReg: slot.aircraftReg,
+    recommendedAircraftType: slot.aircraftType,
+    scheduledSlotId: slot.slotId,
+    scheduledInboundSlotId: useRoundTrip ? pairedSlot?.slotId : undefined,
+    prevLegSummary: slot.prevLegSummary,
+    reportUtc: addMinutesUtc(slot.etdUtc, -75),
+    outboundEtdUtc: slot.etdUtc,
+    outboundEtaUtc: slot.etaUtc,
+    turnaroundMinutes,
+    inboundEtdUtc,
+    inboundEtaUtc,
+    fdpMinutes: 75 + slot.durationMin + 30,
+    curfewAdjusted: false,
+    opsRestriction: slot.opsRestriction,
+    corridorGuidanceZh: corridor.zh,
+    corridorGuidanceEn: corridor.en,
+    loadsheet,
+    notes: slot.prevLegSummary ? `接班 ${slot.prevLegSummary}` : '预约托管班次',
+    existingRouteId: slot.routeId,
+    isNewRoute: Boolean(options.saveRoute && !slot.inRouteBook && !slot.isCargo),
+  };
+
+  return buildDispatchFromOccProposal(syntheticProposal, {
+    dutyMode: useRoundTrip ? 'PIC_PIC' : 'ONE_WAY_PIC',
+    aircraftReg: slot.aircraftReg,
+    fleet: options.fleet,
+    airlineIcao: options.profile.airlineIcao,
+    units,
+    customAirports: options.customAirports,
+    loadsheet,
+  });
 }

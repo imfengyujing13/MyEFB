@@ -20,7 +20,15 @@ import {
   suggestSafeFlightPair,
 } from './flightNumberGuard';
 import { lonLatToVec, slerpVec, vecToLonLat } from './mapGeometry';
+import {
+  AircraftUpcomingFlight,
+  AirlineTimetableSnapshot,
+  buildAirlineTimetable,
+  makeTimetableSlotId,
+} from './scheduleTimetableEngine';
 import { calculateGreatCircleNm, resolveAirportMeta } from './timeUtils';
+
+export type { AircraftUpcomingFlight, AirlineTimetableSnapshot };
 
 export type AircraftLiveState =
   | 'USER_ACTIVE'
@@ -86,6 +94,7 @@ export interface AircraftLiveSnapshot {
   aircraftType: string;
   airlineIcao: string;
   liveState: AircraftLiveState;
+  readyReason?: 'STANDBY' | 'MAINT'; // Sub-badge inside IDLE_READY (keeps strict 4-state mutual exclusion)
   currentAirportIcao: string;
   activeUserTaskId?: string;
   activeUserFlightNo?: string;
@@ -96,13 +105,16 @@ export interface AircraftLiveSnapshot {
   lastHandover: AircraftHandoverLeg | null;
   airframeLifetime: AirframeLifetimeMetrics;
   recentTimeline: AircraftHandoverLeg[]; // 6-8 legs sorted desc by atdUtc
+  upcomingFlights: AircraftUpcomingFlight[]; // Next 24-48h scheduled flights (2-4 legs)
 }
 
 export interface LivingFleetOverview {
   simNowMs: number;
   byRegistration: Record<string, AircraftLiveSnapshot>;
   counts: Record<AircraftLiveState, number>;
+  maintenanceCount: number;
   aiAirborneList: AircraftLiveSnapshot[];
+  timetable: AirlineTimetableSnapshot;
 }
 
 // ============================================================================
@@ -731,11 +743,32 @@ export function computeLivingFleetSnapshot(
     IDLE_READY: 0,
   };
   const aiAirborneList: AircraftLiveSnapshot[] = [];
+  let maintenanceCount = 0;
 
-  // Pre-index active user tasks by registration
+  // Build / fetch cached Timetable-First Hosting snapshot for primary airline
+  const timetable = buildAirlineTimetable(
+    fleet,
+    tasks,
+    logs,
+    routes,
+    profile,
+    simNowMs,
+    customAirports
+  );
+
+  // Pre-index currently-locking active user tasks by registration
+  // Note: Future timetable-claimed SCHEDULED tasks (> 2h away) reserve their slot via scheduledSlotId
+  // without prematurely grounding the aircraft during its prior AI inbound leg.
   const activeTaskByReg = new Map<string, DispatchTask>();
   for (const task of tasks) {
     if (task.status === 'COMPLETED') continue;
+    if (task.status === 'SCHEDULED' && task.scheduledSlotId) {
+      const etdIso = task.outbound?.etdUtc || task.inbound?.etdUtc;
+      const etdMs = etdIso ? new Date(etdIso).getTime() : NaN;
+      if (Number.isFinite(etdMs) && etdMs > simNowMs + 2 * 3600_000) {
+        continue;
+      }
+    }
     const isReturn =
       task.status === 'INBOUND' ||
       task.status === 'TURNAROUND' ||
@@ -841,12 +874,20 @@ export function computeLivingFleetSnapshot(
       return list;
     };
 
-    // 2. Determine liveState, currentAirportIcao, activeAiFlight, turnaroundInfo & post-user AI legs
+    // 2. Determine liveState, readyReason, currentAirportIcao, activeAiFlight, turnaroundInfo & post-user AI legs
     let liveState: AircraftLiveState = 'IDLE_READY';
+    let readyReason: 'STANDBY' | 'MAINT' | undefined;
     let currentAirportIcao = (ac.currentLocation || homeBase).toUpperCase();
     let activeAiFlight: ActiveAiFlight | undefined;
     let turnaroundInfo: AiTurnaroundInfo | undefined;
     const collectedAiLegs: InternalTimedLeg[] = [];
+
+    const isPrimaryAirline = airlineIcao === timetable.airlineIcao;
+    const isMaint = isPrimaryAirline && timetable.maintenanceRegs.has(regUpper);
+    const ttSlots = isPrimaryAirline ? timetable.slotsByReg[regUpper] || [] : [];
+    let upcomingFlights: AircraftUpcomingFlight[] = isPrimaryAirline
+      ? timetable.upcomingByReg[regUpper] || []
+      : [];
 
     const activeUserTask = activeTaskByReg.get(regUpper);
     let activeUserFlightNo: string | undefined;
@@ -1125,13 +1166,172 @@ export function computeLivingFleetSnapshot(
           cursorMs = cyc.baseTurnEndMs + 120 * 60_000;
         }
       }
-    } else {
-      // Standard O(1) deterministic epoch-aligned cycle bracket around simNowMs
-      const cycles = generateEpochCyclesAround(simNowMs, 5, 1);
+    } else if (isMaint) {
+      // Weekly rotating scheduled maintenance reserve (5%-8% of fleet; stays IDLE_READY with MAINT sub-badge)
       liveState = 'IDLE_READY';
+      readyReason = 'MAINT';
       currentAirportIcao = homeBase;
 
+      const priorCycles = generateEpochCyclesAround(simNowMs - 12 * 3600_000, 4, 0);
+      for (const cyc of priorCycles) {
+        for (const l of [cyc.outLeg, cyc.inLeg]) {
+          if (l.ataMs <= simNowMs && !overlapsAnyInterval(l.atdMs, l.ataMs, forbiddenIntervals)) {
+            collectedAiLegs.push(l);
+          }
+        }
+      }
+    } else if (ttSlots.length > 0) {
+      // Timetable-First Hosting: drive live status, active AI flight, turnaround & recent legs from master timetable
+      liveState = 'IDLE_READY';
+      readyReason = 'STANDBY';
+      currentAirportIcao = homeBase;
+
+      const toInternalLeg = (s: (typeof ttSlots)[number], isLive = false): InternalTimedLeg => ({
+        id: `tt-${s.slotId}`,
+        by: 'AI',
+        crewLabel: s.crewLabel,
+        flightNumber: s.flightNumber,
+        originIcao: s.originIcao,
+        destIcao: s.destIcao,
+        originCity: s.originCity,
+        destCity: s.destCity,
+        atdUtc: s.etdUtc,
+        ataUtc: s.etaUtc,
+        atdMs: s.etdMs,
+        ataMs: s.etaMs,
+        durationMin: s.durationMin,
+        cruiseFl: s.cruiseFl,
+        distanceNm: s.distanceNm,
+        isLive,
+      });
+
+      let matchedActiveSlot = false;
+      for (let i = 0; i < ttSlots.length; i += 1) {
+        const s = ttSlots[i];
+        if (s.status === 'USER_CLAIMED' || s.status === 'USER_OPERATING') continue;
+
+        if (simNowMs >= s.etdMs && simNowMs < s.etaMs) {
+          const progress = (simNowMs - s.etdMs) / Math.max(60_000, s.etaMs - s.etdMs);
+          const geo = interpolateFlightPosition(s.originIcao, s.destIcao, progress, customAirports);
+          liveState = 'AI_IN_FLIGHT';
+          readyReason = undefined;
+          currentAirportIcao = s.originIcao;
+          activeAiFlight = {
+            flightNumber: s.flightNumber,
+            originIcao: s.originIcao,
+            destIcao: s.destIcao,
+            originCity: s.originCity,
+            destCity: s.destCity,
+            atdUtc: s.etdUtc,
+            etaUtc: s.etaUtc,
+            durationMin: s.durationMin,
+            progress,
+            cruiseFl: s.cruiseFl,
+            crewLabel: s.crewLabel,
+            position: geo.position,
+            bearingDeg: geo.bearingDeg,
+            distanceNm: geo.distanceNm,
+          };
+          collectedAiLegs.push(toInternalLeg(s, true));
+          matchedActiveSlot = true;
+        } else if (s.etaMs <= simNowMs) {
+          if (!overlapsAnyInterval(s.etdMs, s.etaMs, forbiddenIntervals)) {
+            collectedAiLegs.push(toInternalLeg(s, false));
+          }
+          // Check if aircraft is currently turning around at outstation waiting for its paired inbound leg
+          if (!matchedActiveSlot && s.legDirection === 'OUTBOUND' && s.pairedSlotId) {
+            const pairedIn = timetable.slotsById[s.pairedSlotId];
+            if (
+              pairedIn &&
+              pairedIn.etdMs > simNowMs &&
+              pairedIn.status !== 'USER_CLAIMED' &&
+              pairedIn.status !== 'USER_OPERATING'
+            ) {
+              liveState = 'AI_TURNAROUND';
+              readyReason = undefined;
+              currentAirportIcao = s.destIcao;
+              turnaroundInfo = {
+                airportIcao: s.destIcao,
+                airportCity: s.destCity,
+                prevFlightNumber: s.flightNumber,
+                prevOriginIcao: s.originIcao,
+                arrivedAtUtc: s.etaUtc,
+                readyAtUtc: pairedIn.etdUtc,
+                nextFlightNumber: pairedIn.flightNumber,
+                nextDestIcao: pairedIn.destIcao,
+                nextDestCity: pairedIn.destCity,
+                crewLabel: pairedIn.crewLabel,
+              };
+              matchedActiveSlot = true;
+            }
+          }
+        }
+      }
+
+      // Backfill older history before the 48h timetable window if needed so dossier timeline stays rich (6-8 legs)
+      if (collectedAiLegs.length < 4) {
+        const earliestTtMs = ttSlots[0]?.etdMs ?? simNowMs;
+        const priorCycles = generateEpochCyclesAround(earliestTtMs - 2 * 3600_000, 4, 0);
+        for (const cyc of priorCycles) {
+          for (const l of [cyc.outLeg, cyc.inLeg]) {
+            if (
+              l.ataMs < earliestTtMs - 90 * 60_000 &&
+              l.ataMs <= simNowMs &&
+              !overlapsAnyInterval(l.atdMs, l.ataMs, forbiddenIntervals)
+            ) {
+              collectedAiLegs.push(l);
+            }
+          }
+        }
+      }
+    } else {
+      // Standby / secondary-airline fallback: O(1) deterministic epoch-aligned cycle bracket around simNowMs
+      const cycles = generateEpochCyclesAround(simNowMs, 5, 2);
+      liveState = 'IDLE_READY';
+      readyReason = 'STANDBY';
+      currentAirportIcao = homeBase;
+
+      const fallbackUpcoming: AircraftUpcomingFlight[] = [];
+      const upcomingCutoff = simNowMs + 48 * 3600_000;
+
       for (const cyc of cycles) {
+        if (cyc.outLeg.atdMs > simNowMs && cyc.outLeg.atdMs <= upcomingCutoff) {
+          const outSid = makeTimetableSlotId(
+            airlineIcao,
+            cyc.outLeg.originIcao,
+            cyc.outLeg.destIcao,
+            cyc.outLeg.flightNumber,
+            cyc.outLeg.atdMs
+          );
+          const inSid = makeTimetableSlotId(
+            airlineIcao,
+            cyc.inLeg.originIcao,
+            cyc.inLeg.destIcao,
+            cyc.inLeg.flightNumber,
+            cyc.inLeg.atdMs
+          );
+          fallbackUpcoming.push({
+            slotId: outSid,
+            pairedSlotId: inSid,
+            legDirection: 'OUTBOUND',
+            flightNumber: cyc.outLeg.flightNumber,
+            pairedFlightNumber: cyc.inLeg.flightNumber,
+            originIcao: cyc.outLeg.originIcao,
+            originCity: cyc.outLeg.originCity,
+            destIcao: cyc.outLeg.destIcao,
+            destCity: cyc.outLeg.destCity,
+            region: '自定义',
+            distanceNm: cyc.outLeg.distanceNm,
+            durationMin: cyc.outLeg.durationMin,
+            etdUtc: cyc.outLeg.atdUtc,
+            etaUtc: cyc.outLeg.ataUtc,
+            etdMs: cyc.outLeg.atdMs,
+            etaMs: cyc.outLeg.ataMs,
+            isCargo: ops.isFreighter,
+            inRouteBook: false,
+            isClaimedByUser: false,
+          });
+        }
         if (simNowMs >= cyc.outLeg.atdMs && simNowMs < cyc.outLeg.ataMs) {
           const progress =
             (simNowMs - cyc.outLeg.atdMs) /
@@ -1226,6 +1426,10 @@ export function computeLivingFleetSnapshot(
           }
         }
       }
+
+      if (upcomingFlights.length === 0 && fallbackUpcoming.length > 0) {
+        upcomingFlights = fallbackUpcoming.slice(0, 3);
+      }
     }
 
     // 3. Merge User Logbook legs + non-overlapping AI legs into 6-8 leg vertical handover timeline
@@ -1276,11 +1480,22 @@ export function computeLivingFleetSnapshot(
       simNowMs
     );
 
+    if (liveState === 'IDLE_READY' && !readyReason) {
+      readyReason = 'STANDBY';
+    }
+    if (liveState !== 'IDLE_READY') {
+      readyReason = undefined;
+    }
+    if (liveState === 'IDLE_READY' && readyReason === 'MAINT') {
+      maintenanceCount += 1;
+    }
+
     const snapshot: AircraftLiveSnapshot = {
       registration: ac.registration,
       aircraftType: ac.type,
       airlineIcao,
       liveState,
+      readyReason,
       currentAirportIcao,
       activeUserTaskId: activeUserTask?.id,
       activeUserFlightNo,
@@ -1291,6 +1506,7 @@ export function computeLivingFleetSnapshot(
       lastHandover: lastCompletedHandover,
       airframeLifetime,
       recentTimeline: mergedTimeline,
+      upcomingFlights,
     };
 
     byRegistration[regUpper] = snapshot;
@@ -1304,6 +1520,8 @@ export function computeLivingFleetSnapshot(
     simNowMs,
     byRegistration,
     counts,
+    maintenanceCount,
     aiAirborneList,
+    timetable,
   };
 }

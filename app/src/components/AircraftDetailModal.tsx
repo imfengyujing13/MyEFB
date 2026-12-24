@@ -5,6 +5,7 @@ import worldAtlas from 'world-atlas/countries-110m.json';
 import {
   AlertTriangle,
   BookOpen,
+  CalendarClock,
   Check,
   Clock,
   History,
@@ -25,7 +26,7 @@ import {
   PilotProfile,
 } from '../types/efb';
 import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
-import { AircraftLiveSnapshot } from '../utils/livingFleetEngine';
+import { AircraftLiveSnapshot, AircraftUpcomingFlight } from '../utils/livingFleetEngine';
 import {
   buildLocalizedAirportMapGeometry,
   buildLocalizedRouteMapGeometry,
@@ -48,6 +49,7 @@ interface AircraftDetailModalProps {
   onClose: () => void;
   onViewAircraftLogs: (registration: string) => void;
   onDispatchWithAircraft: (registration: string) => void;
+  onClaimUpcomingSlot?: (upcoming: AircraftUpcomingFlight) => void;
   onSaveAirframeId: (registration: string, airframeId?: string) => void;
 }
 
@@ -76,6 +78,7 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
   onClose,
   onViewAircraftLogs,
   onDispatchWithAircraft,
+  onClaimUpcomingSlot,
   onSaveAirframeId,
 }) => {
   const { locale, t } = useI18n();
@@ -304,6 +307,7 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
     ? `${Math.round(lifetime.estimatedTotalMinutes / 60).toLocaleString()}h`
     : '--';
   const timeline = liveSnapshot?.recentTimeline || [];
+  const upcomingFlights = livingFleetEnabled ? liveSnapshot?.upcomingFlights || [] : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/80 backdrop-blur-sm">
@@ -634,6 +638,81 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* Block 2.5: Upcoming Hosted Schedule (Next 24-48h) — Direct Aircraft Bidding */}
+          {livingFleetEnabled && (
+            <div className="rounded-xl bg-[#111827] border border-slate-800 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                  <CalendarClock className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>{t.airframeDetail.upcomingTitle}</span>
+                </h3>
+                <span className="text-[10px] font-mono text-slate-500">
+                  {upcomingFlights.length} · 24H UTC
+                </span>
+              </div>
+
+              {upcomingFlights.length === 0 ? (
+                <div className="text-xs text-slate-500 py-2 text-center">
+                  {t.airframeDetail.upcomingEmpty}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {upcomingFlights.slice(0, 4).map((up) => (
+                    <div
+                      key={up.slotId}
+                      className="rounded-lg bg-[#0B0F19] border border-slate-800/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                          <span
+                            className={`font-bold ${
+                              up.isCargo ? 'text-amber-300' : 'text-[#38BDF8]'
+                            }`}
+                          >
+                            {up.flightNumber}
+                          </span>
+                          <span className="text-white font-semibold whitespace-nowrap">
+                            {up.originIcao} → {up.destIcao}
+                          </span>
+                          <span className="font-sans text-[11px] text-slate-400 truncate">
+                            ({up.destCity})
+                          </span>
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-400">
+                          {formatUtcDateHm(up.etdUtc)} → {formatUtcDateHm(up.etaUtc)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap ${
+                            up.isClaimedByUser
+                              ? 'bg-violet-500/20 text-violet-200 border-violet-400/45'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {up.isClaimedByUser
+                            ? t.airframeDetail.upcomingClaimed
+                            : t.airframeDetail.upcomingAiHosted}
+                        </span>
+                        {!up.isClaimedByUser && onClaimUpcomingSlot && (
+                          <button
+                            type="button"
+                            onClick={() => onClaimUpcomingSlot(up)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-[11px] font-semibold text-white transition whitespace-nowrap"
+                          >
+                            <Send className="w-3 h-3" />
+                            <span>{t.airframeDetail.upcomingBidBtn}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Block 3: Vertical Mixed Handover Timeline (6–8 legs) */}
           <div className="rounded-xl bg-[#111827] border border-slate-800 p-3.5 space-y-2.5">

@@ -4,6 +4,7 @@ import { AircraftDetailModal } from './components/AircraftDetailModal';
 import { AirlineHubModal } from './components/AirlineHubModal';
 import { DispatchModal } from './components/DispatchModal';
 import { DispatchView } from './components/DispatchView';
+import { FidsBoardModal } from './components/FidsBoardModal';
 import { FleetView } from './components/FleetView';
 import { HeaderBar } from './components/HeaderBar';
 import { LogbookView } from './components/LogbookView';
@@ -39,8 +40,15 @@ import {
   reconcileFleetFromLogs,
 } from './utils/fleetReconcile';
 import { exportFlightLogsToCsv } from './utils/flightOpsUtils';
-import { computeLivingFleetSnapshot } from './utils/livingFleetEngine';
-import { getPilotLocationState } from './utils/occScheduler';
+import {
+  AircraftUpcomingFlight,
+  computeLivingFleetSnapshot,
+} from './utils/livingFleetEngine';
+import {
+  buildDispatchFromScheduledSlot,
+  getPilotLocationState,
+} from './utils/occScheduler';
+import { ScheduledFlightSlot } from './utils/scheduleTimetableEngine';
 import {
   ensureRouteUnlockedOnLanding,
   purgeUnflownSeedRoutes,
@@ -76,6 +84,7 @@ export const App: React.FC = () => {
   const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
   const [occModalOpen, setOccModalOpen] = useState<boolean>(false);
+  const [fidsModalOpen, setFidsModalOpen] = useState<boolean>(false);
   const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
   const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
   const [onboardingIsReopen, setOnboardingIsReopen] = useState<boolean>(false);
@@ -117,10 +126,10 @@ export const App: React.FC = () => {
   ]);
 
   useEffect(() => {
-    if (activeTab !== 'fleet' && !inspectedAircraftReg) return;
+    if (activeTab !== 'fleet' && !inspectedAircraftReg && !fidsModalOpen) return;
     const timer = window.setInterval(() => setLivingFleetTickMs(Date.now()), 20_000);
     return () => window.clearInterval(timer);
-  }, [activeTab, inspectedAircraftReg]);
+  }, [activeTab, inspectedAircraftReg, fidsModalOpen]);
 
   const livingFleetOverview = useMemo(
     () =>
@@ -710,15 +719,109 @@ export const App: React.FC = () => {
       setCustomAirports(nextAirports);
       void storageService.saveCustomAirports(nextAirports);
     }
+    const duplicateClaim =
+      newTask.scheduledSlotId &&
+      dispatches.some(
+        (d) => d.status !== 'COMPLETED' && d.scheduledSlotId === newTask.scheduledSlotId
+      );
+    if (duplicateClaim) {
+      setOccModalOpen(false);
+      showToast(
+        locale === 'zh-CN' ? '该班次已在您的待执行预约队列中' : 'This slot is already claimed',
+        'info'
+      );
+      return;
+    }
     const next = [newTask, ...dispatches];
     updateDispatches(next);
     setOccModalOpen(false);
     handleSelectTab('dispatch');
     showToast(
       locale === 'zh-CN'
-        ? `已接取 OCC 任务：${newTask.outbound?.flightNo || ''} · ${newTask.aircraftReg} (${newTask.city})`
-        : `Accepted OCC mission: ${newTask.outbound?.flightNo || ''} · ${newTask.aircraftReg} (${newTask.city})`
+        ? `${newTask.scheduledSlotId ? '已预约接班' : '已接取 OCC 任务'}：${
+            newTask.outbound?.flightNo || ''
+          } · ${newTask.aircraftReg} (${newTask.city})`
+        : `${newTask.scheduledSlotId ? 'Claimed slot' : 'Accepted OCC mission'}: ${
+            newTask.outbound?.flightNo || ''
+          } · ${newTask.aircraftReg} (${newTask.city})`
     );
+  };
+
+  const handleClaimScheduledSlot = (slot: ScheduledFlightSlot, roundTrip = true) => {
+    if (
+      dispatches.some(
+        (d) =>
+          d.status !== 'COMPLETED' &&
+          (d.scheduledSlotId === slot.slotId || d.scheduledInboundSlotId === slot.slotId)
+      )
+    ) {
+      showToast(
+        locale === 'zh-CN' ? '该班次已在预约队列中' : 'Slot already claimed',
+        'info'
+      );
+      return;
+    }
+    const built = buildDispatchFromScheduledSlot(slot, livingFleetOverview.timetable, {
+      profile,
+      fleet,
+      customAirports,
+      roundTripIfAvailable: roundTrip,
+      saveRoute: false,
+    });
+    updateDispatches([built.task, ...dispatches]);
+    setFidsModalOpen(false);
+    setInspectedAircraftReg(null);
+    handleSelectTab('dispatch');
+    showToast(
+      locale === 'zh-CN'
+        ? `已预约接班 ${slot.flightNumber} · ${slot.aircraftReg} (${slot.originIcao}→${slot.destIcao})`
+        : `Claimed ${slot.flightNumber} · ${slot.aircraftReg} (${slot.originIcao}→${slot.destIcao})`
+    );
+  };
+
+  const handleClaimUpcomingFromDossier = (
+    targetAc: Aircraft,
+    upcoming: AircraftUpcomingFlight
+  ) => {
+    const existingSlot = livingFleetOverview.timetable.slotsById[upcoming.slotId];
+    if (existingSlot) {
+      handleClaimScheduledSlot(existingSlot, true);
+      return;
+    }
+    // Fallback synthetic slot for non-primary-airline aircraft
+    const fallbackSlot: ScheduledFlightSlot = {
+      slotId: upcoming.slotId,
+      rotationId: `up-${upcoming.slotId}`,
+      pairedSlotId: upcoming.pairedSlotId,
+      legDirection: upcoming.legDirection,
+      airlineIcao: targetAc.airlineIcao || profile.airlineIcao || 'CPA',
+      callsignPrefix: profile.callsignPrefix || 'CX',
+      flightNumber: upcoming.flightNumber,
+      pairedFlightNumber: upcoming.pairedFlightNumber,
+      originIcao: upcoming.originIcao,
+      originCity: upcoming.originCity,
+      destIcao: upcoming.destIcao,
+      destCity: upcoming.destCity,
+      region: upcoming.region,
+      distanceNm: upcoming.distanceNm,
+      durationMin: upcoming.durationMin,
+      etdMs: upcoming.etdMs,
+      etaMs: upcoming.etaMs,
+      etdUtc: upcoming.etdUtc,
+      etaUtc: upcoming.etaUtc,
+      aircraftReg: targetAc.registration,
+      aircraftType: targetAc.type,
+      isCargo: upcoming.isCargo,
+      inRouteBook: upcoming.inRouteBook,
+      routeId: upcoming.routeId,
+      flightTier: upcoming.flightTier,
+      opsRestriction: upcoming.opsRestriction,
+      cruiseFl: 'FL370',
+      crewLabel: 'PIC',
+      status: 'AI_SCHEDULED',
+      prevLegSummary: upcoming.prevLegSummary,
+    };
+    handleClaimScheduledSlot(fallbackSlot, true);
   };
 
   const handleDepartOutbound = (
@@ -1346,6 +1449,7 @@ export const App: React.FC = () => {
               setDispatchModalOpen(true);
             }}
             onOpenOccModal={() => setOccModalOpen(true)}
+            onOpenFidsModal={() => setFidsModalOpen(true)}
             onScheduleReturnLeg={handleScheduleReturnLeg}
             onGoToRoutes={() => handleSelectTab('routes')}
             onSaveSimbriefUsername={handleSaveSimbriefUsername}
@@ -1680,6 +1784,9 @@ export const App: React.FC = () => {
               setModalAircraftReg(registration);
               setDispatchModalOpen(true);
             }}
+            onClaimUpcomingSlot={(upcoming) =>
+              handleClaimUpcomingFromDossier(targetAc, upcoming)
+            }
             onSaveAirframeId={(registration, airframeId) => {
               updateFleet(
                 fleet.map((ac) =>
@@ -1692,6 +1799,26 @@ export const App: React.FC = () => {
                   : `Saved SimBrief Airframe ID for ${registration}`,
                 'info'
               );
+            }}
+          />
+        );
+      })()}
+
+      {/* Base FIDS Departures & Arrivals Board Modal (P18.2) */}
+      {fidsModalOpen && profile.livingFleetEnabled !== false && (() => {
+        const pilotLoc = getPilotLocationState(dispatches, logs, profile.homeBase || 'VHHH');
+        return (
+          <FidsBoardModal
+            profile={profile}
+            timetable={livingFleetOverview.timetable}
+            dispatches={dispatches}
+            pilotOutstationIcao={pilotLoc.isAtOutstation ? pilotLoc.currentOrProjectedIcao : null}
+            customAirports={customAirports}
+            onClose={() => setFidsModalOpen(false)}
+            onClaimSlot={(slot, roundTrip) => handleClaimScheduledSlot(slot, roundTrip)}
+            onInspectAircraft={(registration) => {
+              setFidsModalOpen(false);
+              setInspectedAircraftReg(registration);
             }}
           />
         );

@@ -46,12 +46,14 @@ import {
   formatLoadsheetSummary,
   FtlStandard,
   generateOccMissions,
+  generateTimetableBiddingMissions,
   getDestinationTierMeta,
   getTierEconomicMeta,
   getQualifiedFleetPool,
   OCC_DESTINATION_TIERS,
   OCC_DURATION_BUCKETS,
   OCC_REGIONS,
+  OccBiddingCategoryFilter,
   OccLoadsheet,
   OccMissionDutyMode,
   OccMissionProposal,
@@ -93,7 +95,7 @@ const REGION_EN_LABELS: Record<OccRegion, string> = {
   '中东/非洲': 'ME / Africa',
 };
 
-const CARD_LETTERS = ['A', 'B', 'C', 'D'];
+const CARD_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   profile,
@@ -108,6 +110,13 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
   const simbriefUnits: SimbriefUnits = profile.simbriefUnits === 'LBS' ? 'LBS' : 'KGS';
+  const livingEnabled = profile.livingFleetEnabled !== false;
+
+  // Dual OCC Mode: Timetable Roster Bidding (default when Living Fleet ON) vs Dynamic Custom OCC
+  const [occMode, setOccMode] = useState<'TIMETABLE' | 'DYNAMIC'>(() =>
+    livingEnabled ? 'TIMETABLE' : 'DYNAMIC'
+  );
+  const effectiveOccMode: 'TIMETABLE' | 'DYNAMIC' = livingEnabled ? occMode : 'DYNAMIC';
 
   // Filters
   const [standard, setStandard] = useState<FtlStandard>('STRICT');
@@ -116,6 +125,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [selectedRegions, setSelectedRegions] = useState<OccRegion[]>([]);
   const [sourceFilter, setSourceFilter] = useState<RouteSourceFilter>('ALL');
   const [destinationTier, setDestinationTier] = useState<DestinationTierFilter>('ALL');
+  const [biddingCategory, setBiddingCategory] = useState<OccBiddingCategoryFilter>('ALL');
   const [dutyFilter, setDutyFilter] = useState<DutyModeFilter>('SMART');
   const [ignoreQualification, setIgnoreQualification] = useState<boolean>(false);
   const [forceHomeBase, setForceHomeBase] = useState<boolean>(false);
@@ -153,6 +163,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       regions: selectedRegions,
       source: sourceFilter,
       destinationTier,
+      category: biddingCategory,
       dutyMode: dutyFilter,
       seedOffset,
       ignoreQualification,
@@ -166,6 +177,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       selectedRegions,
       sourceFilter,
       destinationTier,
+      biddingCategory,
       dutyFilter,
       seedOffset,
       ignoreQualification,
@@ -174,21 +186,48 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     ]
   );
 
-  const { ftl, pilotLocation, effectiveDepartureIcao, isOutstationMode, proposals, livingFleet } =
-    useMemo(
-      () =>
-        generateOccMissions(
-          profile,
-          routes,
-          fleet,
-          dispatches,
-          logs,
-          customAirports,
-          filterOptions,
-          4
-        ),
-      [profile, routes, fleet, dispatches, logs, customAirports, filterOptions]
+  const {
+    ftl,
+    pilotLocation,
+    effectiveDepartureIcao,
+    isOutstationMode,
+    proposals,
+    livingFleet,
+    totalMatchingSlots,
+  } = useMemo(() => {
+    if (effectiveOccMode === 'TIMETABLE') {
+      return generateTimetableBiddingMissions(
+        profile,
+        routes,
+        fleet,
+        dispatches,
+        logs,
+        customAirports,
+        filterOptions,
+        6
+      );
+    }
+    const dyn = generateOccMissions(
+      profile,
+      routes,
+      fleet,
+      dispatches,
+      logs,
+      customAirports,
+      filterOptions,
+      4
     );
+    return { ...dyn, totalMatchingSlots: dyn.proposals.length };
+  }, [
+    effectiveOccMode,
+    profile,
+    routes,
+    fleet,
+    dispatches,
+    logs,
+    customAirports,
+    filterOptions,
+  ]);
 
   const handleReroll = () => {
     const currentNonReturnIcaos = proposals
@@ -480,14 +519,46 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
             <div className="p-2 rounded-xl bg-[#006564]/40 border border-[#38BDF8]/35 text-[#38BDF8] shrink-0">
               <Briefcase className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex items-center gap-2.5 flex-wrap">
               <h2 className="text-sm sm:text-base font-bold text-white truncate">
                 {t.occ.modalTitle}
               </h2>
-              {t.occ.modalSubtitle && (
-                <p className="text-[11px] text-slate-400 truncate hidden sm:block">
-                  {t.occ.modalSubtitle}
-                </p>
+              {livingEnabled && (
+                <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-700/80 p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOccMode('TIMETABLE');
+                      setSeedOffset(0);
+                    }}
+                    className={`px-2.5 py-0.5 rounded-md font-semibold transition whitespace-nowrap ${
+                      effectiveOccMode === 'TIMETABLE'
+                        ? 'bg-[#006564] text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t.occ.modeTimetable}
+                    {effectiveOccMode === 'TIMETABLE' && totalMatchingSlots > 0 && (
+                      <span className="ml-1 font-mono text-[10px] opacity-80">
+                        ({totalMatchingSlots})
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOccMode('DYNAMIC');
+                      setSeedOffset(0);
+                    }}
+                    className={`px-2.5 py-0.5 rounded-md font-semibold transition whitespace-nowrap ${
+                      effectiveOccMode === 'DYNAMIC'
+                        ? 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t.occ.modeDynamic}
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -1024,64 +1095,110 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               })}
             </div>
 
-            {/* Row B2: 4-Level Destination Tier Diversity Filter */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-400 mr-1">{t.occ.destTierLabel}:</span>
-              {OCC_DESTINATION_TIERS.map((tierOpt) => {
-                const active = destinationTier === tierOpt.id;
-                return (
-                  <button
-                    key={tierOpt.id}
-                    type="button"
-                    onClick={() => {
-                      setDestinationTier(tierOpt.id);
-                      setRecentBatches([]);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] transition whitespace-nowrap ${
-                      active
-                        ? tierOpt.id === 'HIDDEN_GEM'
-                          ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/50'
-                          : 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50'
-                        : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
-                    }`}
-                  >
-                    {isZh ? tierOpt.labelZh : tierOpt.labelEn}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Row B2: Destination Tier (Dynamic mode) OR PAX/Cargo Category (Timetable mode) */}
+            {effectiveOccMode === 'DYNAMIC' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-slate-400 mr-1">{t.occ.destTierLabel}:</span>
+                {OCC_DESTINATION_TIERS.map((tierOpt) => {
+                  const active = destinationTier === tierOpt.id;
+                  return (
+                    <button
+                      key={tierOpt.id}
+                      type="button"
+                      onClick={() => {
+                        setDestinationTier(tierOpt.id);
+                        setRecentBatches([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] transition whitespace-nowrap ${
+                        active
+                          ? tierOpt.id === 'HIDDEN_GEM'
+                            ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/50'
+                            : 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/50'
+                          : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border border-slate-800'
+                      }`}
+                    >
+                      {isZh ? tierOpt.labelZh : tierOpt.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+                <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-800 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: 'ALL', label: t.fleet.categoryAll },
+                      { id: 'PAX', label: t.fleet.categoryPax },
+                      { id: 'CARGO', label: t.fleet.categoryCargo },
+                    ] as { id: OccBiddingCategoryFilter; label: string }[]
+                  ).map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setBiddingCategory(cat.id);
+                        setSeedOffset(0);
+                      }}
+                      className={`px-2.5 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                        biddingCategory === cat.id
+                          ? cat.id === 'CARGO'
+                            ? 'bg-amber-500/20 text-amber-300'
+                            : 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
 
-            {/* Row C: Source + Duty Mode */}
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
-              <select
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value as RouteSourceFilter)}
-                className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-              >
-                <option value="ALL">{t.occ.sourceAll}</option>
-                <option value="CATALOG">{t.occ.sourceCatalog}</option>
-                <option value="TYPE_A">{t.occ.sourceTypeA}</option>
-                <option value="TYPE_B">{t.occ.sourceTypeB}</option>
-              </select>
+                <select
+                  value={dutyFilter}
+                  onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
+                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+                >
+                  <option value="SMART">{t.occ.dutySmart}</option>
+                  <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
+                  <option value="DH_PIC">{t.occ.dutyDhPic}</option>
+                  <option value="PIC_DH">{t.occ.dutyPicDh}</option>
+                  <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
+                </select>
+              </div>
+            )}
 
-              <select
-                value={dutyFilter}
-                onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
-                className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-              >
-                <option value="SMART">{t.occ.dutySmart}</option>
-                <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
-                <option value="DH_PIC">{t.occ.dutyDhPic}</option>
-                <option value="PIC_DH">{t.occ.dutyPicDh}</option>
-                <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
-              </select>
-            </div>
+            {/* Row C: Source + Duty Mode (Dynamic Mode Only) */}
+            {effectiveOccMode === 'DYNAMIC' && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value as RouteSourceFilter)}
+                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+                >
+                  <option value="ALL">{t.occ.sourceAll}</option>
+                  <option value="CATALOG">{t.occ.sourceCatalog}</option>
+                  <option value="TYPE_A">{t.occ.sourceTypeA}</option>
+                  <option value="TYPE_B">{t.occ.sourceTypeB}</option>
+                </select>
+
+                <select
+                  value={dutyFilter}
+                  onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
+                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+                >
+                  <option value="SMART">{t.occ.dutySmart}</option>
+                  <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
+                  <option value="DH_PIC">{t.occ.dutyDhPic}</option>
+                  <option value="PIC_DH">{t.occ.dutyPicDh}</option>
+                  <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
+                </select>
+              </div>
+            )}
           </div>
 
           {/* 4. Mission Proposal Cards (Default Compact + Progressive Disclosure Details) */}
           {proposals.length === 0 ? (
             <div className="rounded-xl bg-[#111827] border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
-              {t.occ.noProposals}
+              {effectiveOccMode === 'TIMETABLE' ? t.occ.timetableEmpty : t.occ.noProposals}
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -1122,13 +1239,25 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                   profile.homeBase || 'VHHH'
                 );
 
-                // Pick ONE concise primary pill (prioritize special mission source over generic tier)
-                const primaryPill =
-                  p.source === 'OUTSTATION_RETURN' ||
-                  p.source === 'FIFTH_FREEDOM' ||
-                  p.source === 'STRANDED'
-                    ? { label: srcBadge.label, cls: srcBadge.cls, title: tierBadge.tooltip }
-                    : { label: tierBadge.label, cls: tierBadge.cls, title: tierBadge.tooltip };
+                // Pick ONE concise primary pill (Timetable readiness badge in TIMETABLE mode, else mission source/tier)
+                const primaryPill = p.readinessKind
+                  ? {
+                      label: isZh
+                        ? p.readinessLabelZh || tierBadge.label
+                        : p.readinessLabelEn || tierBadge.label,
+                      cls:
+                        p.readinessKind === 'READY_NOW'
+                          ? 'bg-emerald-500/18 text-emerald-200 border-emerald-500/45'
+                          : p.readinessKind === 'AI_INBOUND_HANDOVER'
+                          ? 'bg-sky-500/18 text-sky-200 border-sky-400/45'
+                          : 'bg-violet-500/18 text-violet-200 border-violet-400/45',
+                      title: tierBadge.tooltip,
+                    }
+                  : p.source === 'OUTSTATION_RETURN' ||
+                    p.source === 'FIFTH_FREEDOM' ||
+                    p.source === 'STRANDED'
+                  ? { label: srcBadge.label, cls: srcBadge.cls, title: tierBadge.tooltip }
+                  : { label: tierBadge.label, cls: tierBadge.cls, title: tierBadge.tooltip };
 
                 const simbriefRes = buildSimbriefDispatchUrl({
                   airlineIcao: profile.airlineIcao || 'CPA',
@@ -1230,6 +1359,11 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                           </span>
                           <span className="text-slate-300 whitespace-nowrap">
                             ETD <strong className="text-white">{outEtdFmt.utc}</strong>
+                            {p.prevLegSummary && (
+                              <span className="text-sky-300/90 ml-1.5">
+                                · {t.occ.handoverFromPrefix} {p.prevLegSummary}
+                              </span>
+                            )}
                           </span>
                         </div>
 
@@ -1466,7 +1600,9 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition whitespace-nowrap"
                       >
                         <Send className="w-3.5 h-3.5 shrink-0" />
-                        <span>{t.occ.acceptDispatchBtn}</span>
+                        <span>
+                          {p.scheduledSlotId ? t.occ.claimSlotBtn : t.occ.acceptDispatchBtn}
+                        </span>
                       </button>
                       <a
                         href={simbriefRes.url}

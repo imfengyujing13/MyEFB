@@ -4,6 +4,47 @@
 
 ---
 
+## [P18.2 时刻表驱动 AI 机队托管、FIDS 离到港大屏、未来班次预约接班与机身续飞联动完成] 2026-12-24 11:28 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P18_2_ai_timetable_hosting_and_crew_bidding.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-016`。
+     - 在 `DispatchTask`（`app/src/types/efb.ts`）新增纯可选字段 `scheduledSlotId?: string`、`scheduledInboundSlotId?: string`、`plannedHandoverNote?: string`（**零 Supabase 表结构变动、向后无损兼容、绝不向 `Logbook` 写入 AI 假记录**）。
+  2. **时刻表优先的确定性 AI 托管引擎（新建 `app/src/utils/scheduleTimetableEngine.ts` 并合流至 `livingFleetEngine.ts`）**：
+     - 滚动计算窗口 `[simNowMs - 48h, simNowMs + 72h]`，配备分钟级 LRU 键控缓存（181 机冷算仅 **2.97ms**、缓存命中 **0.01ms**）。
+     - **100% 内置航线覆盖零污染**：优先纳入用户 `routes`；`CAREER` 模式下自动补齐航司内置核心航线（即便用户清空 `routes = []` 仍达 **36/36 = 100%** 7 天覆盖，且绝不写入用户 `routes` 或云端），并为全货机补充 14 座全球工业/货运枢纽 `TIER4_CARGO`（`CX0xx`）干线池；`FREELANCE` 围绕用户当前枢纽优雅降级。
+     - **基地波次、定检备机与用户权威**：按基地当地时间生成短途早午晚、中程日/夜、远程深夜主波+日间波与货机独立波次；每周确定性轮换预留 **6.6%（12/181）** 周期定检备机（`readyReason: 'MAINT'`，保留 4 态互斥总数 === `181` 且允许机长手动接管）；严格遵守单机零重叠、客货隔离、`B773` 区域包线（`<= 450m`）与落地 `2.5h` 冷却防瞬移；为每架飞机追加 `upcomingFlights`（未来 24–48h 的 2–4 段含前序交接摘要）。
+     - **预约接班锁双向闭环**：未归档任务引用 `scheduledSlotId` 时，时刻表与 FIDS 强制标为 `USER_CLAIMED / USER_OPERATING`，AI 自动让位；取消预约后无缝释放回 AI 托管。
+  3. **OCC 双模式「班表接班 | 动态定制」与并发任务安全队列（`occScheduler.ts` & `OccDispatchModal.tsx` & `DispatchView.tsx` & `App.tsx`）**：
+     - `OccDispatchModal` 顶栏新增 **`班表接班`** | **`动态定制`** 切换（`livingFleetEnabled` 开启时默认 `班表接班`，关闭时自动回退 `动态定制`）。
+     - `generateTimetableBiddingMissions` 抽取未来 `0–48h` 未认领班次，结合机长位置（含外站模式）、资质分部（`PAX/CARGO/ALL` + `typeRatings`）、6 档时长、区域与客/货筛选，按 **`即时可飞`** / **`AI 抵港接班`** / **`Xh 后起飞`** 均衡推荐 4–6 班，延续原则 16 紧凑折叠卡布局；点击 **`接班签派`** 自动锁单。
+     - 核验并升级并发任务展示：执飞 `OUTBOUND / INBOUND / TURNAROUND` 时预约未来班次绝不覆盖活跃主卡，在 `DispatchView` 看板下方清晰独立展示 **`待执行预约队列`**（含 `预约锁` 徽标、交接摘要与 1 键 **`取消预约`** 释放锁）。
+  4. **新建基地「离到港大屏 / FIDS」（新建 `app/src/components/FidsBoardModal.tsx`）**：
+     - 在 `DispatchView` 顶栏 `OCC 排班` 旁新增紧凑 **`离到港` / `FIDS`** 按钮（关闭 `航司生态` 时自动隐藏，保持底部严格 4 Tab）。
+     - 支持基地/当前外站/任意 4 字码 ICAO 切换、**`离港 DEP` | `到港 ARR`**、`6h / 24h`、`全部 / 客机 / 货机` 与实时搜索；桌面 `1440px` 为等宽航空表格，iPhone `390px` 为双行零重叠航显卡片；支持点击离港 **`接班`**、到港 **`约下程`** 及点击注册号直达 `AircraftDetailModal`。
+  5. **「机身档案」后续班表直约（`AircraftDetailModal.tsx`）与 `FleetView.tsx` 维护微标**：
+     - `AircraftDetailModal` 在 2D 实时态势地图与历史时间轴间新增 **`后续班表（未来 24–48h）`**，支持直接点击 **`接班`** 预约该机未来航班。
+     - `FleetView` 在 `IDLE_READY` 中柔和展示 **`维护`（`MAINT`）** 子标与 `含维护 12` 摘要，保持 4 态互斥总和严格等于 `181`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：活跃执飞主卡始终锁定首屏顶部，预约队列分离在下方；预约锁/释放锁实时联动时刻表、FIDS、机身档案与云端同步。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：FIDS 在 390px 自动切换双行紧凑卡片、零横向溢出；OCC 班表接班卡默认折叠，完整时刻与配机详情按需展开；`取消预约` 与活跃飞行互不干扰。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：FIDS 与 OCC 班表全量基于全局 `Sim Clock`，所有徽章与时间带 `whitespace-nowrap`，严格双语无混拼。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：AI 班次绝不入 `Logbook`，全时刻表 640 班与 3,864 条 AI 航段 0 黑名单冲突、100% 奇偶及货机 `CX0xx` 合规。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 核验全站 18 个组件 0 `<select>` 压图标、45 个源码文件 0 旧冗余文案、`UTC+0` 严控。
+- **新增/修改文件列表**：
+  - `docs/prompts/P18_2_ai_timetable_hosting_and_crew_bidding.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/scheduleTimetableEngine.ts`, `app/src/components/FidsBoardModal.tsx`
+  - `app/src/types/efb.ts`, `app/src/utils/livingFleetEngine.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/OccDispatchModal.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/AircraftDetailModal.tsx`, `app/src/components/FleetView.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p18_2.mjs` 全部核心证明通过（36/36=100% 内置航线周覆盖含空 `routes=[]`、181 机零重叠与 12/181=6.6% `MAINT`、640 班 `B773` 区域/`CX0xx` 货运零冲突、活跃 `OUTBOUND` + `+14h` 预约锁双向闭环、OCC 三类就绪度/货机/机型签注/外站 `RJAA` 接班、FIDS `VHHH` 24h DEP=68/ARR=67 严序且冷算 2.97ms / 缓存 0.01ms）。
+  - 全量回归测试 `verify_p18_1.mjs`、`verify_p17.mjs`、`verify_p16_1.mjs`、`verify_p16.mjs` 100% 通过；`npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.30s）；`git grep --cached` 确认零凭据泄露。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接验收 OCC `班表接班`、首页 `离到港 FIDS` 大屏、机身档案 `后续班表` 直约以及执飞中并发预约未来航班体验。
+
+---
+
 ## [P18.1 国泰主线 181 架完整机队、B773/B744F 统一货机引擎与大机队 UI 性能分级完成] 2026-12-24 11:05 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

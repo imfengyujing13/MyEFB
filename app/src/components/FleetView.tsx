@@ -621,8 +621,13 @@ export const FleetView: React.FC<FleetViewProps> = ({
                   </div>
                 </button>
               </div>
-              <div className="mt-2 text-[11px] text-slate-500 truncate">
-                {t.fleet.livingFleetActiveHint}
+              <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span className="truncate">{t.fleet.livingFleetActiveHint}</span>
+                {livingFleet.maintenanceCount > 0 && (
+                  <span className="font-mono text-[10px] text-amber-300/90 whitespace-nowrap shrink-0">
+                    {t.fleet.maintCountNote} {livingFleet.maintenanceCount}
+                  </span>
+                )}
               </div>
             </>
           ) : (
@@ -932,12 +937,21 @@ export const FleetView: React.FC<FleetViewProps> = ({
                     </div>
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${badge.badgeClass}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${badge.dotClass}`} />
-                    <span>{badge.label}</span>
-                  </span>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap ${badge.badgeClass}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${badge.dotClass}`} />
+                      <span>{badge.label}</span>
+                    </span>
+                    {livingEnabled &&
+                      snap?.liveState === 'IDLE_READY' &&
+                      snap.readyReason === 'MAINT' && (
+                        <span className="px-1.5 py-0.2 rounded border bg-amber-500/12 text-amber-300 border-amber-500/35 text-[9px] font-semibold whitespace-nowrap">
+                          {t.fleet.maintSubBadge}
+                        </span>
+                      )}
+                  </div>
                 </div>
 
                 {/* 2. Middle Dynamic Body: AI Airborne Progress OR Parked + 1-Line Handover Summary */}

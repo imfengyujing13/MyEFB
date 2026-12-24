@@ -27,6 +27,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
+  Tv,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
@@ -78,6 +79,7 @@ interface DispatchViewProps {
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
   onOpenOccModal: () => void;
+  onOpenFidsModal?: () => void;
   onScheduleReturnLeg: (completedTask: DispatchTask) => void;
   onGoToRoutes: () => void;
   onSaveSimbriefUsername: (username: string) => void;
@@ -1021,12 +1023,17 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 
         {task.status === 'SCHEDULED' && activeLeg && (
           <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0B0F19] rounded-xl p-3.5 border border-slate-800">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2.5 font-mono text-base sm:text-lg font-bold text-white whitespace-nowrap">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-base sm:text-lg font-bold text-white whitespace-nowrap">
                 <span className="text-[#38BDF8]">{activeLeg.flightNo}</span>
                 <span>{activeLeg.depIcao}</span>
                 <ArrowRight className="w-4 h-4 text-slate-500" />
                 <span>{activeLeg.arrIcao}</span>
+                {task.scheduledSlotId && (
+                  <span className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/45 font-sans text-[10px] font-semibold text-violet-200 whitespace-nowrap">
+                    {t.dispatch.claimedSlotBadge}
+                  </span>
+                )}
               </div>
               <div className="font-mono text-xs text-slate-400">
                 <span className="whitespace-nowrap">
@@ -1039,38 +1046,55 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   customAirports={customAirports}
                 />
               </div>
+              {task.plannedHandoverNote && (
+                <div className="text-[11px] text-sky-300/90 font-mono truncate">
+                  {task.plannedHandoverNote}
+                </div>
+              )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (isSingleInbound) {
-                  onDepartInbound(
-                    task.id,
-                    activeClockIso,
-                    routeStr,
-                    airac,
-                    remarks,
-                    legAircraftReg,
-                    crewRole
-                  );
-                } else {
-                  onDepartOutbound(
-                    task.id,
-                    activeClockIso,
-                    routeStr,
-                    airac,
-                    remarks,
-                    crewRole,
-                    legAircraftReg
-                  );
-                }
-              }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition whitespace-nowrap"
-            >
-              <PlaneTakeoff className="w-4 h-4" />
-              <span>{isZh ? '按当前时钟推出起飞' : 'Depart Now'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {task.scheduledSlotId && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteTask(task.id)}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800/90 hover:bg-rose-500/20 border border-slate-700 hover:border-rose-500/45 text-xs font-medium text-slate-300 hover:text-rose-200 transition whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{t.dispatch.cancelClaimBtn}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSingleInbound) {
+                    onDepartInbound(
+                      task.id,
+                      activeClockIso,
+                      routeStr,
+                      airac,
+                      remarks,
+                      legAircraftReg,
+                      crewRole
+                    );
+                  } else {
+                    onDepartOutbound(
+                      task.id,
+                      activeClockIso,
+                      routeStr,
+                      airac,
+                      remarks,
+                      crewRole,
+                      legAircraftReg
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/40 text-xs font-semibold text-white transition whitespace-nowrap"
+              >
+                <PlaneTakeoff className="w-4 h-4" />
+                <span>{isZh ? '按当前时钟推出起飞' : 'Depart Now'}</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -2252,6 +2276,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   customAirports,
   onOpenNewDispatch,
   onOpenOccModal,
+  onOpenFidsModal,
   onScheduleReturnLeg,
   onGoToRoutes,
   onSaveSimbriefUsername,
@@ -2277,13 +2302,25 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
 
   const activeTasks = dispatches.filter((d) => d.status !== 'COMPLETED');
   const completedTasks = dispatches.filter((d) => d.status === 'COMPLETED');
+  const operatingTasks = activeTasks.filter(
+    (d) => d.status === 'OUTBOUND' || d.status === 'INBOUND' || d.status === 'TURNAROUND'
+  );
+  const scheduledQueueTasks = activeTasks
+    .filter((d) => d.status === 'SCHEDULED')
+    .sort((a, b) => {
+      const aEtd = new Date(a.outbound?.etdUtc || a.inbound?.etdUtc || a.createdAtUtc).getTime();
+      const bEtd = new Date(b.outbound?.etdUtc || b.inbound?.etdUtc || b.createdAtUtc).getTime();
+      return aEtd - bEtd;
+    });
   const turnaroundCount = activeTasks.filter((d) => d.status === 'TURNAROUND').length;
   const airborneCount = activeTasks.filter(
     (d) => d.status === 'OUTBOUND' || d.status === 'INBOUND'
   ).length;
-  const scheduledCount = activeTasks.filter((d) => d.status === 'SCHEDULED').length;
+  const scheduledCount = scheduledQueueTasks.length;
+  const livingEnabled = profile.livingFleetEnabled !== false;
 
-  const displayedTasks = filterMode === 'ACTIVE' ? activeTasks : completedTasks;
+  const displayedTasks =
+    filterMode === 'ACTIVE' ? [...operatingTasks, ...scheduledQueueTasks] : completedTasks;
   const ftlOverview = React.useMemo(
     () => computeFtlSummary(logs, fleet, dispatches, profile, 'STRICT', routes),
     [logs, fleet, dispatches, profile, routes]
@@ -2336,14 +2373,23 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
           </button>
           <button
             onClick={onOpenOccModal}
-            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/50 text-xs font-semibold text-[#38BDF8] shadow-lg shadow-[#38BDF8]/10 transition"
+            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/50 text-xs font-semibold text-[#38BDF8] shadow-lg shadow-[#38BDF8]/10 transition whitespace-nowrap"
           >
             <Briefcase className="w-4 h-4" />
             <span>{t.dispatch.occMissionsBtn}</span>
           </button>
+          {livingEnabled && onOpenFidsModal && (
+            <button
+              onClick={onOpenFidsModal}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 transition whitespace-nowrap"
+            >
+              <Tv className="w-4 h-4 text-[#38BDF8]" />
+              <span>{t.dispatch.fidsBtn}</span>
+            </button>
+          )}
           <button
             onClick={onOpenNewDispatch}
-            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition"
+            className="flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/30 text-xs font-semibold text-white shadow-lg shadow-[#006564]/25 transition whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>{t.dispatch.newDispatch}</span>
@@ -2459,29 +2505,89 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {displayedTasks.map((task, idx) => (
-            <DispatchTaskCard
-              key={task.id}
-              task={task}
-              isHero={idx === 0}
-              profile={profile}
-              fleet={fleet}
-              routes={routes}
-              estMinutes={getEstMinutes(task)}
-              customAirports={customAirports}
-              onSaveSimbriefUsername={onSaveSimbriefUsername}
-              onScheduleReturnLeg={onScheduleReturnLeg}
-              onDepartOutbound={onDepartOutbound}
-              onLandOutbound={onLandOutbound}
-              onUpdateActiveLeg={onUpdateActiveLeg}
-              onUpdateTurnaround={onUpdateTurnaround}
-              onDepartInbound={onDepartInbound}
-              onLandInbound={onLandInbound}
-              onRevertStep={onRevertStep}
-              onTerminateAtOutstation={onTerminateAtOutstation}
-              onDeleteTask={onDeleteTask}
-            />
-          ))}
+          {filterMode === 'ACTIVE' && operatingTasks.length > 0 && scheduledQueueTasks.length > 0 ? (
+            <>
+              {operatingTasks.map((task, idx) => (
+                <DispatchTaskCard
+                  key={task.id}
+                  task={task}
+                  isHero={idx === 0}
+                  profile={profile}
+                  fleet={fleet}
+                  routes={routes}
+                  estMinutes={getEstMinutes(task)}
+                  customAirports={customAirports}
+                  onSaveSimbriefUsername={onSaveSimbriefUsername}
+                  onScheduleReturnLeg={onScheduleReturnLeg}
+                  onDepartOutbound={onDepartOutbound}
+                  onLandOutbound={onLandOutbound}
+                  onUpdateActiveLeg={onUpdateActiveLeg}
+                  onUpdateTurnaround={onUpdateTurnaround}
+                  onDepartInbound={onDepartInbound}
+                  onLandInbound={onLandInbound}
+                  onRevertStep={onRevertStep}
+                  onTerminateAtOutstation={onTerminateAtOutstation}
+                  onDeleteTask={onDeleteTask}
+                />
+              ))}
+
+              <div className="pt-2 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-300 px-1">
+                  <span className="w-2 h-2 rounded-full bg-violet-400" />
+                  <span>
+                    {t.dispatch.scheduledQueueTitle} ({scheduledQueueTasks.length})
+                  </span>
+                </div>
+                {scheduledQueueTasks.map((task) => (
+                  <DispatchTaskCard
+                    key={task.id}
+                    task={task}
+                    isHero={false}
+                    profile={profile}
+                    fleet={fleet}
+                    routes={routes}
+                    estMinutes={getEstMinutes(task)}
+                    customAirports={customAirports}
+                    onSaveSimbriefUsername={onSaveSimbriefUsername}
+                    onScheduleReturnLeg={onScheduleReturnLeg}
+                    onDepartOutbound={onDepartOutbound}
+                    onLandOutbound={onLandOutbound}
+                    onUpdateActiveLeg={onUpdateActiveLeg}
+                    onUpdateTurnaround={onUpdateTurnaround}
+                    onDepartInbound={onDepartInbound}
+                    onLandInbound={onLandInbound}
+                    onRevertStep={onRevertStep}
+                    onTerminateAtOutstation={onTerminateAtOutstation}
+                    onDeleteTask={onDeleteTask}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            displayedTasks.map((task, idx) => (
+              <DispatchTaskCard
+                key={task.id}
+                task={task}
+                isHero={idx === 0}
+                profile={profile}
+                fleet={fleet}
+                routes={routes}
+                estMinutes={getEstMinutes(task)}
+                customAirports={customAirports}
+                onSaveSimbriefUsername={onSaveSimbriefUsername}
+                onScheduleReturnLeg={onScheduleReturnLeg}
+                onDepartOutbound={onDepartOutbound}
+                onLandOutbound={onLandOutbound}
+                onUpdateActiveLeg={onUpdateActiveLeg}
+                onUpdateTurnaround={onUpdateTurnaround}
+                onDepartInbound={onDepartInbound}
+                onLandInbound={onLandInbound}
+                onRevertStep={onRevertStep}
+                onTerminateAtOutstation={onTerminateAtOutstation}
+                onDeleteTask={onDeleteTask}
+              />
+            ))
+          )}
         </div>
       )}
 
