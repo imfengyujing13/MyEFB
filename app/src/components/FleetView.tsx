@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { Aircraft, AirportMeta, DispatchTask, PilotProfile } from '../types/efb';
+import { isCargoAircraftType } from '../utils/aircraftSpecs';
 import {
   AircraftOpStatus,
   getAircraftOperationalStatus,
@@ -52,14 +53,19 @@ const PRESET_TYPES: { code: string; name: string }[] = [
   { code: 'A35K', name: 'Airbus A350-1000' },
   { code: 'A359', name: 'Airbus A350-900' },
   { code: 'B77W', name: 'Boeing 777-300ER' },
+  { code: 'B773', name: 'Boeing 777-300' },
+  { code: 'A333', name: 'Airbus A330-300' },
+  { code: 'A21N', name: 'Airbus A321neo' },
+  { code: 'B748F', name: 'Boeing 747-8F Freighter' },
+  { code: 'B744F', name: 'Boeing 747-400ERF Freighter' },
   { code: 'B789', name: 'Boeing 787-9 Dreamliner' },
   { code: 'B78X', name: 'Boeing 787-10 Dreamliner' },
-  { code: 'B748F', name: 'Boeing 747-8F Freighter' },
   { code: 'A388', name: 'Airbus A380-800' },
-  { code: 'A21N', name: 'Airbus A321neo' },
-  { code: 'A333', name: 'Airbus A330-300' },
   { code: 'C919', name: 'COMAC C919' },
 ];
+
+type FleetCategoryFilter = 'ALL' | 'PAX' | 'CARGO';
+const FLEET_PAGE_SIZE = 30;
 
 type FleetSortMode =
   | 'RECENT_HANDOVER'
@@ -99,12 +105,14 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const homeBase = profile.homeBase || 'VHHH';
   const livingEnabled = profile.livingFleetEnabled !== false;
 
+  const [categoryFilter, setCategoryFilter] = useState<FleetCategoryFilter>('ALL');
   const [selectedAirline, setSelectedAirline] = useState<string>('ALL');
   const [selectedType, setSelectedType] = useState<string>('ALL');
   const [liveFilter, setLiveFilter] = useState<LiveFilterMode>('ALL');
   const [staticFilter, setStaticFilter] = useState<StaticFilterMode>('ALL');
   const [sortBy, setSortBy] = useState<FleetSortMode>('RECENT_HANDOVER');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [visibleCount, setVisibleCount] = useState<number>(FLEET_PAGE_SIZE);
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [repositionTarget, setRepositionTarget] = useState<Aircraft | null>(null);
   const [takeoverTarget, setTakeoverTarget] = useState<{
@@ -157,6 +165,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const {
     totalMinutes,
     totalCycles,
+    paxCount,
+    cargoCount,
     airlineCounts,
     typeCounts,
     topTypeDistribution,
@@ -164,6 +174,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
   } = useMemo(() => {
     let mins = 0;
     let cycs = 0;
+    let pax = 0;
+    let cargo = 0;
     const airlines: Record<string, number> = {};
     const types: Record<string, number> = {};
     const typeMinutesMap: Record<string, { type: string; count: number; minutes: number }> = {};
@@ -171,6 +183,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
     for (const { ac, airline } of enrichedFleet) {
       mins += ac.totalMinutes;
       cycs += ac.totalCycles;
+      if (isCargoAircraftType(ac.type)) {
+        cargo += 1;
+      } else {
+        pax += 1;
+      }
       airlines[airline] = (airlines[airline] || 0) + 1;
       types[ac.type] = (types[ac.type] || 0) + 1;
 
@@ -181,7 +198,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
       typeMinutesMap[ac.type].minutes += ac.totalMinutes;
     }
 
-    const sortedTypes = Object.values(typeMinutesMap)
+    const allTypeItems = Object.values(typeMinutesMap);
+    const activeTypeItems = mins > 0 ? allTypeItems.filter((item) => item.minutes > 0) : allTypeItems;
+    const sortedTypes = activeTypeItems
       .sort((a, b) => b.minutes - a.minutes || b.count - a.count)
       .slice(0, 4);
 
@@ -193,12 +212,27 @@ export const FleetView: React.FC<FleetViewProps> = ({
     return {
       totalMinutes: mins,
       totalCycles: cycs,
+      paxCount: pax,
+      cargoCount: cargo,
       airlineCounts: airlines,
       typeCounts: types,
       topTypeDistribution: sortedTypes,
       leaderboard: topBoard,
     };
   }, [enrichedFleet]);
+
+  useEffect(() => {
+    setVisibleCount(FLEET_PAGE_SIZE);
+  }, [
+    categoryFilter,
+    selectedAirline,
+    selectedType,
+    liveFilter,
+    staticFilter,
+    sortBy,
+    searchQuery,
+    livingEnabled,
+  ]);
 
   const airlineList = useMemo(() => Object.keys(airlineCounts).sort(), [airlineCounts]);
   const typeList = useMemo(() => Object.keys(typeCounts).sort(), [typeCounts]);
@@ -207,6 +241,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
     const q = searchQuery.trim().toUpperCase();
     return enrichedFleet
       .filter(({ ac, airline, opStatus, snap }) => {
+        if (categoryFilter === 'PAX' && isCargoAircraftType(ac.type)) return false;
+        if (categoryFilter === 'CARGO' && !isCargoAircraftType(ac.type)) return false;
         if (selectedAirline !== 'ALL' && airline !== selectedAirline) return false;
         if (selectedType !== 'ALL' && ac.type !== selectedType) return false;
         if (livingEnabled) {
@@ -265,6 +301,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
       });
   }, [
     enrichedFleet,
+    categoryFilter,
     selectedAirline,
     selectedType,
     livingEnabled,
@@ -273,6 +310,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
     sortBy,
     searchQuery,
   ]);
+
+  const visibleFleet = useMemo(
+    () => filteredFleet.slice(0, visibleCount),
+    [filteredFleet, visibleCount]
+  );
 
   const handleCreateAircraft = (e: React.FormEvent) => {
     e.preventDefault();
@@ -661,8 +703,34 @@ export const FleetView: React.FC<FleetViewProps> = ({
 
       {/* Multi-Dimensional Filter, Sort & Search Bar */}
       <div className="rounded-2xl bg-[#111827] border border-slate-800 p-3.5 space-y-2.5">
-        {/* Row 1: Mutually-Exclusive Operational Status Pills */}
+        {/* Row 1: PAX/Cargo Category Pills + Mutually-Exclusive Operational Status Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* PAX / Cargo Category Filter */}
+          <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-800 p-0.5 mr-1">
+            {(
+              [
+                { id: 'ALL', label: `${t.fleet.categoryAll} (${fleet.length})` },
+                { id: 'PAX', label: `${t.fleet.categoryPax} (${paxCount})` },
+                { id: 'CARGO', label: `${t.fleet.categoryCargo} (${cargoCount})` },
+              ] as { id: FleetCategoryFilter; label: string }[]
+            ).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setCategoryFilter(cat.id)}
+                className={`px-2 py-0.5 rounded-md text-xs font-medium transition whitespace-nowrap ${
+                  categoryFilter === cat.id
+                    ? cat.id === 'CARGO'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
+                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
           {livingEnabled
             ? (
                 [
@@ -800,9 +868,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
         </div>
       </div>
 
-      {/* Dual-Track Aircraft Cards Grid */}
+      {/* Dual-Track Aircraft Cards Grid (Paginated 30/batch for smooth 181+ fleet rendering) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-        {filteredFleet.map(({ ac, airline, opStatus, snap }) => {
+        {visibleFleet.map(({ ac, airline, opStatus, snap }) => {
           const badge =
             livingEnabled && snap
               ? liveStateBadge(snap.liveState)
@@ -1025,6 +1093,26 @@ export const FleetView: React.FC<FleetViewProps> = ({
           );
         })}
       </div>
+
+      {/* Pagination Footer (Load More + Showing X / Y) */}
+      {filteredFleet.length > FLEET_PAGE_SIZE && (
+        <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+          <span className="text-xs font-mono text-slate-400">
+            {t.fleet.showingCount} {visibleFleet.length} / {filteredFleet.length}{' '}
+            {t.hubModal.aircraftCountUnit}
+          </span>
+          {visibleFleet.length < filteredFleet.length && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((prev) => prev + FLEET_PAGE_SIZE)}
+              className="px-4 py-2 rounded-xl bg-[#111827] hover:bg-slate-800 border border-slate-700 hover:border-[#38BDF8]/50 text-xs font-semibold text-[#38BDF8] transition"
+            >
+              {t.fleet.loadMoreBtn} (+
+              {Math.min(FLEET_PAGE_SIZE, filteredFleet.length - visibleFleet.length)})
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Lightweight Takeover Confirmation Modal (when taking over an AI airborne/turnaround jet) */}
       {takeoverTarget && (

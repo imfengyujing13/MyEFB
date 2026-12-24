@@ -1,4 +1,5 @@
 import { FlightNumberTier, RoutePair } from '../types/efb';
+import { isCargoAircraftType } from './aircraftSpecs';
 
 export type { FlightNumberTier };
 
@@ -891,7 +892,7 @@ export interface ClassifyTierParams {
 export function classifyFlightNumberTier(params: ClassifyTierParams): FlightNumberTier {
   const dest = (params.destIcao || '').trim().toUpperCase();
   const acType = (params.aircraftType || '').trim().toUpperCase();
-  const isFreighter = acType.endsWith('F') && acType !== 'A35F_NONE';
+  const isFreighter = isCargoAircraftType(acType);
 
   // 1. Tier 4: Cargo / Freighter always takes precedence
   if (

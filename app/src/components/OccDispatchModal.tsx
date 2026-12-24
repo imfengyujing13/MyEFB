@@ -32,6 +32,7 @@ import {
   RoutePair,
   SimbriefUnits,
 } from '../types/efb';
+import { getAircraftMaxEteMinutes, isCargoAircraftType } from '../utils/aircraftSpecs';
 import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
 import {
   buildDispatchFromOccProposal,
@@ -218,6 +219,97 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       return a.registration.localeCompare(b.registration);
     });
   }, [fleet, profile, ignoreQualification, livingFleet]);
+
+  const getTailGroupsForProposal = (
+    p: OccMissionProposal,
+    effectiveReg: string
+  ): { readyTails: Aircraft[]; takeoverTails: Aircraft[] } => {
+    const dep = p.originIcao.toUpperCase();
+    const recType = p.recommendedAircraftType.toUpperCase();
+    const effRegUpper = effectiveReg.toUpperCase();
+
+    const rangeMatch = selectableFleet.filter(
+      (ac) => getAircraftMaxEteMinutes(ac.type) >= p.eteMinutes
+    );
+    const cargoFiltered = rangeMatch.filter((ac) =>
+      p.isCargo ? isCargoAircraftType(ac.type) : !isCargoAircraftType(ac.type)
+    );
+    const basePool =
+      cargoFiltered.length > 0
+        ? cargoFiltered
+        : rangeMatch.length > 0
+        ? rangeMatch
+        : selectableFleet;
+
+    const sortCandidate = (list: Aircraft[]) =>
+      [...list].sort((a, b) => {
+        const aEff = a.registration.toUpperCase() === effRegUpper ? 0 : 1;
+        const bEff = b.registration.toUpperCase() === effRegUpper ? 0 : 1;
+        if (aEff !== bEff) return aEff - bEff;
+        const sa = livingFleet?.byRegistration[a.registration.toUpperCase()];
+        const sb = livingFleet?.byRegistration[b.registration.toUpperCase()];
+        const aAtDep = (sa?.currentAirportIcao || a.currentLocation).toUpperCase() === dep ? 0 : 1;
+        const bAtDep = (sb?.currentAirportIcao || b.currentLocation).toUpperCase() === dep ? 0 : 1;
+        if (aAtDep !== bAtDep) return aAtDep - bAtDep;
+        const aType = a.type.toUpperCase() === recType ? 0 : 1;
+        const bType = b.type.toUpperCase() === recType ? 0 : 1;
+        if (aType !== bType) return aType - bType;
+        if (a.type !== b.type) return a.type.localeCompare(b.type);
+        return a.registration.localeCompare(b.registration);
+      });
+
+    const readyAll: Aircraft[] = [];
+    const takeoverAll: Aircraft[] = [];
+    for (const ac of basePool) {
+      const snap = livingFleet?.byRegistration[ac.registration.toUpperCase()];
+      if (!snap || snap.liveState === 'IDLE_READY') {
+        readyAll.push(ac);
+      } else {
+        takeoverAll.push(ac);
+      }
+    }
+
+    const readyTails = sortCandidate(readyAll).slice(0, 20);
+    const takeoverTails = sortCandidate(takeoverAll).slice(0, 10);
+
+    // Always ensure effectiveReg is included so the <select> never loses its selected value
+    const hasEffective =
+      readyTails.some((a) => a.registration.toUpperCase() === effRegUpper) ||
+      takeoverTails.some((a) => a.registration.toUpperCase() === effRegUpper);
+    if (!hasEffective) {
+      const effAc = fleet.find((a) => a.registration.toUpperCase() === effRegUpper);
+      if (effAc) {
+        const snap = livingFleet?.byRegistration[effRegUpper];
+        if (!snap || snap.liveState === 'IDLE_READY') {
+          readyTails.unshift(effAc);
+        } else {
+          takeoverTails.unshift(effAc);
+        }
+      }
+    }
+
+    return { readyTails, takeoverTails };
+  };
+
+  const renderTailOption = (ac: Aircraft) => {
+    const snap = livingFleet?.byRegistration[ac.registration.toUpperCase()];
+    const liveTag = snap
+      ? snap.liveState === 'IDLE_READY'
+        ? t.occ.tailStateReady
+        : snap.liveState === 'AI_IN_FLIGHT'
+        ? t.occ.tailStateAiFlying
+        : snap.liveState === 'AI_TURNAROUND'
+        ? t.occ.tailStateAiTurn
+        : t.occ.tailStateUserActive
+      : null;
+    const locDisplay = snap?.currentAirportIcao || ac.currentLocation;
+    return (
+      <option key={ac.registration} value={ac.registration}>
+        {ac.registration} · {ac.type} ({liveTag ? `${liveTag} · ` : ''}
+        {locDisplay})
+      </option>
+    );
+  };
 
   const qualificationSummaryTag = useMemo(() => {
     const div = profile.pilotDivision || 'ALL';
@@ -1236,28 +1328,26 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                                 }
                                 className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs font-mono text-slate-100"
                               >
-                                {selectableFleet.map((ac) => {
-                                  const snap =
-                                    livingFleet?.byRegistration[ac.registration.toUpperCase()];
-                                  const liveTag = snap
-                                    ? snap.liveState === 'IDLE_READY'
-                                      ? t.occ.tailStateReady
-                                      : snap.liveState === 'AI_IN_FLIGHT'
-                                      ? t.occ.tailStateAiFlying
-                                      : snap.liveState === 'AI_TURNAROUND'
-                                      ? t.occ.tailStateAiTurn
-                                      : t.occ.tailStateUserActive
-                                    : null;
-                                  const locDisplay =
-                                    snap?.currentAirportIcao || ac.currentLocation;
-                                  return (
-                                    <option key={ac.registration} value={ac.registration}>
-                                      {ac.registration} · {ac.type} (
-                                      {liveTag ? `${liveTag} · ` : ''}
-                                      {locDisplay})
-                                    </option>
+                                {(() => {
+                                  const { readyTails, takeoverTails } = getTailGroupsForProposal(
+                                    p,
+                                    effectiveReg
                                   );
-                                })}
+                                  return (
+                                    <>
+                                      {readyTails.length > 0 && (
+                                        <optgroup label={t.occ.tailGroupReady}>
+                                          {readyTails.map(renderTailOption)}
+                                        </optgroup>
+                                      )}
+                                      {takeoverTails.length > 0 && (
+                                        <optgroup label={t.occ.tailGroupTakeover}>
+                                          {takeoverTails.map(renderTailOption)}
+                                        </optgroup>
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </select>
                             </div>
                           </div>

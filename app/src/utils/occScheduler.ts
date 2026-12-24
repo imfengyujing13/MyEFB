@@ -21,6 +21,11 @@ import {
   TripType,
 } from '../types/efb';
 import {
+  getAircraftCapacitySpec,
+  getAircraftMaxEteMinutes,
+  isCargoAircraftType,
+} from './aircraftSpecs';
+import {
   checkFlightNumberConflicts,
   classifyFlightNumberTier,
   extractFlightNumericPart,
@@ -836,8 +841,8 @@ const OCC_EXPANSION_POOL: ExpansionDestination[] = [
     demandTag: '货运刚需',
     isCargo: true,
     opsRestriction: '23:00–05:00 货机/重型机宵禁',
-    notesZh: '欧亚航空货运旗舰干线（B748F 优先）',
-    notesEn: 'Europe–Asia flagship cargo corridor (B748F preferred)',
+    notesZh: '欧亚航空货运旗舰干线（B748F / B744F 优先）',
+    notesEn: 'Europe–Asia flagship cargo corridor (B748F / B744F preferred)',
   },
   {
     icao: 'BIKF',
@@ -1208,45 +1213,8 @@ export function getTierEconomicMeta(tier: FlightNumberTier): {
   }
 }
 
-export function isFreighterType(typeCode: string): boolean {
-  const clean = (typeCode || '').trim().toUpperCase();
-  return clean.endsWith('F') && clean !== 'A35F_NONE';
-}
-
-export function getAircraftMaxEteMinutes(typeCode: string): number {
-  const clean = (typeCode || '').trim().toUpperCase();
-  if (['A21N', 'A321', 'A320', 'A319', 'B738', 'B739', 'B38M', 'C919'].includes(clean)) {
-    return 390; // ~6.5h max realistic narrowbody range
-  }
-  if (['A333', 'A332', 'A339', 'B788', 'B763'].includes(clean)) {
-    return 660; // ~11h medium widebody range
-  }
-  return 1140; // Long-haul / ultra-long-haul / heavy freighters
-}
-
-interface AircraftCapacitySpec {
-  maxPax: number;
-  maxCargoKg: number;
-  isFreighter: boolean;
-}
-
-export function getAircraftCapacitySpec(typeCode: string): AircraftCapacitySpec {
-  const t = (typeCode || '').trim().toUpperCase();
-  if (t === 'A35K') return { maxPax: 334, maxCargoKg: 22000, isFreighter: false };
-  if (t === 'A359') return { maxPax: 280, maxCargoKg: 18000, isFreighter: false };
-  if (t === 'B77W') return { maxPax: 340, maxCargoKg: 24000, isFreighter: false };
-  if (t === 'B77L') return { maxPax: 300, maxCargoKg: 20000, isFreighter: false };
-  if (t === 'A333') return { maxPax: 294, maxCargoKg: 16000, isFreighter: false };
-  if (t === 'A332' || t === 'A339') return { maxPax: 262, maxCargoKg: 15000, isFreighter: false };
-  if (t === 'A21N' || t === 'A321') return { maxPax: 202, maxCargoKg: 4500, isFreighter: false };
-  if (t === 'B748F' || isFreighterType(t)) return { maxPax: 0, maxCargoKg: 120000, isFreighter: true };
-  if (t === 'A388') return { maxPax: 484, maxCargoKg: 20000, isFreighter: false };
-  if (t === 'B748' || t === 'B744') return { maxPax: 364, maxCargoKg: 22000, isFreighter: false };
-  if (t === 'B78X') return { maxPax: 330, maxCargoKg: 18000, isFreighter: false };
-  if (t === 'B789') return { maxPax: 290, maxCargoKg: 17000, isFreighter: false };
-  if (t === 'B788') return { maxPax: 242, maxCargoKg: 14000, isFreighter: false };
-  return { maxPax: 260, maxCargoKg: 14000, isFreighter: false };
-}
+export const isFreighterType = isCargoAircraftType;
+export { getAircraftMaxEteMinutes, getAircraftCapacitySpec };
 
 function deterministicUnitFloat(seed: string): number {
   let h = 2166136261;
@@ -1293,10 +1261,19 @@ export function computeLoadsheetForMission(
   // 2. Cargo (KG, range-adjusted to avoid MTOW exceedance)
   let cargoKg = 0;
   if (spec.isFreighter) {
-    // Dynamic freighter payload by sector length so ultra-long legs stay within MTOW
-    const minKg = eteMinutes > 660 ? 68000 : eteMinutes > 360 ? 82000 : 95000;
-    const maxKg = eteMinutes > 660 ? 88000 : eteMinutes > 360 ? 102000 : 118000;
-    cargoKg = Math.round((minKg + r2 * (maxKg - minKg)) / 100) * 100;
+    // Dynamic freighter payload by sector length & airframe MTOW cap (e.g. B744F 110T vs B748F 120T)
+    const minKg = Math.min(
+      spec.maxCargoKg * 0.72,
+      eteMinutes > 660 ? 68000 : eteMinutes > 360 ? 82000 : 95000
+    );
+    const maxKg = Math.min(
+      spec.maxCargoKg,
+      eteMinutes > 660 ? 88000 : eteMinutes > 360 ? 102000 : 118000
+    );
+    cargoKg = Math.min(
+      spec.maxCargoKg,
+      Math.round((minKg + r2 * Math.max(0, maxKg - minKg)) / 100) * 100
+    );
   } else {
     const rangeScale = eteMinutes > 780 ? 0.62 : eteMinutes > 480 ? 0.78 : 0.9;
     const cappedMax = spec.maxCargoKg * rangeScale;
@@ -1645,13 +1622,25 @@ function getPreferredTypesForMission(
   isCargo: boolean
 ): string[] {
   if (isCargo || demandTag === '货运刚需') {
-    return ['B748F', 'B77W', 'A35K', 'A359'];
+    if (eteMinutes <= 560) return ['B744F', 'B748F', 'B77W'];
+    if (eteMinutes <= 840) return ['B748F', 'B744F', 'B77W'];
+    return ['B748F', 'B77W'];
   }
-  if (eteMinutes <= 210 && (demandTag === '旅游旺季加班' || demandTag === '日常客运刚需')) {
-    return ['A21N', 'A333', 'A359', 'B77W'];
+  if (eteMinutes <= 210) {
+    if (demandTag === '干线高峰加密' || demandTag === '商旅会议加密') {
+      return ['B773', 'A333', 'A21N', 'A359'];
+    }
+    return ['A21N', 'B773', 'A333', 'A359'];
   }
-  if (eteMinutes <= 360) {
-    return ['A333', 'A21N', 'A359', 'B77W'];
+  if (eteMinutes <= 450) {
+    if (
+      demandTag === '干线高峰加密' ||
+      demandTag === '商旅会议加密' ||
+      demandTag === '旅游旺季加班'
+    ) {
+      return ['B773', 'A333', 'A359', 'B77W'];
+    }
+    return ['A333', 'B773', 'A359', 'B77W'];
   }
   if (eteMinutes <= 740) {
     return ['A359', 'B77W', 'A35K', 'A333'];

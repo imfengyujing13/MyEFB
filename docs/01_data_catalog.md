@@ -1,25 +1,31 @@
 # 01 — 初始业务数据字典（机队与航线库）
 
-## 1. 国泰航空（CPA / CX）全主力预置机队库（共 81 架）
-> 注：完整保留国泰航空全套现实 A350 机队（49 架），并增量扩编 32 架国泰真实主力机型（`A21N` / `A333` / `B77W` / `B748F`），初始停场均为 `VHHH`。支持在网页端自由扩展或按需启封执飞。
+## 1. 国泰航空（CPA / CX）主线全量预置机队库（共 181 架：161 客 + 20 货）
+> 注：完整保留既有 81 架注册号，并补全至国泰主线 8 大机型 181 架（`A35K` 19、`A359` 30、`B77W` 36、`B773` 17、`A333` 41、`A21N` 18、`B748F` 14、`B744F` 6），初始停场均为 `VHHH`，无个人化硬编码备注。
 
-### A350-1000 (`A35K`) — 共 19 架
+### A350-1000 (`A35K`) — 共 19 架（客机）
 `B-LXA`, `B-LXB`, `B-LXC`, `B-LXD`, `B-LXE`, `B-LXF`, `B-LXG`, `B-LXH`, `B-LXI`, `B-LXJ`, `B-LXK`, `B-LXL`, `B-LXM`, `B-LXN`, `B-LXO`, `B-LXP`, `B-LXQ`, `B-LXR`, `B-LXS`
 
-### A350-900 (`A359`) — 共 30 架
+### A350-900 (`A359`) — 共 30 架（客机）
 `B-LRA`, `B-LRB`, `B-LRC`, `B-LRD`, `B-LRE`, `B-LRF`, `B-LRG`, `B-LRH`, `B-LRI`, `B-LRJ`, `B-LRK`, `B-LRL`, `B-LRM`, `B-LRN`, `B-LRO`, `B-LRP`, `B-LRQ`, `B-LRR`, `B-LRS`, `B-LRT`, `B-LRU`, `B-LRV`, `B-LRW`, `B-LRX`, `B-LQA`, `B-LQB`, `B-LQC`, `B-LQD`, `B-LQE`, `B-LQF`
 
-### A321neo (`A21N`) — 共 8 架
-`B-HPA`, `B-HPB`, `B-HPC`, `B-HPD`, `B-HPE`, `B-HPF`, `B-HPG`, `B-HPH`
+### Boeing 777-300ER (`B77W`) — 共 36 架（客机）
+`B-KPA`, `B-KPB`, `B-KPC`, `B-KPF`, `B-KPM`, `B-KPO`, `B-KQA`, `B-KQB`, `B-KQE`, `B-KQM`, `B-KPG`, `B-KPH`, `B-KPJ`, `B-KPK`, `B-KPL`, `B-KPN`, `B-KPP`, `B-KPQ`, `B-KPR`, `B-KPS`, `B-KPT`, `B-KPU`, `B-KPV`, `B-KPW`, `B-KPX`, `B-KPY`, `B-KPZ`, `B-KQC`, `B-KQD`, `B-KQF`, `B-KQG`, `B-KQH`, `B-KQJ`, `B-KQK`, `B-KQL`, `B-KQN`
 
-### A330-300 (`A333`) — 共 10 架
-`B-LAA`, `B-LAB`, `B-LAC`, `B-LAD`, `B-LAE`, `B-HLO`, `B-HLP`, `B-HLQ`, `B-HLR`, `B-HLS`
+### Boeing 777-300 区域高密度 (`B773`) — 共 17 架（客机）
+`B-HNE`, `B-HNF`, `B-HNG`, `B-HNH`, `B-HNJ`, `B-HNK`, `B-HNL`, `B-HNM`, `B-HNN`, `B-HNO`, `B-HNP`, `B-HNQ`, `B-HNR`, `B-HNS`, `B-HNT`, `B-HNU`, `B-HNV`
 
-### Boeing 777-300ER (`B77W`) — 共 10 架
-`B-KPA`, `B-KPB`, `B-KPC`, `B-KPF`, `B-KPM`, `B-KPO`, `B-KQA`, `B-KQB`, `B-KQE`, `B-KQM`
+### A330-300 (`A333`) — 共 41 架（客机）
+`B-LAA`, `B-LAB`, `B-LAC`, `B-LAD`, `B-LAE`, `B-HLO`, `B-HLP`, `B-HLQ`, `B-HLR`, `B-HLS`, `B-HLJ`, `B-HLK`, `B-HLL`, `B-HLM`, `B-HLN`, `B-HLT`, `B-HLU`, `B-HLV`, `B-HLW`, `B-LAF`, `B-LAG`, `B-LAH`, `B-LAJ`, `B-LAK`, `B-LAL`, `B-LAM`, `B-LAN`, `B-LAO`, `B-LAP`, `B-LAQ`, `B-LBA`, `B-LBB`, `B-LBC`, `B-LBD`, `B-LBE`, `B-LBF`, `B-LBG`, `B-LBH`, `B-LBJ`, `B-LBK`, `B-LBL`
 
-### Boeing 747-8F Freighter (`B748F`) — 共 4 架
-`B-LJA`, `B-LJB`, `B-LJC`, `B-LJD`
+### A321neo (`A21N`) — 共 18 架（客机）
+`B-HPA`, `B-HPB`, `B-HPC`, `B-HPD`, `B-HPE`, `B-HPF`, `B-HPG`, `B-HPH`, `B-HPJ`, `B-HPK`, `B-HPL`, `B-HPM`, `B-HPN`, `B-HPO`, `B-HPP`, `B-HPQ`, `B-HPR`, `B-HPS`
+
+### Boeing 747-8F Freighter (`B748F`) — 共 14 架（全货机）
+`B-LJA`, `B-LJB`, `B-LJC`, `B-LJD`, `B-LJE`, `B-LJF`, `B-LJG`, `B-LJH`, `B-LJI`, `B-LJJ`, `B-LJK`, `B-LJL`, `B-LJM`, `B-LJN`
+
+### Boeing 747-400ERF Freighter (`B744F`) — 共 6 架（全货机）
+`B-LIA`, `B-LIB`, `B-LIC`, `B-LID`, `B-LIE`, `B-LIF`
 
 ---
 

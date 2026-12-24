@@ -9,6 +9,10 @@ import {
   RoutePair,
 } from '../types/efb';
 import {
+  AircraftLivingOpsProfile,
+  getAircraftLivingOpsProfile,
+} from './aircraftSpecs';
+import {
   checkFlightNumberConflicts,
   classifyFlightNumberTier,
   extractFlightNumericPart,
@@ -193,96 +197,10 @@ function pickAiCrewLabel(airlineIcao: string, seedKey: string): string {
 // Aircraft-Type Differentiated Operational Tempo & Route Pools
 // ============================================================================
 
-interface TypeOpsProfile {
-  isFreighter: boolean;
-  minNm: number;
-  maxNm: number;
-  outTurnMin: number;
-  outTurnMax: number;
-  baseTurnMin: number;
-  baseTurnMax: number;
-  cycleSlotHours: number; // Fixed deterministic cycle window >= max round-trip + turnarounds
-  cruiseFls: string[];
-  ageMinYears: number;
-  ageMaxYears: number;
-  annualHours: number;
-  annualCycles: number;
-}
-
-function isFreighterAircraftType(typeCode: string): boolean {
-  const clean = (typeCode || '').trim().toUpperCase();
-  return clean.endsWith('F') && clean !== 'A35F_NONE';
-}
+type TypeOpsProfile = AircraftLivingOpsProfile;
 
 function getTypeOpsProfile(typeCode: string): TypeOpsProfile {
-  const t = (typeCode || '').trim().toUpperCase();
-  if (isFreighterAircraftType(t)) {
-    return {
-      isFreighter: true,
-      minNm: 1400,
-      maxNm: 7600,
-      outTurnMin: 180,
-      outTurnMax: 270,
-      baseTurnMin: 240,
-      baseTurnMax: 420,
-      cycleSlotHours: 42,
-      cruiseFls: ['FL330', 'FL350', 'FL370'],
-      ageMinYears: 8.5,
-      ageMaxYears: 14.2,
-      annualHours: 4350,
-      annualCycles: 480,
-    };
-  }
-  if (['A21N', 'A321', 'A320', 'A319', 'B738', 'B739', 'B38M', 'C919'].includes(t)) {
-    return {
-      isFreighter: false,
-      minNm: 260,
-      maxNm: 2050,
-      outTurnMin: 60,
-      outTurnMax: 90,
-      baseTurnMin: 80,
-      baseTurnMax: 150,
-      cycleSlotHours: 14,
-      cruiseFls: ['FL350', 'FL360', 'FL370'],
-      ageMinYears: 1.8,
-      ageMaxYears: 5.4,
-      annualHours: 3050,
-      annualCycles: 1380,
-    };
-  }
-  if (['A333', 'A332', 'A339', 'B788', 'B763'].includes(t)) {
-    return {
-      isFreighter: false,
-      minNm: 450,
-      maxNm: 3600,
-      outTurnMin: 90,
-      outTurnMax: 120,
-      baseTurnMin: 120,
-      baseTurnMax: 220,
-      cycleSlotHours: 22,
-      cruiseFls: ['FL370', 'FL380', 'FL390'],
-      ageMinYears: 8.5,
-      ageMaxYears: 15.8,
-      annualHours: 3450,
-      annualCycles: 880,
-    };
-  }
-  // Heavy Long-Haul Widebodies (A359, A35K, B77W, B789, B78X, A388, B748)
-  return {
-    isFreighter: false,
-    minNm: 1100,
-    maxNm: 7400,
-    outTurnMin: 150,
-    outTurnMax: 240,
-    baseTurnMin: 200,
-    baseTurnMax: 360,
-    cycleSlotHours: 38,
-    cruiseFls: ['FL370', 'FL380', 'FL390', 'FL400', 'FL410'],
-    ageMinYears: 3.2,
-    ageMaxYears: 10.6,
-    annualHours: 4150,
-    annualCycles: 520,
-  };
+  return getAircraftLivingOpsProfile(typeCode);
 }
 
 interface FallbackDestSpec {
@@ -850,7 +768,7 @@ export function computeLivingFleetSnapshot(
     airlineIcao: string,
     callsignPrefix: string
   ): ResolvedAiRoute[] => {
-    const cacheKey = `${airlineIcao}|${homeBase}|${ops.isFreighter ? 'F' : ops.cycleSlotHours}`;
+    const cacheKey = `${airlineIcao}|${homeBase}|${ac.type.toUpperCase()}`;
     const cached = routePoolCache.get(cacheKey);
     if (cached) return cached;
     const built = buildCandidateRoutesForAircraft(

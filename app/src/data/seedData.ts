@@ -4,7 +4,7 @@ export const DEFAULT_AIRAC_CYCLE = '2612';
 export const BASE_HUB_ICAO = 'VHHH';
 export const BASE_HUB_IATA = 'HKG';
 /** Increment whenever new built-in CPA seed routes or aircraft are added for idempotent incremental sync */
-export const SEED_CATALOG_VERSION = 5;
+export const SEED_CATALOG_VERSION = 6;
 
 /**
  * Legacy pre-P14.2 (v1–v3 & P14.1 v4 CX2xxx) built-in CPA flight number pairs (by destIcao).
@@ -55,9 +55,9 @@ export const LEGACY_CPA_SEED_FLIGHT_PAIRS: Record<string, Array<[string, string]
 export const REGIONS: Region[] = ['北美', '欧洲', '非洲', '大洋洲', '日韩', '东南亚'];
 
 /**
- * 国泰航空（CPA / CX）全主力预置机队库 — 共 81 架
- * 19 架 A35K + 30 架 A359 + 8 架 A21N + 10 架 A333 + 10 架 B77W + 4 架 B748F
- * 严格遵循 docs/01_data_catalog.md，初始位置全部为 VHHH
+ * 国泰航空（CPA / CX）主线全量机队库 — 共 181 架（161 客 + 20 货）
+ * 19 架 A35K + 30 架 A359 + 36 架 B77W + 17 架 B773 + 41 架 A333 + 18 架 A21N + 14 架 B748F + 6 架 B744F
+ * 严格遵循 docs/01_data_catalog.md，完整保留既有 81 架注册号，初始位置全部为 VHHH
  */
 const A35K_REGISTRATIONS = [
   'B-LXA', 'B-LXB', 'B-LXC', 'B-LXD', 'B-LXE',
@@ -76,20 +76,45 @@ const A359_REGISTRATIONS = [
 
 const A21N_REGISTRATIONS = [
   'B-HPA', 'B-HPB', 'B-HPC', 'B-HPD', 'B-HPE', 'B-HPF', 'B-HPG', 'B-HPH',
+  'B-HPJ', 'B-HPK', 'B-HPL', 'B-HPM', 'B-HPN', 'B-HPO', 'B-HPP', 'B-HPQ',
+  'B-HPR', 'B-HPS',
 ] as const;
 
 const A333_REGISTRATIONS = [
   'B-LAA', 'B-LAB', 'B-LAC', 'B-LAD', 'B-LAE',
   'B-HLO', 'B-HLP', 'B-HLQ', 'B-HLR', 'B-HLS',
+  'B-HLJ', 'B-HLK', 'B-HLL', 'B-HLM', 'B-HLN',
+  'B-HLT', 'B-HLU', 'B-HLV', 'B-HLW',
+  'B-LAF', 'B-LAG', 'B-LAH', 'B-LAJ', 'B-LAK', 'B-LAL',
+  'B-LAM', 'B-LAN', 'B-LAO', 'B-LAP', 'B-LAQ',
+  'B-LBA', 'B-LBB', 'B-LBC', 'B-LBD', 'B-LBE', 'B-LBF',
+  'B-LBG', 'B-LBH', 'B-LBJ', 'B-LBK', 'B-LBL',
 ] as const;
 
 const B77W_REGISTRATIONS = [
   'B-KPA', 'B-KPB', 'B-KPC', 'B-KPF', 'B-KPM',
   'B-KPO', 'B-KQA', 'B-KQB', 'B-KQE', 'B-KQM',
+  'B-KPG', 'B-KPH', 'B-KPJ', 'B-KPK', 'B-KPL', 'B-KPN',
+  'B-KPP', 'B-KPQ', 'B-KPR', 'B-KPS', 'B-KPT', 'B-KPU',
+  'B-KPV', 'B-KPW', 'B-KPX', 'B-KPY', 'B-KPZ',
+  'B-KQC', 'B-KQD', 'B-KQF', 'B-KQG', 'B-KQH', 'B-KQJ',
+  'B-KQK', 'B-KQL', 'B-KQN',
+] as const;
+
+const B773_REGISTRATIONS = [
+  'B-HNE', 'B-HNF', 'B-HNG', 'B-HNH', 'B-HNJ', 'B-HNK',
+  'B-HNL', 'B-HNM', 'B-HNN', 'B-HNO', 'B-HNP', 'B-HNQ',
+  'B-HNR', 'B-HNS', 'B-HNT', 'B-HNU', 'B-HNV',
 ] as const;
 
 const B748F_REGISTRATIONS = [
   'B-LJA', 'B-LJB', 'B-LJC', 'B-LJD',
+  'B-LJE', 'B-LJF', 'B-LJG', 'B-LJH', 'B-LJI', 'B-LJJ',
+  'B-LJK', 'B-LJL', 'B-LJM', 'B-LJN',
+] as const;
+
+const B744F_REGISTRATIONS = [
+  'B-LIA', 'B-LIB', 'B-LIC', 'B-LID', 'B-LIE', 'B-LIF',
 ] as const;
 
 export const SEED_FLEET: Aircraft[] = [
@@ -133,10 +158,26 @@ export const SEED_FLEET: Aircraft[] = [
     totalMinutes: 0,
     totalCycles: 0,
   })),
+  ...B773_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'B773',
+    typeName: 'Boeing 777-300',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
   ...B748F_REGISTRATIONS.map((registration): Aircraft => ({
     registration,
     type: 'B748F',
     typeName: 'Boeing 747-8F Freighter',
+    currentLocation: BASE_HUB_ICAO,
+    totalMinutes: 0,
+    totalCycles: 0,
+  })),
+  ...B744F_REGISTRATIONS.map((registration): Aircraft => ({
+    registration,
+    type: 'B744F',
+    typeName: 'Boeing 747-400ERF Freighter',
     currentLocation: BASE_HUB_ICAO,
     totalMinutes: 0,
     totalCycles: 0,

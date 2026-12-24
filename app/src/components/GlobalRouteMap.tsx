@@ -30,6 +30,7 @@ import {
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import { isCargoAircraftType } from '../utils/aircraftSpecs';
 import {
   AircraftLiveSnapshot,
   computeLivingFleetSnapshot,
@@ -163,6 +164,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
   };
   const [hoveredAiReg, setHoveredAiReg] = useState<string | null>(null);
   const [selectedAiReg, setSelectedAiReg] = useState<string | null>(null);
+  const [radarFilter, setRadarFilter] = useState<string>('ALL');
   // Default false: page scroll takes priority; user can unlock map zoom or hold Ctrl/Cmd
   const [mapInteractive, setMapInteractive] = useState<boolean>(false);
   const [selectedAirportIcao, setSelectedAirportIcao] = useState<string | null>(null);
@@ -669,12 +671,42 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
     return { blips };
   }, [radarActive, collapsed, fleet, dispatches, logs, routes, profile, nowTickMs, customAirports, projection]);
 
+  const { radarPaxCount, radarCargoCount, radarTypeChips, filteredRadarBlips } = useMemo(() => {
+    let pax = 0;
+    let cargo = 0;
+    const typeCounts: Record<string, number> = {};
+    for (const b of companyRadarData.blips) {
+      const tp = (b.snap.aircraftType || '').toUpperCase();
+      if (isCargoAircraftType(tp)) cargo += 1;
+      else pax += 1;
+      if (tp) typeCounts[tp] = (typeCounts[tp] || 0) + 1;
+    }
+    const chips = Object.entries(typeCounts)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([type, count]) => ({ type, count }));
+
+    const filtered = companyRadarData.blips.filter((b) => {
+      if (radarFilter === 'ALL') return true;
+      const tp = (b.snap.aircraftType || '').toUpperCase();
+      if (radarFilter === 'PAX') return !isCargoAircraftType(tp);
+      if (radarFilter === 'CARGO') return isCargoAircraftType(tp);
+      return tp === radarFilter;
+    });
+
+    return {
+      radarPaxCount: pax,
+      radarCargoCount: cargo,
+      radarTypeChips: chips,
+      filteredRadarBlips: filtered,
+    };
+  }, [companyRadarData.blips, radarFilter]);
+
   const focusedAiReg = selectedAiReg || hoveredAiReg;
   const focusedAiBlip = focusedAiReg
-    ? companyRadarData.blips.find((b) => b.snap.registration === focusedAiReg) || null
+    ? filteredRadarBlips.find((b) => b.snap.registration === focusedAiReg) || null
     : null;
   const selectedAiBlip = selectedAiReg
-    ? companyRadarData.blips.find((b) => b.snap.registration === selectedAiReg) || null
+    ? filteredRadarBlips.find((b) => b.snap.registration === selectedAiReg) || null
     : null;
 
   const handleRouteHover = (e: React.MouseEvent, seg: RouteSegmentDatum) => {
@@ -782,7 +814,9 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                   <span>{t.map.companyRadarToggle}</span>
                   {showCompanyRadar && (
                     <span className="font-mono text-[10px] px-1 py-0.2 rounded bg-sky-400/20 text-sky-300">
-                      {companyRadarData.blips.length}
+                      {radarFilter === 'ALL'
+                        ? companyRadarData.blips.length
+                        : `${filteredRadarBlips.length}/${companyRadarData.blips.length}`}
                     </span>
                   )}
                 </button>
@@ -809,6 +843,45 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Compact Horizontally-Scrollable Company Radar Multi-Type De-Clutter Bar */}
+      {!collapsed && radarActive && companyRadarData.blips.length > 0 && (
+        <div className="px-4 py-1.5 bg-[#0B0F19]/90 border-b border-slate-800/90 flex items-center gap-1.5 overflow-x-auto">
+          <Radio className="w-3 h-3 text-sky-400 shrink-0" />
+          {(
+            [
+              { id: 'ALL', label: `${t.map.radarFilterAll} (${companyRadarData.blips.length})` },
+              { id: 'PAX', label: `${t.map.radarFilterPax} (${radarPaxCount})` },
+              ...(radarCargoCount > 0
+                ? [{ id: 'CARGO', label: `${t.map.radarFilterCargo} (${radarCargoCount})` }]
+                : []),
+              ...radarTypeChips.map((c) => ({ id: c.type, label: `${c.type} (${c.count})` })),
+            ] as { id: string; label: string }[]
+          ).map((chip) => {
+            const active = radarFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => {
+                  setRadarFilter(chip.id);
+                  setSelectedAiReg(null);
+                  setHoveredAiReg(null);
+                }}
+                className={`px-2 py-0.5 rounded-md font-mono text-[10px] border transition whitespace-nowrap shrink-0 ${
+                  active
+                    ? chip.id === 'CARGO' || isCargoAircraftType(chip.id)
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/45 font-semibold'
+                      : 'bg-sky-500/20 text-sky-200 border-sky-400/50 font-semibold'
+                    : 'bg-[#111827] text-slate-400 border-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Collapsible Interactive SVG Map */}
       {!collapsed && (
@@ -1096,7 +1169,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                       pointerEvents="none"
                     />
                   )}
-                  {companyRadarData.blips.map((b) => {
+                  {filteredRadarBlips.map((b) => {
                     const invScale = 1 / Math.sqrt(transform.k);
                     const isFocused = focusedAiReg === b.snap.registration;
                     return (
@@ -1126,8 +1199,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                           />
                         )}
                         <g
-                          transform={`rotate(${b.headingDeg}) scale(${(isFocused ? 0.72 : 0.58) * invScale})`}
-                          opacity={isFocused ? 0.96 : 0.62}
+                          transform={`rotate(${b.headingDeg}) scale(${(isFocused ? 0.74 : 0.48) * invScale})`}
+                          opacity={isFocused ? 0.96 : 0.52}
                         >
                           <path
                             d="M0,-9.5 L2.1,-3 L9.5,1.2 L9.5,3.2 L2.1,1.4 L1.5,6.6 L4.6,8.7 L4.6,10.2 L0,8.7 L-4.6,10.2 L-4.6,8.7 L-1.5,6.6 L-2.1,1.4 L-9.5,3.2 L-9.5,1.2 L-2.1,-3 Z"
@@ -1271,7 +1344,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-sky-300/75" />
                 <span>
-                  {t.map.legendCompanyRadar} ({companyRadarData.blips.length})
+                  {t.map.legendCompanyRadar} ({filteredRadarBlips.length})
                 </span>
               </span>
             )}
@@ -1491,7 +1564,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-sky-300/75" />
               <span>
-                {t.map.legendCompanyRadar} ({companyRadarData.blips.length})
+                {t.map.legendCompanyRadar} ({filteredRadarBlips.length})
               </span>
             </span>
           )}

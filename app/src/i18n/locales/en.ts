@@ -238,6 +238,11 @@ export const en: TranslationDict = {
     takeoverConfirmTitle: 'Take over this tail?',
     takeoverConfirmDesc: 'Interrupts AI ops and opens Dispatch for this tail. Logbook stays untouched.',
     takeoverConfirmBtn: 'Take Over',
+    categoryAll: 'All',
+    categoryPax: 'PAX',
+    categoryCargo: 'Cargo',
+    loadMoreBtn: 'Load More',
+    showingCount: 'Showing',
   },
   logbook: {
     title: 'Logbook',
@@ -312,6 +317,9 @@ export const en: TranslationDict = {
     legendCompanyRadar: 'AI Airborne Fleet',
     radarInspectDossier: 'View Airframe Dossier',
     radarAirborneCount: 'airborne',
+    radarFilterAll: 'All',
+    radarFilterPax: 'PAX',
+    radarFilterCargo: 'Cargo',
   },
   sync: {
     buttonLabel: 'Cloud Sync',
@@ -420,6 +428,8 @@ export const en: TranslationDict = {
     tailStateAiFlying: 'AI Flying',
     tailStateAiTurn: 'AI Turn',
     tailStateUserActive: 'My Active',
+    tailGroupReady: 'Ready to Dispatch',
+    tailGroupTakeover: 'AI Ops (Takeover)',
   },
   routeDetail: {
     realTrackBadge: 'Real Recorded Track',

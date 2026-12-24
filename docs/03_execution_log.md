@@ -4,6 +4,43 @@
 
 ---
 
+## [P18.1 国泰主线 181 架完整机队、B773/B744F 统一货机引擎与大机队 UI 性能分级完成] 2026-12-24 11:05 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P18_1_full_cpa_mainline_fleet.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-015`。
+     - 同步更新 `docs/01_data_catalog.md` 与 `AGENT.md` 中的国泰主线 181 架（8 机型）基线文档。
+  2. **共享机型能力定义与统一货机判定（`app/src/utils/aircraftSpecs.ts`）**：
+     - 抽离 `isCargoAircraftType(type)`、`getAircraftMaxEteMinutes(type)`、`getAircraftCapacitySpec(type)` 与 `getAircraftLivingOpsProfile(type)`，消除全站对 `=== 'B748F'` 的硬编码，统一识别 `B748F`、`B744F`、`B77F`、`A332F`、`MD11F` 及 `F/SF/BCF/ERF/P2F/BDSF` 等货机后缀且绝不误伤客机（`B773`/`F100`/`F70`）。
+     - 补齐 **`B773`**（Boeing 777-300 区域高密度 438 座、最大航时 `<= 450m` / `~3,650 NM` 严禁派发超长途跨极线、Living Fleet 过站 1.5–2h、参考机龄 18–26 年）与 **`B744F`**（Boeing 747-400ERF 0 座、最大货载 `110T` 按航程动态减载、`CARGO` 分部 + `TIER4_CARGO CX0xx`、参考机龄 16–20 年）档案，并已贯通 `flightNumberGuard.ts`、`livingFleetEngine.ts`、`occScheduler.ts`、`FleetView.tsx` 与 `GlobalRouteMap.tsx`。
+     - 确认 `AirlineHubModal` 动态列出所有机队机型，自动包含 `B773` 与 `B744F` 的机型签注多选与 `SimBrief Saved Airframe` 绑定。
+  3. **国泰主线机队扩编至 181 架与幂等 `v5 → v6` 无损迁移（`seedData.ts` & `airlinePresets.ts` & `storageService.ts`）**：
+     - 100% 保留原有 81 架注册号不动，增量扩充 100 架至 **181 架**（161 客 + 20 货：`A35K` 19、`A359` 30、`B77W` 36、`B773` 17、`A333` 41、`A21N` 18、`B748F` 14、`B744F` 6），全部默认停场 `VHHH`、零重复、零个人化硬编码。
+     - `SEED_CATALOG_VERSION` 升级至 `6`，`validateAndHydrateSnapshot` 对已加载 CPA 的存量快照按 `registration` 去重无损增量补齐 100 架，完整保留旧工时、`simbriefAirframeId`、停场位置、活跃任务与日志，且在 v6 手动删除单机后刷新绝不复活。
+  4. **大机队界面性能与多维去噪（`FleetView.tsx` & `GlobalRouteMap.tsx` & `OccDispatchModal.tsx`）**：
+     - **机队中心（`FleetView`）**：顶部新增紧凑 **`全部 (181) / 客机 (161) / 货机 (20)`** 分类筛选胶囊并与航司/机型/四态/搜索联动；列表采用 **30 架/批**渐进分页 + 底部 `加载更多`（`已显示 X / Y 架`），切换筛选自动复位至 30；顶部机长工时统计与机型分布保持 100% 纯 `PIC` SSOT（有工时时仅展示工时 > 0 的机型，避免 0h 空白条撑高页面）；新增飞机弹窗预设补齐 `B773` 与 `B744F`。
+     - **首页公司实时雷达（`GlobalRouteMap`）**：开启公司雷达且存在在飞 AI 飞机时，在画布顶栏下方展示可横向滑动的紧凑筛选条（`全部 / 客机 / 货机` + 当前在飞各机型及架次），同时微调未选中 AI 飞机图标尺寸（`0.48x`）与透明度（`0.52`），确保 ~80+ 架在飞时不遮挡用户主航线。
+     - **OCC 智能配机与下拉精简（`occScheduler.ts` & `OccDispatchModal.tsx`）**：`PAX` 分部严格排除 `B748F`/`B744F`、`CARGO` 分部覆盖 `B744F` 与 `B748F` 且强制 `TIER4_CARGO`、`B773` 仅在中短程区域线（`<= 450m`）自动参与派单；方案展开区的配机 `<select>` 按航程兼容与客/货匹配过滤，并通过 `<optgroup>` 分为「待命可派（最多 20 架）」与「AI 执飞/过站（可接管，最多 10 架）」，彻底杜绝移动端在 181 个选项中长滚。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：OCC 下拉精简至 <=30 个兼容候选机号、首页地图新增雷达筛选条独立于画布不遮挡弹窗、`v5→v6` 迁移自动写回云端。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：机队中心 30 架分页显著降低 390px 移动端首屏 DOM 与滑动负担，所有 `<select>` 保持零覆盖图标。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：新增全部客货/机型/加载更多胶囊均加 `whitespace-nowrap`，雷达筛选条支持横向流畅滑动不换行撑高。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：4,344 条 181 机 Living Fleet 航段与 OCC 全分部矩阵零黑名单冲突、100% 奇偶及货机 `0xx` 合规，零个人硬编码。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 扫描全站 17 个组件 0 `<select>` 叠图、43 个源码文件 0 旧冗余文案、`UTC+0` 严格合规。
+- **新增/修改文件列表**：
+  - `docs/prompts/P18_1_full_cpa_mainline_fleet.md`, `docs/04_review_and_decisions.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`, `AGENT.md`
+  - `app/src/utils/aircraftSpecs.ts`, `app/src/utils/flightNumberGuard.ts`, `app/src/utils/livingFleetEngine.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/data/seedData.ts`, `app/src/data/airlinePresets.ts`
+  - `app/src/components/FleetView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/OccDispatchModal.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p18_1.mjs` 5 项核心证明全部通过（181 机 161 客 + 20 货精确 8 机型数量与 81 旧机零丢失、`v5→v6` 无损迁移与手动删除不复活、`isCargoAircraftType` + `B773`/`B744F` 参数约束、181 机 3 时刻四态互斥与 408 条 `B773` 区域 / 480 条 `B744F`+`B748F` 货运零冲突、OCC `PAX`/`CARGO` 资质矩阵）。
+  - 全量回归测试 `verify_p17.mjs`、`verify_p16_1.mjs`、`verify_p16.mjs` 全部通过；`npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.36s）；`git grep --cached` 确认零凭据泄露。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可在桌面端与 iPhone 390px 体验 181 架完整国泰机队、客/货筛选与 30 架分页、公司雷达多机型筛选及 OCC 精简分组配机下拉。
+
+---
+
 ## [P17 新用户 10 秒开局向导、航线簿三态分层与 5,203 机场动态航网探索器完成] 2026-12-22 22:02 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

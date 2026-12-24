@@ -236,6 +236,11 @@ export const zhCN = {
     takeoverConfirmTitle: '确认接管此飞机？',
     takeoverConfirmDesc: '中断该机 AI 模拟航程并立即打开签派，不影响历史日志。',
     takeoverConfirmBtn: '确认接管',
+    categoryAll: '全部',
+    categoryPax: '客机',
+    categoryCargo: '货机',
+    loadMoreBtn: '加载更多',
+    showingCount: '已显示',
   },
   logbook: {
     title: '日志',
@@ -310,6 +315,9 @@ export const zhCN = {
     legendCompanyRadar: 'AI 执飞飞机',
     radarInspectDossier: '查看机身档案',
     radarAirborneCount: '架在飞',
+    radarFilterAll: '全部',
+    radarFilterPax: '客机',
+    radarFilterCargo: '货机',
   },
   sync: {
     buttonLabel: '云端同步',
@@ -418,6 +426,8 @@ export const zhCN = {
     tailStateAiFlying: 'AI 执飞中',
     tailStateAiTurn: 'AI 过站',
     tailStateUserActive: '我的活跃',
+    tailGroupReady: '待命可派',
+    tailGroupTakeover: 'AI 执飞 / 过站（可接管）',
   },
   routeDetail: {
     realTrackBadge: '真实历史轨迹',
