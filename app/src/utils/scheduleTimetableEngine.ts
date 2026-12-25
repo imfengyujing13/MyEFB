@@ -772,6 +772,7 @@ const CPA_BACKGROUND_MAINLINE_HUBS: Array<{
   { icao: 'VIDP', city: '新德里', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.5, 11.0, 18.0] },
   { icao: 'VABB', city: '孟买', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [1.0, 13.0, 20.25] },
   { icao: 'VOBL', city: '班加罗尔', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [22.0] },
+  { icao: 'VGHS', city: '达卡', region: '中东', occRegion: '中东/非洲', tier: 'TIER3_REGIONAL', weeklyFreq: 7, waveHoursLocal: [21.75] },
   { icao: 'VCBI', city: '科伦坡', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [21.0] },
   { icao: 'VNKT', city: '加德满都', region: '中东', occRegion: '中东/非洲', tier: 'TIER3_REGIONAL', weeklyFreq: 7, waveHoursLocal: [22.5] },
   { icao: 'OMDB', city: '迪拜', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [1.5, 16.5] },
@@ -3002,8 +3003,20 @@ export function buildFidsRows(
 }
 
 // ============================================================================
-// P18.3 Overnight Turnaround & Next-Cycle Fixed Return Alignment Helper
+// P18.3 & P19.2 Overnight Turnaround & Next-Cycle Fixed Return Alignment Helper
 // ============================================================================
+
+export interface OvernightReturnOption {
+  slotId?: string;
+  flightNumber?: string;
+  inboundEtdUtc: string;
+  inboundEtaUtc: string;
+  turnaroundMinutes: number;
+  recommendedAircraftReg: string;
+  recommendedAircraftType: string;
+  swappedTail: boolean;
+  isEarlierOption: boolean; // true when rest < preferredMinRestHours (e.g. 14h..21.9h)
+}
 
 export interface OvernightReturnMatch {
   inboundSlot?: ScheduledFlightSlot;
@@ -3013,12 +3026,19 @@ export interface OvernightReturnMatch {
   recommendedAircraftReg: string;
   recommendedAircraftType: string;
   swappedTail: boolean;
+  preferredMinRestHours: number;
+  alternativeReturns: OvernightReturnOption[];
 }
 
 /**
- * Resolves the next fixed-schedule return departure after an overnight crew rest (>= 14h after outbound ETA)
- * and automatically recommends a fresh compatible tail arriving at the outstation for that return leg,
- * so the outbound aircraft can return via AI crew after 2.5-3.5h instead of sitting idle for 27 hours.
+ * Resolves the next fixed-schedule return departure after an overnight crew rest
+ * and automatically recommends a fresh compatible tail arriving at the outstation for that return leg.
+ *
+ * P19.2 Long-Haul Layover Default:
+ * - For user-flown long-haul sectors (eteMinutes > 360, i.e. > 6h), even on 2-4x daily trunk routes,
+ *   defaults to a well-rested next-day return (>= 22h, preferring 22h-28h) rather than an early 15-17h turn.
+ * - Still returns all fixed return candidates >= 14h in `alternativeReturns` so the pilot can manually pick
+ *   an earlier same-day / early-morning return in the expanded OCC card without affecting AI fleet rotations.
  */
 export function resolveOvernightReturnAlignment(params: {
   timetable: AirlineTimetableSnapshot;
@@ -3030,28 +3050,22 @@ export function resolveOvernightReturnAlignment(params: {
   eteMinutes: number;
   fleet: Aircraft[];
   minRestHours?: number;
+  preferredMinRestHours?: number;
 }): OvernightReturnMatch {
   const outstation = params.outstationIcao.trim().toUpperCase();
   const homeBase = params.homeBaseIcao.trim().toUpperCase();
   const outRegUpper = params.outboundAircraftReg.trim().toUpperCase();
   const outTypeUpper = params.outboundAircraftType.trim().toUpperCase();
   const outEtaMs = new Date(params.outboundEtaUtc).getTime();
-  const minRestMs = (params.minRestHours ?? 14) * 3600_000;
-  const targetMinEtdMs = outEtaMs + minRestMs;
-
-  // 1. Search timetable for the next cycle's fixed inbound departure (outstation -> homeBase) after overnight rest
-  const candidateInbound = params.timetable.slots
-    .filter(
-      (s) =>
-        s.originIcao.toUpperCase() === outstation &&
-        s.destIcao.toUpperCase() === homeBase &&
-        s.etdMs >= targetMinEtdMs &&
-        isCargoAircraftType(s.aircraftType) === isCargoAircraftType(outTypeUpper)
-    )
-    .sort((a, b) => a.etdMs - b.etdMs)[0];
+  const legalMinRestHours = params.minRestHours ?? 14;
+  const preferredMinRestHours =
+    params.preferredMinRestHours ??
+    (params.eteMinutes > 360 ? Math.max(22, legalMinRestHours) : legalMinRestHours);
+  const legalMinRestMs = legalMinRestHours * 3600_000;
+  const maxSearchMs = 56 * 3600_000;
 
   // Helper to select a distinct compatible tail for overnight crew handover (never deadlock on outbound tail)
-  const pickFreshCompatibleTail = (preferredReg?: string): Aircraft | undefined => {
+  const pickFreshCompatibleTail = (preferredReg?: string, salt = 0): Aircraft | undefined => {
     const pref = preferredReg?.trim().toUpperCase();
     if (pref && pref !== outRegUpper) {
       const found = params.fleet.find((a) => a.registration.toUpperCase() === pref);
@@ -3065,7 +3079,9 @@ export function resolveOvernightReturnAlignment(params: {
         !params.timetable.maintenanceRegs.has(a.registration.toUpperCase())
     );
     if (sameTypeDiffReg.length > 0) {
-      const idx = fnv1a32(`overnight-swap::${outstation}::${outEtaMs}`) % sameTypeDiffReg.length;
+      const idx =
+        fnv1a32(`overnight-swap::${outstation}::${outEtaMs}::${salt}`) %
+        sameTypeDiffReg.length;
       return sameTypeDiffReg[idx];
     }
     const compatDiffReg = params.fleet.filter(
@@ -3076,44 +3092,409 @@ export function resolveOvernightReturnAlignment(params: {
         !params.timetable.maintenanceRegs.has(a.registration.toUpperCase())
     );
     if (compatDiffReg.length > 0) {
-      const idx = fnv1a32(`overnight-swap-compat::${outstation}::${outEtaMs}`) % compatDiffReg.length;
+      const idx =
+        fnv1a32(`overnight-swap-compat::${outstation}::${outEtaMs}::${salt}`) %
+        compatDiffReg.length;
       return compatDiffReg[idx];
     }
     return undefined;
   };
 
-  if (candidateInbound) {
+  // 1. Collect all fixed-schedule return departures (outstation -> homeBase) >= legal minimum rest (14h)
+  const allCandidates = params.timetable.slots
+    .filter(
+      (s) =>
+        s.originIcao.toUpperCase() === outstation &&
+        s.destIcao.toUpperCase() === homeBase &&
+        s.etdMs >= outEtaMs + legalMinRestMs &&
+        s.etdMs <= outEtaMs + maxSearchMs &&
+        isCargoAircraftType(s.aircraftType) === isCargoAircraftType(outTypeUpper)
+    )
+    .sort((a, b) => a.etdMs - b.etdMs);
+
+  const buildOptionFromSlot = (slot: ScheduledFlightSlot, idx: number): OvernightReturnOption => {
     const turnaroundMinutes = Math.max(
-      12 * 60,
-      Math.round((candidateInbound.etdMs - outEtaMs) / 60_000)
+      legalMinRestHours * 60,
+      Math.round((slot.etdMs - outEtaMs) / 60_000)
     );
-    const swapTail = pickFreshCompatibleTail(candidateInbound.aircraftReg);
-    const recReg = swapTail?.registration || candidateInbound.aircraftReg || params.outboundAircraftReg;
-    const recType = swapTail?.type || candidateInbound.aircraftType || params.outboundAircraftType;
+    const swapTail = pickFreshCompatibleTail(slot.aircraftReg, idx);
+    const recReg = swapTail?.registration || slot.aircraftReg || params.outboundAircraftReg;
+    const recType = swapTail?.type || slot.aircraftType || params.outboundAircraftType;
     return {
-      inboundSlot: candidateInbound,
-      inboundEtdUtc: candidateInbound.etdUtc,
-      inboundEtaUtc: candidateInbound.etaUtc,
+      slotId: slot.slotId,
+      flightNumber: slot.flightNumber,
+      inboundEtdUtc: slot.etdUtc,
+      inboundEtaUtc: slot.etaUtc,
       turnaroundMinutes,
       recommendedAircraftReg: recReg,
       recommendedAircraftType: recType,
       swappedTail: recReg.toUpperCase() !== outRegUpper,
+      isEarlierOption: turnaroundMinutes < preferredMinRestHours * 60,
+    };
+  };
+
+  // Deduplicate closely spaced slots and cap alternative list to 4 crisp choices
+  const alternativeReturns: OvernightReturnOption[] = [];
+  const seenEtd = new Set<number>();
+  for (let i = 0; i < allCandidates.length; i += 1) {
+    const s = allCandidates[i];
+    const etdBucket = Math.floor(s.etdMs / (15 * 60_000));
+    if (seenEtd.has(etdBucket)) continue;
+    seenEtd.add(etdBucket);
+    alternativeReturns.push(buildOptionFromSlot(s, i));
+    if (alternativeReturns.length >= 4) break;
+  }
+
+  // 2. Pick the default return slot:
+  //    - For long-haul (> 6h), prefer 22h-28.5h first, then earliest >= 22h; if none in window, use 27h next-day fallback.
+  //    - For medium-haul (<= 6h), pick earliest >= legalMinRestHours.
+  let chosenSlot: ScheduledFlightSlot | undefined;
+  if (preferredMinRestHours > legalMinRestHours) {
+    chosenSlot =
+      allCandidates.find((s) => {
+        const restHrs = (s.etdMs - outEtaMs) / 3600_000;
+        return restHrs >= preferredMinRestHours && restHrs <= 28.5;
+      }) ||
+      allCandidates.find((s) => (s.etdMs - outEtaMs) / 3600_000 >= preferredMinRestHours);
+  } else {
+    chosenSlot = allCandidates[0];
+  }
+
+  if (chosenSlot) {
+    const chosenOpt =
+      alternativeReturns.find((opt) => opt.slotId === chosenSlot!.slotId) ||
+      buildOptionFromSlot(chosenSlot, 0);
+    if (!alternativeReturns.some((opt) => opt.slotId === chosenOpt.slotId)) {
+      alternativeReturns.push(chosenOpt);
+      alternativeReturns.sort(
+        (a, b) => new Date(a.inboundEtdUtc).getTime() - new Date(b.inboundEtdUtc).getTime()
+      );
+    }
+    return {
+      inboundSlot: chosenSlot,
+      inboundEtdUtc: chosenOpt.inboundEtdUtc,
+      inboundEtaUtc: chosenOpt.inboundEtaUtc,
+      turnaroundMinutes: chosenOpt.turnaroundMinutes,
+      recommendedAircraftReg: chosenOpt.recommendedAircraftReg,
+      recommendedAircraftType: chosenOpt.recommendedAircraftType,
+      swappedTail: chosenOpt.swappedTail,
+      preferredMinRestHours,
+      alternativeReturns,
     };
   }
 
-  // Fallback: next-day fixed cycle offset = 24h + realistic 3h ground turn = 27h (1620m)
-  const fallbackTurnMin = 27 * 60;
+  // Fallback: next-day fixed cycle offset = 24h + realistic 3h ground turn = 27h (1620m, always >= 22h)
+  const fallbackTurnMin = Math.max(preferredMinRestHours * 60, 27 * 60);
   const fallbackEtdMs = outEtaMs + fallbackTurnMin * 60_000;
   const fallbackEtaMs = fallbackEtdMs + params.eteMinutes * 60_000;
-  const swapTail = pickFreshCompatibleTail();
+  const swapTail = pickFreshCompatibleTail(undefined, 99);
   const recReg = swapTail?.registration || params.outboundAircraftReg;
   const recType = swapTail?.type || params.outboundAircraftType;
-  return {
+  const fallbackOption: OvernightReturnOption = {
     inboundEtdUtc: new Date(fallbackEtdMs).toISOString(),
     inboundEtaUtc: new Date(fallbackEtaMs).toISOString(),
     turnaroundMinutes: fallbackTurnMin,
     recommendedAircraftReg: recReg,
     recommendedAircraftType: recType,
     swappedTail: recReg.toUpperCase() !== outRegUpper,
+    isEarlierOption: false,
+  };
+  const mergedAlts = [...alternativeReturns, fallbackOption].sort(
+    (a, b) => new Date(a.inboundEtdUtc).getTime() - new Date(b.inboundEtdUtc).getTime()
+  );
+  return {
+    inboundEtdUtc: fallbackOption.inboundEtdUtc,
+    inboundEtaUtc: fallbackOption.inboundEtaUtc,
+    turnaroundMinutes: fallbackTurnMin,
+    recommendedAircraftReg: recReg,
+    recommendedAircraftType: recType,
+    swappedTail: fallbackOption.swappedTail,
+    preferredMinRestHours,
+    alternativeReturns: mergedAlts,
+  };
+}
+
+// ============================================================================
+// P19.2 Read-Only Full Company Network Directory (Zero Route-Book / Cloud Bloat)
+// ============================================================================
+
+export type CompanyNetworkCategory = 'PAX' | 'CARGO' | 'MULTI_LEG';
+export type CompanyNetworkSourceKind = 'CORE' | 'BACKGROUND' | 'CARGO' | 'MULTI_LEG';
+
+export interface CompanyNetworkEntry {
+  id: string;
+  category: CompanyNetworkCategory;
+  sourceKind: CompanyNetworkSourceKind;
+  hubIcao: string;
+  destIcao: string;
+  destIata: string;
+  destCity: string;
+  viaIcao?: string;
+  viaCity?: string;
+  region: Region;
+  distanceNm: number;
+  eteMinutes: number;
+  estFlightTimeDisplay: string;
+  outboundFlightNo: string;
+  inboundFlightNo: string;
+  waveCountPerDay: number;
+  weeklyFrequency: number;
+  preferredTypes: string[];
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  flightTier?: FlightNumberTier;
+  opsRestriction?: string;
+  isCargo: boolean;
+  isMultiLeg: boolean;
+  inRouteBook: boolean;
+  existingRouteId?: string;
+  routePairPreview: RoutePair;
+}
+
+export interface CompanyNetworkDirectory {
+  hubIcao: string;
+  hubCity: string;
+  airlineIcao: string;
+  paxDestinationCount: number;
+  cargoDestinationCount: number;
+  multiLegChainCount: number;
+  avgDailyFlights: number;
+  entries: CompanyNetworkEntry[];
+}
+
+function formatCompactEteRange(eteMin: number): string {
+  const low = Math.max(45, Math.floor((eteMin - 15) / 15) * 15);
+  const high = Math.max(low + 25, Math.ceil((eteMin + 15) / 15) * 15);
+  const fmt = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}h${String(m % 60).padStart(2, '0')}`;
+  return `${fmt(low)}–${fmt(high)}`;
+}
+
+/**
+ * Pure read-only directory of the airline's full hosted network (Core PAX + Background PAX + Cargo Backbone + Multi-Leg Chains).
+ * Directly derived from `buildTimetableRoutePool` and `MULTI_LEG_CORRIDOR_DEFS` — NEVER mutates user `routes` or Supabase.
+ */
+export function buildCompanyNetworkDirectory(
+  fleet: Aircraft[],
+  routes: RoutePair[],
+  profile: PilotProfile,
+  customAirports: Record<string, AirportMeta> = {}
+): CompanyNetworkDirectory {
+  const airlineIcao = (profile.airlineIcao || 'CPA').toUpperCase();
+  const callsignPrefix = (profile.callsignPrefix || 'CX').toUpperCase();
+  const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
+  const hubMeta = resolveAirportMeta(homeBase, customAirports);
+  const hubCity = hubMeta.city || homeBase;
+  const pilotMode = profile.pilotMode === 'FREELANCE' ? 'FREELANCE' : 'CAREER';
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
+
+  const airlineFleet = fleet.filter(
+    (ac) => (ac.airlineIcao || airlineIcao).toUpperCase() === airlineIcao
+  );
+  const routePool = buildTimetableRoutePool(routes, airlineFleet, profile, customAirports);
+
+  const userRouteByDest = new Map<string, RoutePair>();
+  for (const r of routes) {
+    if (r.hubIcao.toUpperCase() === homeBase) {
+      userRouteByDest.set(r.destIcao.toUpperCase(), r);
+    }
+  }
+
+  const entries: CompanyNetworkEntry[] = [];
+  let paxDestinationCount = 0;
+  let cargoDestinationCount = 0;
+  let multiLegChainCount = 0;
+  let totalWeeklySingleFlights = 0;
+
+  for (const tpl of routePool) {
+    const destMeta = resolveAirportMeta(tpl.destIcao, customAirports);
+    const existing = userRouteByDest.get(tpl.destIcao.toUpperCase());
+    const preferredTypes = getPreferredTypesForTemplate(tpl);
+    const estDisplay =
+      existing?.estFlightTimeDisplay || formatCompactEteRange(tpl.eteMinutes);
+    const sourceKind: CompanyNetworkSourceKind = tpl.isCargo
+      ? 'CARGO'
+      : tpl.isBackgroundBoost
+      ? 'BACKGROUND'
+      : 'CORE';
+
+    if (tpl.isCargo) cargoDestinationCount += 1;
+    else paxDestinationCount += 1;
+
+    totalWeeklySingleFlights += tpl.weeklyFrequency * 2;
+
+    const preview: RoutePair = existing || {
+      id: `company-preview-${tpl.key}`,
+      airlineIcao,
+      region: tpl.region,
+      city: tpl.destCity,
+      hubIcao: homeBase,
+      hubIata: hubMeta.iata || homeBase.slice(1),
+      destIcao: tpl.destIcao,
+      destIata: destMeta.iata || tpl.destIcao.slice(1),
+      destTimezone: destMeta.timezone || 'UTC',
+      outboundFlightNo: tpl.outboundFlightNo,
+      inboundFlightNo: tpl.inboundFlightNo,
+      distanceNm: tpl.distanceNm,
+      distanceDisplay: `~${tpl.distanceNm.toLocaleString()} NM`,
+      estFlightTimeDisplay: estDisplay,
+      estMinutes: tpl.eteMinutes,
+      flightTier: tpl.flightTier,
+      opsRestriction: tpl.opsRestriction,
+      notes: tpl.isCargo
+        ? '全货机骨干网络'
+        : tpl.isBackgroundBoost
+        ? '公司高频托管网络'
+        : '公司核心定期正班',
+      source: 'EXPLORE',
+    };
+
+    entries.push({
+      id: `dir-${tpl.key}`,
+      category: tpl.isCargo ? 'CARGO' : 'PAX',
+      sourceKind,
+      hubIcao: homeBase,
+      destIcao: tpl.destIcao,
+      destIata: destMeta.iata || tpl.destIcao.slice(1),
+      destCity: tpl.destCity,
+      region: tpl.region,
+      distanceNm: tpl.distanceNm,
+      eteMinutes: tpl.eteMinutes,
+      estFlightTimeDisplay: estDisplay,
+      outboundFlightNo: tpl.outboundFlightNo,
+      inboundFlightNo: tpl.inboundFlightNo,
+      waveCountPerDay: tpl.waveHoursLocal.length,
+      weeklyFrequency: tpl.weeklyFrequency,
+      preferredTypes,
+      corridorLabelZh: tpl.corridorLabelZh,
+      corridorLabelEn: tpl.corridorLabelEn,
+      flightTier: tpl.flightTier,
+      opsRestriction: tpl.opsRestriction,
+      isCargo: tpl.isCargo,
+      isMultiLeg: false,
+      inRouteBook: Boolean(existing),
+      existingRouteId: existing?.id,
+      routePairPreview: preview,
+    });
+  }
+
+  // Include Multi-Leg Fifth-Freedom & Technical-Stop Chains for CAREER VHHH/CPA
+  if (pilotMode === 'CAREER' && homeBase === 'VHHH' && airlineIcao === 'CPA') {
+    const usedNums = new Set<string>();
+    for (const tpl of routePool) {
+      usedNums.add(normalizeFlightNumber(tpl.outboundFlightNo));
+      usedNums.add(normalizeFlightNumber(tpl.inboundFlightNo));
+    }
+
+    for (const def of MULTI_LEG_CORRIDOR_DEFS) {
+      const leg1Corr = buildFlightCorridorPolyline(homeBase, def.viaIcao, {
+        avoidRussianAirspace,
+        customAirports,
+      });
+      const leg2Corr = buildFlightCorridorPolyline(def.viaIcao, def.farIcao, {
+        avoidRussianAirspace,
+        customAirports,
+      });
+      const dist1 =
+        leg1Corr.distanceNm || calculateGreatCircleNm(homeBase, def.viaIcao, customAirports) || 4000;
+      const dist2 =
+        leg2Corr.distanceNm ||
+        calculateGreatCircleNm(def.viaIcao, def.farIcao, customAirports) ||
+        4500;
+      const totalDist = dist1 + dist2;
+      const ete1 = estimateMinutesFromNm(dist1);
+      const ete2 = estimateMinutesFromNm(dist2);
+      const totalEte = ete1 + ete2;
+
+      const pair = suggestSafeFlightPair(callsignPrefix, def.occRegionLeg2, [], {
+        tier: def.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP',
+        destIcao: def.farIcao,
+        seedKey: `dir-ml-${def.key}`,
+        excludeNumbers: usedNums,
+      });
+      const outNo = normalizeFlightNumber(pair.outboundFlightNo);
+      const inNo = normalizeFlightNumber(pair.inboundFlightNo);
+      usedNums.add(outNo);
+      usedNums.add(inNo);
+
+      const farMeta = resolveAirportMeta(def.farIcao, customAirports);
+      const existing = userRouteByDest.get(def.farIcao.toUpperCase());
+      const estDisplay = formatCompactEteRange(totalEte);
+      const corridorZh = leg1Corr.isBypass
+        ? leg1Corr.corridorLabelZh
+        : leg2Corr.isBypass
+        ? leg2Corr.corridorLabelZh
+        : undefined;
+      const corridorEn = leg1Corr.isBypass
+        ? leg1Corr.corridorLabelEn
+        : leg2Corr.isBypass
+        ? leg2Corr.corridorLabelEn
+        : undefined;
+
+      multiLegChainCount += 1;
+      // Each chain rotation contributes 2 HKG movements (DEP + ARR)
+      totalWeeklySingleFlights += def.weeklyFrequency * 2;
+
+      const preview: RoutePair = existing || {
+        id: `company-preview-${def.key}`,
+        airlineIcao,
+        region: def.region,
+        city: def.farCity,
+        hubIcao: homeBase,
+        hubIata: hubMeta.iata || homeBase.slice(1),
+        destIcao: def.farIcao,
+        destIata: farMeta.iata || def.farIcao.slice(1),
+        destTimezone: farMeta.timezone || 'UTC',
+        outboundFlightNo: outNo,
+        inboundFlightNo: inNo,
+        distanceNm: totalDist,
+        distanceDisplay: `~${totalDist.toLocaleString()} NM`,
+        estFlightTimeDisplay: estDisplay,
+        estMinutes: totalEte,
+        flightTier: def.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP',
+        notes: `经停 ${def.viaIcao} (${def.viaCity}) · 第五航权联程`,
+        source: 'EXPLORE',
+      };
+
+      entries.push({
+        id: `dir-${def.key}`,
+        category: 'MULTI_LEG',
+        sourceKind: 'MULTI_LEG',
+        hubIcao: homeBase,
+        destIcao: def.farIcao,
+        destIata: farMeta.iata || def.farIcao.slice(1),
+        destCity: def.farCity,
+        viaIcao: def.viaIcao,
+        viaCity: def.viaCity,
+        region: def.region,
+        distanceNm: totalDist,
+        eteMinutes: totalEte,
+        estFlightTimeDisplay: estDisplay,
+        outboundFlightNo: outNo,
+        inboundFlightNo: inNo,
+        waveCountPerDay: 1,
+        weeklyFrequency: def.weeklyFrequency,
+        preferredTypes: def.preferredTypes,
+        corridorLabelZh: corridorZh,
+        corridorLabelEn: corridorEn,
+        flightTier: def.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP',
+        isCargo: def.isCargo,
+        isMultiLeg: true,
+        inRouteBook: Boolean(existing),
+        existingRouteId: existing?.id,
+        routePairPreview: preview,
+      });
+    }
+  }
+
+  return {
+    hubIcao: homeBase,
+    hubCity,
+    airlineIcao,
+    paxDestinationCount,
+    cargoDestinationCount,
+    multiLegChainCount,
+    avgDailyFlights: Math.round(totalWeeklySingleFlights / 7),
+    entries,
   };
 }

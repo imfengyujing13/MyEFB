@@ -12,6 +12,7 @@ import {
   Map as MapIcon,
   Navigation,
   Plus,
+  Radio,
   Search,
   Send,
   Star,
@@ -22,6 +23,7 @@ import { getGlobalAirportsCount } from '../data/airportDb';
 import { REGIONS } from '../data/seedData';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  Aircraft,
   AirportMeta,
   DispatchTask,
   FlightLogEntry,
@@ -37,17 +39,20 @@ import {
 } from '../utils/flightNumberGuard';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import { partitionRouteBook } from '../utils/routeBookUtils';
+import { CompanyNetworkEntry } from '../utils/scheduleTimetableEngine';
 import {
   calculateGreatCircleNm,
   formatAirportLocal,
   getActiveClockIso,
   resolveAirportMeta,
 } from '../utils/timeUtils';
+import { CompanyNetworkPanel } from './CompanyNetworkPanel';
 import { FlightPlanDropzone } from './FlightPlanDropzone';
 import { NetworkExplorerPanel } from './NetworkExplorerPanel';
 import { RouteDetailModal } from './RouteDetailModal';
 
 interface RoutesViewProps {
+  fleet: Aircraft[];
   routes: RoutePair[];
   logs: FlightLogEntry[];
   dispatches: DispatchTask[];
@@ -60,6 +65,7 @@ interface RoutesViewProps {
   onAddRoute: (newRoute: RoutePair, airportMeta: AirportMeta) => void;
   onToggleFavoriteRoute: (routeId: string) => void;
   onPurgeUnflownSeeds: () => void;
+  onGoBidRoute?: (entry: CompanyNetworkEntry) => void;
 }
 
 function inferRegionFromAirport(meta: AirportMeta): Region {
@@ -137,6 +143,7 @@ const COMMON_TIMEZONES = [
 ];
 
 export const RoutesView: React.FC<RoutesViewProps> = ({
+  fleet,
   routes,
   logs,
   dispatches,
@@ -149,11 +156,16 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
   onAddRoute,
   onToggleFavoriteRoute,
   onPurgeUnflownSeeds,
+  onGoBidRoute,
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
   const totalGlobalAirports = useMemo(() => getGlobalAirportsCount(), []);
-  const [activeSubTab, setActiveSubTab] = useState<'BOOK' | 'EXPLORE'>('BOOK');
+  const showCompanyNetwork =
+    profile.pilotMode !== 'FREELANCE' || profile.livingFleetEnabled !== false;
+  const [activeSubTab, setActiveSubTab] = useState<'BOOK' | 'COMPANY' | 'EXPLORE'>('BOOK');
+  const effectiveSubTab =
+    activeSubTab === 'COMPANY' && !showCompanyNetwork ? 'BOOK' : activeSubTab;
 
   const routePartition = useMemo(() => partitionRouteBook(routes, logs), [routes, logs]);
   const [bookBucket, setBookBucket] = useState<'FLOWN_FAV' | 'UNFLOWN_SEED' | 'ALL'>(() =>
@@ -413,33 +425,49 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
             </p>
           </div>
 
-          {/* Segmented Sub-Tab: My Route Book | Explore Network */}
-          <div className="inline-flex rounded-xl bg-[#111827] border border-slate-800 p-1 text-xs">
+          {/* Segmented Sub-Tab: My Route Book | Company Network | Explore Network (390px Single-Line Safe) */}
+          <div className="inline-flex rounded-xl bg-[#111827] border border-slate-800 p-1 text-[11px] sm:text-xs max-w-full">
             <button
               type="button"
               onClick={() => setActiveSubTab('BOOK')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
-                activeSubTab === 'BOOK'
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
+                effectiveSubTab === 'BOOK'
                   ? 'bg-[#006564] text-white shadow'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <BookMarked className="w-3.5 h-3.5" />
+              <BookMarked className="w-3.5 h-3.5 shrink-0" />
               <span>{t.routes.tabMyRouteBook}</span>
-              <span className="font-mono text-[10px] opacity-80">({routes.length})</span>
+              <span className="hidden sm:inline font-mono text-[10px] opacity-80">
+                ({routes.length})
+              </span>
             </button>
+            {showCompanyNetwork && (
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('COMPANY')}
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
+                  effectiveSubTab === 'COMPANY'
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Radio className="w-3.5 h-3.5 shrink-0" />
+                <span>{t.routes.tabCompanyNetwork}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveSubTab('EXPLORE')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
-                activeSubTab === 'EXPLORE'
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg font-semibold transition whitespace-nowrap ${
+                effectiveSubTab === 'EXPLORE'
                   ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Compass className="w-3.5 h-3.5" />
+              <Compass className="w-3.5 h-3.5 shrink-0" />
               <span>{t.routes.tabExploreNetwork}</span>
-              <span className="font-mono text-[10px] opacity-80">
+              <span className="hidden sm:inline font-mono text-[10px] opacity-80">
                 ({totalGlobalAirports.toLocaleString()})
               </span>
             </button>
@@ -461,7 +489,7 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
         </button>
       </div>
 
-      {activeSubTab === 'EXPLORE' ? (
+      {effectiveSubTab === 'EXPLORE' ? (
         <NetworkExplorerPanel
           profile={profile}
           routes={routes}
@@ -471,6 +499,22 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
           onCollectRoute={onAddRoute}
           onOpenRouteDetail={(route) => setDetailTarget({ route, direction: 'outbound' })}
           onDispatchRoute={onDispatchRoute}
+        />
+      ) : effectiveSubTab === 'COMPANY' ? (
+        <CompanyNetworkPanel
+          fleet={fleet}
+          routes={routes}
+          profile={profile}
+          customAirports={customAirports}
+          onCollectRoute={onAddRoute}
+          onOpenRouteDetail={(route) => setDetailTarget({ route, direction: 'outbound' })}
+          onGoBidRoute={(entry) => {
+            if (onGoBidRoute) {
+              onGoBidRoute(entry);
+            } else {
+              onDispatchRoute(entry.routePairPreview, 'ROUND_TRIP');
+            }
+          }}
         />
       ) : (
         <>

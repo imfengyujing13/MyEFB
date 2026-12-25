@@ -50,6 +50,7 @@ import {
   getPilotLocationState,
 } from './utils/occScheduler';
 import {
+  CompanyNetworkEntry,
   getOccupiedAircraftRegForTask,
   resolveOvernightReturnAlignment,
   ScheduledFlightSlot,
@@ -97,7 +98,16 @@ export const App: React.FC = () => {
   const [hubModalOpen, setHubModalOpen] = useState<boolean>(false);
   const [dispatchModalOpen, setDispatchModalOpen] = useState<boolean>(false);
   const [occModalOpen, setOccModalOpen] = useState<boolean>(false);
+  const [occInitialOptions, setOccInitialOptions] = useState<{
+    multiLegOnly?: boolean;
+    focusDestIcao?: string;
+  } | null>(null);
   const [fidsModalOpen, setFidsModalOpen] = useState<boolean>(false);
+  const [fidsInitialOptions, setFidsInitialOptions] = useState<{
+    searchQuery?: string;
+    category?: 'ALL' | 'PAX' | 'CARGO';
+    windowHours?: 6 | 24;
+  } | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState<boolean>(false);
   const [onboardingModalOpen, setOnboardingModalOpen] = useState<boolean>(false);
   const [onboardingIsReopen, setOnboardingIsReopen] = useState<boolean>(false);
@@ -1759,6 +1769,7 @@ export const App: React.FC = () => {
 
         {activeTab === 'routes' && (
           <RoutesView
+            fleet={fleet}
             routes={routes}
             logs={logs}
             dispatches={dispatches}
@@ -1773,6 +1784,22 @@ export const App: React.FC = () => {
               setModalTripType(tripType);
               setModalAircraftReg(undefined);
               setDispatchModalOpen(true);
+            }}
+            onGoBidRoute={(entry: CompanyNetworkEntry) => {
+              if (entry.isMultiLeg || profile.livingFleetEnabled === false) {
+                setOccInitialOptions({
+                  multiLegOnly: entry.isMultiLeg,
+                  focusDestIcao: entry.destIcao,
+                });
+                setOccModalOpen(true);
+              } else {
+                setFidsInitialOptions({
+                  searchQuery: entry.destIcao,
+                  category: entry.isCargo ? 'CARGO' : 'PAX',
+                  windowHours: 24,
+                });
+                setFidsModalOpen(true);
+              }
             }}
             onAddRoute={(newRoute, airportMeta) => {
               const dup = routes.some(
@@ -1939,7 +1966,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.1'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.2'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -1949,7 +1976,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.1'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.2'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 
@@ -2111,10 +2138,17 @@ export const App: React.FC = () => {
             dispatches={dispatches}
             pilotOutstationIcao={pilotLoc.isAtOutstation ? pilotLoc.currentOrProjectedIcao : null}
             customAirports={customAirports}
-            onClose={() => setFidsModalOpen(false)}
+            initialSearchQuery={fidsInitialOptions?.searchQuery}
+            initialCategory={fidsInitialOptions?.category}
+            initialWindowHours={fidsInitialOptions?.windowHours}
+            onClose={() => {
+              setFidsModalOpen(false);
+              setFidsInitialOptions(null);
+            }}
             onClaimSlot={(slot, roundTrip) => handleClaimScheduledSlot(slot, roundTrip)}
             onInspectAircraft={(registration) => {
               setFidsModalOpen(false);
+              setFidsInitialOptions(null);
               setInspectedAircraftReg(registration);
             }}
           />
@@ -2130,7 +2164,12 @@ export const App: React.FC = () => {
           dispatches={dispatches}
           logs={logs}
           customAirports={customAirports}
-          onClose={() => setOccModalOpen(false)}
+          initialMultiLegOnly={occInitialOptions?.multiLegOnly}
+          initialFocusDestIcao={occInitialOptions?.focusDestIcao}
+          onClose={() => {
+            setOccModalOpen(false);
+            setOccInitialOptions(null);
+          }}
           onAcceptMission={handleAcceptOccMission}
         />
       )}

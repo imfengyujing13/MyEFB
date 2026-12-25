@@ -44,6 +44,7 @@ import {
 } from './livingFleetEngine';
 import {
   AirlineTimetableSnapshot,
+  OvernightReturnOption,
   resolveOvernightReturnAlignment,
   ScheduledChainInstance,
   ScheduledFlightSlot,
@@ -288,6 +289,8 @@ export interface OccFilterOptions {
   forceHomeBase?: boolean;
   /** Recently shown destination ICAOs for session cooldown anti-repeat */
   excludeDestIcaos?: string[];
+  /** Optional focused destination ICAO (e.g. jumped from Company Network directory) */
+  focusDestIcao?: string;
 }
 
 export interface PilotLocationState {
@@ -581,6 +584,7 @@ export interface OccMissionProposal {
   recommendedAircraftType: string;
   recommendedInboundAircraftReg?: string; // P18.3 overnight tail swap (fresh tail on return leg)
   recommendedInboundAircraftType?: string;
+  overnightReturnOptions?: OvernightReturnOption[]; // P19.2 fixed return choices (>=14h earlier vs >=22h rested default)
   isExtraSection?: boolean; // True when Dynamic OCC generated a TIER2_EXTRA ad-hoc flight for an existing mainline dest
   recommendedAircraftLiveState?: AircraftLiveState;
   recommendedAircraftTakeover?: boolean;
@@ -3130,6 +3134,7 @@ export function buildDispatchFromOccProposal(
     units?: SimbriefUnits;
     customAirports?: Record<string, AirportMeta>;
     loadsheet?: OccLoadsheet;
+    selectedReturnOption?: OvernightReturnOption;
   }
 ): { task: DispatchTask; newRoute?: RoutePair; destAirportMeta?: AirportMeta } {
   const { outboundCrewRole, inboundCrewRole, tripType } = resolveDutyRoles(overrides.dutyMode);
@@ -3217,16 +3222,32 @@ export function buildDispatchFromOccProposal(
     remarks: remarkLine,
   };
 
-  const isOvernightReturn = tripType === 'ROUND_TRIP' && proposal.turnaroundMinutes >= 12 * 60;
+  const chosenRet = overrides.selectedReturnOption;
+  const effectiveTurnaroundMin =
+    chosenRet?.turnaroundMinutes ?? proposal.turnaroundMinutes;
+  const effectiveInboundEtdUtc =
+    chosenRet?.inboundEtdUtc ?? proposal.inboundEtdUtc;
+  const effectiveInboundEtaUtc =
+    chosenRet?.inboundEtaUtc ?? proposal.inboundEtaUtc;
+  const effectiveInboundFlightNo =
+    chosenRet?.flightNumber || proposal.inboundFlightNo;
+  const effectiveInboundSlotId = chosenRet
+    ? chosenRet.slotId
+    : proposal.scheduledInboundSlotId;
+
+  const isOvernightReturn = tripType === 'ROUND_TRIP' && effectiveTurnaroundMin >= 12 * 60;
   const inboundReg =
-    isOvernightReturn && proposal.recommendedInboundAircraftReg
-      ? proposal.recommendedInboundAircraftReg
+    isOvernightReturn && (chosenRet?.recommendedAircraftReg || proposal.recommendedInboundAircraftReg)
+      ? chosenRet?.recommendedAircraftReg || proposal.recommendedInboundAircraftReg!
       : reg;
   const inboundAc = overrides.fleet.find(
     (a) => a.registration.toUpperCase() === inboundReg.toUpperCase()
   );
   const inboundAcType =
-    inboundAc?.type || proposal.recommendedInboundAircraftType || acType;
+    inboundAc?.type ||
+    chosenRet?.recommendedAircraftType ||
+    proposal.recommendedInboundAircraftType ||
+    acType;
 
   const inboundLoadsheet =
     tripType === 'ROUND_TRIP'
@@ -3235,7 +3256,7 @@ export function buildDispatchFromOccProposal(
             inboundAcType,
             proposal.eteMinutes,
             proposal.demandTag,
-            `in-${proposal.destIcao}-${proposal.inboundFlightNo}-${inboundAcType}`
+            `in-${proposal.destIcao}-${effectiveInboundFlightNo}-${inboundAcType}`
           ),
           corridorHint: proposal.corridorGuidanceZh,
         }
@@ -3249,7 +3270,7 @@ export function buildDispatchFromOccProposal(
   const inboundPlan =
     tripType === 'ROUND_TRIP'
       ? {
-          flightNo: proposal.inboundFlightNo,
+          flightNo: effectiveInboundFlightNo,
           depIcao: proposal.destIcao,
           arrIcao: proposal.originIcao,
           aircraftReg: inboundReg,
@@ -3258,8 +3279,8 @@ export function buildDispatchFromOccProposal(
           airacCycle: DEFAULT_AIRAC_CYCLE,
           routeString: '',
           routeTag: '标准航路' as const,
-          etdUtc: proposal.inboundEtdUtc,
-          etaUtc: proposal.inboundEtaUtc,
+          etdUtc: effectiveInboundEtdUtc,
+          etaUtc: effectiveInboundEtaUtc,
           remarks: inboundLoadsheet
             ? `[OCC ${proposal.demandTag}] · ${formatLoadsheetSummary(
                 inboundLoadsheet,
@@ -3281,14 +3302,14 @@ export function buildDispatchFromOccProposal(
     outboundCrewRole,
     inboundCrewRole: tripType === 'ROUND_TRIP' ? inboundCrewRole : undefined,
     status: 'SCHEDULED',
-    turnaroundMinutes: proposal.turnaroundMinutes,
+    turnaroundMinutes: effectiveTurnaroundMin,
     outbound: outboundPlan,
     inbound: inboundPlan,
     outboundLoadsheet: outboundStoredLoadsheet,
     inboundLoadsheet,
     scheduledSlotId: proposal.scheduledSlotId,
     scheduledInboundSlotId:
-      tripType === 'ROUND_TRIP' ? proposal.scheduledInboundSlotId : undefined,
+      tripType === 'ROUND_TRIP' ? effectiveInboundSlotId : undefined,
     plannedHandoverNote: proposal.prevLegSummary
       ? `接自 ${proposal.prevLegSummary}`
       : proposal.handoverSummaryZh,
@@ -3651,18 +3672,34 @@ export function generateTimetableBiddingMissions(
       return true;
     });
 
+    const focusUpper = options.focusDestIcao?.trim().toUpperCase();
+    const sortedChains = focusUpper
+      ? [...eligibleChains].sort((a, b) => {
+          const aMatch =
+            a.farIcao.toUpperCase() === focusUpper || a.viaIcao.toUpperCase() === focusUpper
+              ? 0
+              : 1;
+          const bMatch =
+            b.farIcao.toUpperCase() === focusUpper || b.viaIcao.toUpperCase() === focusUpper
+              ? 0
+              : 1;
+          if (aMatch !== bMatch) return aMatch - bMatch;
+          return a.firstEtdMs - b.firstEtdMs;
+        })
+      : eligibleChains;
+
     const startOffset =
-      eligibleChains.length > 0 ? (options.seedOffset * 2) % eligibleChains.length : 0;
+      !focusUpper && sortedChains.length > 0 ? (options.seedOffset * 2) % sortedChains.length : 0;
     const pickedChains: ScheduledChainInstance[] = [];
     const seenKeys = new Set<string>();
-    for (let i = 0; i < eligibleChains.length && pickedChains.length < count; i += 1) {
-      const ch = eligibleChains[(startOffset + i) % eligibleChains.length];
+    for (let i = 0; i < sortedChains.length && pickedChains.length < count; i += 1) {
+      const ch = sortedChains[(startOffset + i) % sortedChains.length];
       if (seenKeys.has(ch.chainKey)) continue;
       seenKeys.add(ch.chainKey);
       pickedChains.push(ch);
     }
-    for (let i = 0; i < eligibleChains.length && pickedChains.length < count; i += 1) {
-      const ch = eligibleChains[(startOffset + i) % eligibleChains.length];
+    for (let i = 0; i < sortedChains.length && pickedChains.length < count; i += 1) {
+      const ch = sortedChains[(startOffset + i) % sortedChains.length];
       if (pickedChains.some((x) => x.chainId === ch.chainId)) continue;
       pickedChains.push(ch);
     }
@@ -3681,7 +3718,7 @@ export function generateTimetableBiddingMissions(
       const originMeta = resolveAirportMeta(ch.homeBaseIcao, customAirports);
       const farMeta = resolveAirportMeta(ch.farIcao, customAirports);
 
-      // Far-end overnight crew rest + fresh compatible return tail swap (distinct from outbound tail!)
+      // Far-end overnight crew rest (>= 22h for > 6h long-haul) + fresh compatible return tail swap
       const farOvernight = resolveOvernightReturnAlignment({
         timetable,
         outstationIcao: ch.farIcao,
@@ -3691,7 +3728,6 @@ export function generateTimetableBiddingMissions(
         outboundAircraftType: s0.aircraftType,
         eteMinutes: Math.max(s0.durationMin, s1.durationMin),
         fleet,
-        minRestHours: 16,
       });
 
       const retTailReg = farOvernight.recommendedAircraftReg;
@@ -4140,6 +4176,7 @@ export function generateTimetableBiddingMissions(
       recommendedAircraftType: slot.aircraftType,
       recommendedInboundAircraftReg,
       recommendedInboundAircraftType,
+      overnightReturnOptions: overnightAlignment?.alternativeReturns,
       recommendedAircraftLiveState: snap?.liveState,
       recommendedAircraftTakeover: false,
       handoverSummaryZh,
@@ -4281,6 +4318,7 @@ export function buildDispatchFromScheduledSlot(
     recommendedAircraftType: slot.aircraftType,
     recommendedInboundAircraftReg: overnightAlignment?.recommendedAircraftReg || slot.aircraftReg,
     recommendedInboundAircraftType: overnightAlignment?.recommendedAircraftType || slot.aircraftType,
+    overnightReturnOptions: overnightAlignment?.alternativeReturns,
     scheduledSlotId: slot.slotId,
     scheduledInboundSlotId: useRoundTrip
       ? overnightAlignment?.inboundSlot?.slotId || pairedSlot?.slotId

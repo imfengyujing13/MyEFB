@@ -4,6 +4,39 @@
 
 ---
 
+## [P19.2 只读「公司航网」目录切页、`VGHS` 坐标补齐、长途默认 22h+ 过夜休整与全网总表审计完成 (`v19.2`)] 2026-12-25 16:12 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策 + `VGHS` 坐标补齐与全量航网审计**：
+     - 归档本轮任务指令至 `docs/prompts/P19_2_company_network_directory_and_audit.md`，在 `docs/04_review_and_decisions.md` 追加 `DEC-020`。
+     - 审计全网 112 座唯一机场，在 `app/src/data/globalAirports.json`（总计升至 **5,204** 座商业机场）与 `app/scripts/buildAirports.mjs` 补齐缺失的达卡 `VGHS`（`DAC`，`23.8433, 90.3978`，`Asia/Dhaka`）并补全 `OTHH.country = 'Qatar'`；将 `VGHS` 纳入 `scheduleTimetableEngine.ts` 背景托管池（滚动窗口 10 个班次全量通过核验），并在 `docs/01_data_catalog.md` 输出完整《香港（VHHH）全规模背景托管航网总表》（36 组核心正班 + 12 条第五航权/经停联程 + 65 组客运背景扩展含 `VGHS` + 25 组全货机骨干网络）。
+  2. **只读「公司航网」目录接口与切页（`scheduleTimetableEngine.ts` & 新建 `CompanyNetworkPanel.tsx` & `RoutesView.tsx` & `FidsBoardModal.tsx` & `App.tsx`）**：
+     - 导出纯只读函数 `buildCompanyNetworkDirectory`（实时派生自 `buildTimetableRoutePool` + `MULTI_LEG_CORRIDOR_DEFS`，绝不修改用户 `routes` 或膨胀 Supabase 快照），准确汇总 **101 客运航点 · 25 货运航点 · 12 条联程 · 日均约 520 班（计划网络）**。
+     - 将 `RoutesView.tsx` 顶部切换条升级为 390px 单行适配的 3 分段（`我的航线簿 | 公司航网 | 探索航网`，窄屏隐藏冗长计数括号防挤字；在 `CAREER` 或 `livingFleetEnabled` 开启时展示）；新建 `CompanyNetworkPanel.tsx` 支持 `全部/客运/货运/联程`、大区、机型（无图标压字 `<select>`）与关键词筛选 + 30 条分页，卡片呈现距离/航时/走廊微标/每日频次/主力机型/来源微标，提供 **`详情`**（复用 `RouteDetailModal` 局部 2D 地图）、**`★ 收录`**（手动收入个人航线簿并收藏）与 **`去接班`**（客/货直达预筛目的地的 24h `FidsBoardModal`，联程直达预筛该链的 `OCC 班表接班`）。
+  3. **高频长途线用户默认 `>= 22h` 满休过夜 + 展开态手动可选 `>= 14h` 较早班次（`scheduleTimetableEngine.ts` & `occScheduler.ts` & `OccDispatchModal.tsx`）**：
+     - 升级 `resolveOvernightReturnAlignment`：对单程 `> 6h`（`> 360m`）的用户长途往返，即使该航线每日 2–4 班（如 `EGLL`/`YSSY`/`YMML`/`KJFK`），优先默认匹配 `>= 22h`（优选 `22h–28.5h`，回退 `27h`）的充分休整固定回程班次与换机尾号，同时在 `alternativeReturns` 中返回全部 `>= 14h` 的固定班次选项；在 `OccDispatchModal.tsx` 展开态提供一键切换胶囊（标注 `较早` / `满休`），选择后完整贯通至 `buildDispatchFromOccProposal` 生成的任务，且不影响 AI 托管机队的高利用率轮转。
+  4. **版本号升级与双语同步**：
+     - `vite.config.ts`、`App.tsx` 与 `AirlineHubModal.tsx` 升级至 **`v19.2`**，完整同步 `zh-CN.ts` 与 `en.ts` 双语键。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：OCC 方案卡维持默认折叠紧凑形态，回程班次切换胶囊仅置于展开详情区内；`公司航网` 卡片操作直达 2D 详情、收录与 FIDS/OCC 接班。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：390px 顶部三段切页（`我的航线簿 | 公司航网 | 探索航网`）隐藏宽体计数括号，单行从容排版；30 条/批分页防长列表卡顿。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：FIDS 与 OCC 接班严格锚定全局 `Sim Clock`，所有徽章与走廊标签均加 `whitespace-nowrap` 且严格中英分离。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：138 条公司航网完全只读，0 写入用户 `routes` 与 `Logbook`；全网 2,218 班 + 3,449 条 AI 航段 0 黑名单冲突、0 同日重号、0 奇偶违例、0 点入俄。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 19 个组件 0 `<select>` 压图、48 个源码文件 0 旧冗余文案、`UTC+0` 严控；`verify_p18_3.mjs` 与 `verify_p19_2.mjs` 复测全站 0 处可见 `AIRAC` UI。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_2_company_network_directory_and_audit.md`, `docs/04_review_and_decisions.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/data/globalAirports.json`, `app/scripts/buildAirports.mjs`
+  - `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/CompanyNetworkPanel.tsx`（新增）, `app/src/components/RoutesView.tsx`, `app/src/components/OccDispatchModal.tsx`, `app/src/components/FidsBoardModal.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19_2.mjs` 4 项核心证明全部通过：`VGHS` 坐标/时区有效且已排入 10 个滚动班次，138 条航网机场 100% 审计通过；只读公司航网统计准确（`PAX=101, Cargo=25, MultiLeg=12, ~520 flts/day`）且 0 污染 `routes`；高频长途干线（`EGLL`/`YSSY`/`YMML`/`KJFK`）全部默认 `27.0h >= 22h` 满休过夜并暴露 `>= 14h`（如 `YSSY 17.0h`、`YMML 18.0h`）可选早班且手动切换贯通签派；390px 顶部三切页、零 AIRAC、零 `<select>` 压图与 `dist/sw.js` `v19.2` 全部通过。
+  - 全部 8 套既有回归（`verify_p19_1` / `verify_p19` / `verify_p18_3` / `verify_p18_2` / `verify_p18_1` / `verify_p17` / `verify_p16_1` / `verify_p16`）100% 通过（P19.1 含 `VGHS` 后三时刻活跃率 **67.6% / 64.3% / 70.3%**，冷算 `29.81ms` / 缓存 `0.027ms`）；`npm --prefix app run build` 零报错通过；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新确认 `v19.2 · <sha>` 后即可在界面 2「公司航网」切页总览香港全规模托管网络，并在 OCC 长途卡片展开态体验 `>= 22h` 默认满休与 `>= 14h` 可选早班切换。
+
+---
+
 ## [P19.1 全主线高频背景托管班表、跨机型负载均衡尾号指派、单腿唯一活跃锁与机队动态状态/前序站点校验完成 (`v19.1`)] 2026-12-25 15:46 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

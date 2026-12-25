@@ -65,6 +65,7 @@ import {
   RouteSourceFilter,
   TimeMetric,
 } from '../utils/occScheduler';
+import { OvernightReturnOption } from '../utils/scheduleTimetableEngine';
 import {
   formatDurationMinutes,
   formatUtcZulu,
@@ -78,6 +79,8 @@ interface OccDispatchModalProps {
   dispatches: DispatchTask[];
   logs: FlightLogEntry[];
   customAirports: Record<string, AirportMeta>;
+  initialMultiLegOnly?: boolean;
+  initialFocusDestIcao?: string;
   onClose: () => void;
   onAcceptMission: (
     task: DispatchTask,
@@ -106,6 +109,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   dispatches,
   logs,
   customAirports,
+  initialMultiLegOnly,
+  initialFocusDestIcao,
   onClose,
   onAcceptMission,
 }) => {
@@ -128,7 +133,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [sourceFilter, setSourceFilter] = useState<RouteSourceFilter>('ALL');
   const [destinationTier, setDestinationTier] = useState<DestinationTierFilter>('ALL');
   const [biddingCategory, setBiddingCategory] = useState<OccBiddingCategoryFilter>('ALL');
-  const [multiLegOnly, setMultiLegOnly] = useState<boolean>(false);
+  const [multiLegOnly, setMultiLegOnly] = useState<boolean>(Boolean(initialMultiLegOnly));
   const [dutyFilter, setDutyFilter] = useState<DutyModeFilter>('SMART');
   const [ignoreQualification, setIgnoreQualification] = useState<boolean>(false);
   const [forceHomeBase, setForceHomeBase] = useState<boolean>(false);
@@ -140,6 +145,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [cardDutyOverrides, setCardDutyOverrides] = useState<Record<string, OccMissionDutyMode>>({});
   const [cardRegOverrides, setCardRegOverrides] = useState<Record<string, string>>({});
+  const [cardReturnOverrides, setCardReturnOverrides] = useState<Record<string, number>>({});
   const [cardSaveRoute, setCardSaveRoute] = useState<Record<string, boolean>>({});
   const [cardIncludePrevRoute, setCardIncludePrevRoute] = useState<Record<string, boolean>>({});
   const [cardChainScope, setCardChainScope] = useState<Record<string, 'FULL_4' | 'OUTBOUND_2'>>({});
@@ -175,6 +181,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       ignoreQualification,
       forceHomeBase,
       excludeDestIcaos,
+      focusDestIcao: initialFocusDestIcao,
     }),
     [
       standard,
@@ -418,7 +425,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     dutyMode: OccMissionDutyMode,
     aircraftReg: string,
     shouldSaveNewRoute: boolean,
-    loadsheetOverride?: OccLoadsheet
+    loadsheetOverride?: OccLoadsheet,
+    selectedReturnOption?: OvernightReturnOption
   ) => {
     if (proposal.isMultiLeg && proposal.chainLegs && proposal.chainLegs.length > 0) {
       const scope = cardChainScope[proposal.id] || 'FULL_4';
@@ -443,6 +451,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       units: simbriefUnits,
       customAirports,
       loadsheet: loadsheetOverride,
+      selectedReturnOption,
     });
     onAcceptMission(
       built.task,
@@ -1270,12 +1279,33 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                       )
                     : p.loadsheet;
 
+                const returnOptions = p.overnightReturnOptions || [];
+                const defaultReturnIdx = returnOptions.findIndex(
+                  (opt) =>
+                    (p.scheduledInboundSlotId && opt.slotId === p.scheduledInboundSlotId) ||
+                    opt.inboundEtdUtc === p.inboundEtdUtc
+                );
+                const selectedReturnIdx =
+                  cardReturnOverrides[p.id] !== undefined
+                    ? cardReturnOverrides[p.id]
+                    : defaultReturnIdx >= 0
+                    ? defaultReturnIdx
+                    : -1;
+                const activeReturnOption: OvernightReturnOption | undefined =
+                  selectedReturnIdx >= 0 ? returnOptions[selectedReturnIdx] : undefined;
+                const effectiveTurnaroundMinutes =
+                  activeReturnOption?.turnaroundMinutes ?? p.turnaroundMinutes;
+                const effectiveInboundEtdUtc =
+                  activeReturnOption?.inboundEtdUtc ?? p.inboundEtdUtc;
+                const effectiveInboundEtaUtc =
+                  activeReturnOption?.inboundEtaUtc ?? p.inboundEtaUtc;
+
                 const srcBadge = getSourceBadge(p.source);
                 const tierBadge = getTierBadgeStyle(p.flightTier);
                 const outEtdFmt = formatShort24hTime(p.outboundEtdUtc, p.originIcao);
                 const outEtaFmt = formatShort24hTime(p.outboundEtaUtc, p.destIcao);
-                const inEtdFmt = formatShort24hTime(p.inboundEtdUtc, p.destIcao);
-                const inEtaFmt = formatShort24hTime(p.inboundEtaUtc, p.originIcao);
+                const inEtdFmt = formatShort24hTime(effectiveInboundEtdUtc, p.destIcao);
+                const inEtaFmt = formatShort24hTime(effectiveInboundEtaUtc, p.originIcao);
                 const repFmt = formatUtcZulu(p.reportUtc);
                 const isRoundTrip = effectiveDuty !== 'ONE_WAY_PIC';
 
@@ -1614,8 +1644,17 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                                 <div className="flex items-center justify-between text-amber-300/90">
                                   <span>
                                     {t.occ.turnaroundLabel} @ {p.destIcao}:{' '}
-                                    <strong>{formatDurationMinutes(p.turnaroundMinutes)}</strong>
+                                    <strong>
+                                      {formatDurationMinutes(effectiveTurnaroundMinutes)}
+                                    </strong>
                                   </span>
+                                  {activeReturnOption?.recommendedAircraftReg &&
+                                    activeReturnOption.swappedTail && (
+                                      <span className="text-[10px] text-sky-300 whitespace-nowrap">
+                                        {isZh ? '换机' : 'Swap'}{' '}
+                                        {activeReturnOption.recommendedAircraftReg}
+                                      </span>
+                                    )}
                                 </div>
                                 <div className="flex flex-wrap items-center justify-between gap-1 text-slate-300">
                                   <span>
@@ -1628,6 +1667,49 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                                     ({inEtdFmt.local} · {inEtdFmt.offset})
                                   </span>
                                 </div>
+                                {returnOptions.length > 1 && (
+                                  <div className="pt-1.5 mt-1 border-t border-slate-800/80 space-y-1 font-sans">
+                                    <div className="text-[10px] text-slate-400">
+                                      {t.occ.returnWaveSelectLabel}
+                                    </div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {returnOptions.map((opt, optIdx) => {
+                                        const isPicked = optIdx === selectedReturnIdx;
+                                        return (
+                                          <button
+                                            key={opt.slotId || opt.inboundEtdUtc}
+                                            type="button"
+                                            onClick={() =>
+                                              setCardReturnOverrides((prev) => ({
+                                                ...prev,
+                                                [p.id]: optIdx,
+                                              }))
+                                            }
+                                            className={`px-2 py-0.5 rounded-md border text-[10px] font-mono transition whitespace-nowrap ${
+                                              isPicked
+                                                ? 'bg-[#006564]/50 border-[#38BDF8]/60 text-white font-semibold'
+                                                : 'bg-[#111827] border-slate-800 text-slate-400 hover:text-slate-200'
+                                            }`}
+                                          >
+                                            {opt.flightNumber || p.inboundFlightNo} ·{' '}
+                                            {formatDurationMinutes(opt.turnaroundMinutes)}{' '}
+                                            <span
+                                              className={
+                                                opt.isEarlierOption
+                                                  ? 'text-amber-300'
+                                                  : 'text-emerald-300'
+                                              }
+                                            >
+                                              {opt.isEarlierOption
+                                                ? t.occ.returnWaveEarlyTag
+                                                : t.occ.returnWaveRestedTag}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
                               </>
                             )}
                           </div>
@@ -1807,7 +1889,10 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                             effectiveDuty,
                             effectiveReg,
                             p.isNewRoute && shouldSaveRoute,
-                            effectiveLoadsheet
+                            effectiveLoadsheet,
+                            cardReturnOverrides[p.id] !== undefined
+                              ? activeReturnOption
+                              : undefined
                           )
                         }
                         className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#006564] hover:bg-[#008987] border border-[#38BDF8]/35 text-xs font-semibold text-white transition whitespace-nowrap"

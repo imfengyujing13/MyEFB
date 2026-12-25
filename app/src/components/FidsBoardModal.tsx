@@ -28,6 +28,9 @@ interface FidsBoardModalProps {
   dispatches: DispatchTask[];
   pilotOutstationIcao?: string | null;
   customAirports: Record<string, AirportMeta>;
+  initialSearchQuery?: string;
+  initialCategory?: 'ALL' | 'PAX' | 'CARGO';
+  initialWindowHours?: 6 | 24;
   onClose: () => void;
   onClaimSlot: (slot: ScheduledFlightSlot, roundTrip: boolean) => void;
   onInspectAircraft: (registration: string) => void;
@@ -39,6 +42,9 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
   dispatches,
   pilotOutstationIcao,
   customAirports,
+  initialSearchQuery,
+  initialCategory,
+  initialWindowHours,
   onClose,
   onClaimSlot,
   onInspectAircraft,
@@ -54,9 +60,9 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
   const [airportIcao, setAirportIcao] = useState<string>(homeBase);
   const [airportInput, setAirportInput] = useState<string>(homeBase);
   const [direction, setDirection] = useState<'DEP' | 'ARR'>('DEP');
-  const [windowHours, setWindowHours] = useState<6 | 24>(6);
-  const [category, setCategory] = useState<'ALL' | 'PAX' | 'CARGO'>('ALL');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [windowHours, setWindowHours] = useState<6 | 24>(initialWindowHours ?? 6);
+  const [category, setCategory] = useState<'ALL' | 'PAX' | 'CARGO'>(initialCategory ?? 'ALL');
+  const [searchQuery, setSearchQuery] = useState<string>(initialSearchQuery ?? '');
 
   const airportMeta = useMemo(
     () => resolveAirportMeta(airportIcao, customAirports),

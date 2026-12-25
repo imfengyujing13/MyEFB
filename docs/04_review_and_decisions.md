@@ -167,3 +167,11 @@
   2. **单腿唯一活跃锁（`getOccupiedAircraftRegForTask`）**：在 `livingFleetEngine.ts` 与 `scheduleTimetableEngine.ts` 统一采用单腿精确锁机——`OUTBOUND` 仅占去程注册号、`INBOUND` 仅占返程注册号、`TURNAROUND` 隔夜换机时立即释放已落地归档的去程尾号回 AI 轮转池、`MULTI_LEG` 仅占当前段注册号、远期 `SCHEDULED`（`> 2h`）仅锁班次不霸占机号，严格保证 1 个活跃任务最多 1 架 `USER_ACTIVE`。
   3. **动态当前状态文案与前序站点强校验（`FleetView.tsx` & `livingFleetEngine.ts`）**：将 `当前停场` 升级为动态 **`当前状态`**（`USER_ACTIVE` 空中执飞中显示进度条 + `%` + `ETA`）；严格校验 `lastHandover.destIcao === currentStation`，彻底杜绝幽灵前序，外站接力机清晰标注 `外站接力交机 · @<ICAO>`；同步微调 `GlobalRouteMap.tsx` 高密度雷达光点尺寸与透明度。
 - **确认人**：决策者（用户）
+
+## DEC-020：只读「公司航网」目录视图、VGHS 机场库补齐与高频长途默认 22h+ 充分过夜休整策略（2026-12-25）
+- **背景**：P19.1 将国泰香港基地背景托管网络扩展至百余座客/货航点与 12 条多航段第五航权/经停联程后，玩家需要一个直观只读入口查阅完整公司航网（班次、主力机型、走廊与收录状态）并一键跳转接班，同时严禁将未飞背景航线灌入个人 `Route Book` 或 Supabase 云端；此外，P19.1 审计发现 `globalAirports.json` 缺少达卡 `VGHS`，且多班次长途洲际线（每日 2–4 班）在 `resolveOvernightReturnAlignment` 默认匹配 `>= 14h` 时容易给机长默认排出仅 `17h` 的短促过夜。
+- **决策**：
+  1. **补齐 `VGHS` 坐标/时区与全网清单审计**：在 `globalAirports.json` 与 `buildAirports.mjs` 补录 `VGHS`（达卡沙阿贾拉勒国际机场 `DAC`，`23.8433, 90.3978`，`Asia/Dhaka`），核验全部客运核心/背景、货运骨干与联程机场坐标和 IANA 时区 100% 有效，纳入 `scheduleTimetableEngine.ts`，并在 `docs/01_data_catalog.md` 输出《香港（VHHH）全规模背景托管航网总表》。
+  2. **只读「公司航网 / Company Network」切页（`RoutesView.tsx`）**：将界面 2 顶部升级为紧凑 3 分段（`我的航线簿 | 公司航网 | 探索航网`，390px 单行无挤字），在 `CAREER` 或 `livingFleetEnabled` 开启时提供只读 `CompanyNetworkPanel`，数据 100% 实时推导自 `scheduleTimetableEngine`（绝不写入 `routes` 或云端），支持汇总条、分类/大区/机型/关键词筛选、复用 `RouteDetailModal` 预览、手动 `★ 收录` 与一键 `去接班`（携带目的地跳转 `FIDS` / `OCC 班表接班`）。
+  3. **高频长途线用户默认 22h+ 充分过夜休整（`scheduleTimetableEngine.ts` & `occScheduler.ts` & `OccDispatchModal.tsx`）**：针对用户执飞的单程 `> 6h`（`> 360m`）长途洲际往返，即使该航线每日多班，`resolveOvernightReturnAlignment` 优先默认匹配 `>= 22h`（优选 `22h–28h` 次日充分休整窗口）的固定回程班次，同时返回可选的较早固定班次清单（`>= 14h`），允许机长在 OCC 展开卡片中手动改选同日/次晨早班；AI 托管机队仍保持高利用率快速轮转不受影响。
+- **确认人**：决策者（用户）

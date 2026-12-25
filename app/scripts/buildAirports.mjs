@@ -72,6 +72,7 @@ const REQUIRED_AIRPORTS = {
   CYYZ: { iata: 'YYZ', city: 'Toronto', tz: 'America/Toronto' },
   SBGR: { iata: 'GRU', city: 'Sao Paulo', tz: 'America/Sao_Paulo' },
   FAOR: { iata: 'JNB', city: 'Johannesburg', tz: 'Africa/Johannesburg', lat: -26.1392, lon: 28.2460 },
+  VGHS: { iata: 'DAC', city: 'Dhaka', tz: 'Asia/Dhaka', lat: 23.8433, lon: 90.3978 },
 };
 
 function isValidTz(tz) {
