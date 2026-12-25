@@ -135,6 +135,7 @@ export interface AircraftUpcomingFlight {
 export interface AirlineTimetableSnapshot {
   simNowMs: number;
   minuteBucket: number;
+  hubOffsetMs: number;
   airlineIcao: string;
   homeBaseIcao: string;
   pilotMode: 'CAREER' | 'FREELANCE';
@@ -145,8 +146,14 @@ export interface AirlineTimetableSnapshot {
   upcomingByReg: Record<string, AircraftUpcomingFlight[]>;
   maintenanceRegs: Set<string>;
   recoveryLegsByReg: Record<string, ScheduledFlightSlot[]>;
+  occupiedFlightDayKeys: Set<string>; // Global per-operating-day flight number lock (YYYY-MM-DD::FLIGHTNO)
   cacheHit: boolean;
   computeMs: number;
+}
+
+export function getOperatingDayKey(utcMs: number, hubOffsetMs: number): string {
+  if (!Number.isFinite(utcMs)) return '1970-01-01';
+  return new Date(utcMs + hubOffsetMs).toISOString().slice(0, 10);
 }
 
 export interface FidsRow {
@@ -834,9 +841,11 @@ function buildTimetableCacheKey(
       (d) =>
         `${d.id}:${d.status}:${d.aircraftReg}:${d.outbound?.aircraftReg || ''}:${
           d.inbound?.aircraftReg || ''
-        }:${d.scheduledSlotId || ''}:${d.scheduledInboundSlotId || ''}:${
-          d.outbound?.etdUtc || ''
-        }:${d.outbound?.etaUtc || ''}`
+        }:${d.outbound?.flightNo || ''}:${d.inbound?.flightNo || ''}:${
+          d.scheduledSlotId || ''
+        }:${d.scheduledInboundSlotId || ''}:${d.outbound?.etdUtc || ''}:${
+          d.outbound?.ataUtc || ''
+        }:${d.inbound?.etdUtc || ''}`
     )
     .join('|');
   const routeKey = `${routes.length}:${routes
@@ -927,9 +936,18 @@ export function buildAirlineTimetable(
   // 2. Weekly rotating maintenance pool (5%-8% of airline fleet)
   const maintenanceRegs = computeMaintenanceRegistrations(airlineFleet, simNowMs);
 
-  // 3. Index active user tasks & claimed slot locks
+  // Hub local offset for operating-day flight number exclusivity & fixed local waves
+  const hubOffsetMin = getHubUtcOffsetMinutes(homeBase, simNowMs, customAirports);
+  const hubOffsetMs = hubOffsetMin * 60_000;
+  const opDayKey = (utcMs: number, fltNo: string) =>
+    `${getOperatingDayKey(utcMs, hubOffsetMs)}::${normalizeFlightNumber(fltNo)}`;
+
+  // 3. Index active user tasks, claimed slot locks & global per-operating-day flight exclusivity
   const activeDispatches = dispatches.filter((d) => d.status !== 'COMPLETED');
   const claimedSlotToTask = new Map<string, DispatchTask>();
+  const userLockedFlightDays = new Map<string, DispatchTask>();
+  const userLoggedFlightDays = new Set<string>();
+  const aiOccupiedFlightDays = new Set<string>();
   const hardUserBusyRegs = new Set<string>();
   const tailBusyIntervals = new Map<string, BusyInterval[]>();
 
@@ -943,6 +961,36 @@ export function buildAirlineTimetable(
   for (const task of activeDispatches) {
     if (task.scheduledSlotId) claimedSlotToTask.set(task.scheduledSlotId, task);
     if (task.scheduledInboundSlotId) claimedSlotToTask.set(task.scheduledInboundSlotId, task);
+
+    // Per-operating-day flight number exclusivity for ALL user active/scheduled/turnaround legs
+    if (task.outbound?.flightNo) {
+      const outStartMs = new Date(
+        task.outbound.atdUtc || task.outbound.etdUtc || task.createdAtUtc
+      ).getTime();
+      if (Number.isFinite(outStartMs)) {
+        userLockedFlightDays.set(opDayKey(outStartMs, task.outbound.flightNo), task);
+      }
+      if (task.outbound.ataUtc) {
+        const outAtaMs = new Date(task.outbound.ataUtc).getTime();
+        if (Number.isFinite(outAtaMs)) {
+          userLockedFlightDays.set(opDayKey(outAtaMs, task.outbound.flightNo), task);
+        }
+      }
+      if (task.status === 'OUTBOUND' || task.status === 'TURNAROUND') {
+        userLockedFlightDays.set(opDayKey(simNowMs, task.outbound.flightNo), task);
+      }
+    }
+    if (task.inbound?.flightNo) {
+      const inStartMs = new Date(
+        task.inbound.atdUtc || task.inbound.etdUtc || task.createdAtUtc
+      ).getTime();
+      if (Number.isFinite(inStartMs)) {
+        userLockedFlightDays.set(opDayKey(inStartMs, task.inbound.flightNo), task);
+      }
+      if (task.status === 'INBOUND') {
+        userLockedFlightDays.set(opDayKey(simNowMs, task.inbound.flightNo), task);
+      }
+    }
 
     const taskRegs = new Set<string>([task.aircraftReg.toUpperCase()]);
     if (task.outbound?.aircraftReg) taskRegs.add(task.outbound.aircraftReg.toUpperCase());
@@ -981,7 +1029,7 @@ export function buildAirlineTimetable(
     }
   }
 
-  // 4. Respect user Logbook intervals, 2.5h post-landing cooldown & outstation recovery (ZERO teleport!)
+  // 4. Respect user Logbook intervals, per-day flight locks, 2.5h cooldown & outstation recovery (Sim Time rewind safe)
   const recoveryLegsByReg: Record<string, ScheduledFlightSlot[]> = {};
   const logsByReg = new Map<string, FlightLogEntry[]>();
   for (const log of logs) {
@@ -989,6 +1037,16 @@ export function buildAirlineTimetable(
     const arr = logsByReg.get(key) || [];
     arr.push(log);
     logsByReg.set(key, arr);
+
+    // Only lock flight numbers from logs that occurred at or before simNowMs (rewind-safe!)
+    const logAtdMs = new Date(log.atdUtc).getTime();
+    const logAtaMs = new Date(log.ataUtc || log.atdUtc).getTime();
+    if (Number.isFinite(logAtdMs) && logAtdMs <= simNowMs && log.flightNo) {
+      userLoggedFlightDays.add(opDayKey(logAtdMs, log.flightNo));
+      if (Number.isFinite(logAtaMs) && logAtaMs <= simNowMs) {
+        userLoggedFlightDays.add(opDayKey(logAtaMs, log.flightNo));
+      }
+    }
   }
 
   const COOLDOWN_MS = 150 * 60_000; // 2.5h
@@ -1084,8 +1142,6 @@ export function buildAirlineTimetable(
   }
 
   // 5. Generate chronological rotation instances across [simNowMs - 72h, simNowMs + 96h]
-  const hubOffsetMin = getHubUtcOffsetMinutes(homeBase, simNowMs, customAirports);
-  const hubOffsetMs = hubOffsetMin * 60_000;
   const localNowMs = simNowMs + hubOffsetMs;
   const localTodayStartMs =
     Math.floor(localNowMs / 86_400_000) * 86_400_000;
@@ -1233,9 +1289,25 @@ export function buildAirlineTimetable(
   };
 
   for (const rot of rawRotations) {
-    const claimedOutTask = claimedSlotToTask.get(rot.outSlotId);
-    const claimedInTask = claimedSlotToTask.get(rot.inSlotId);
+    const outDayKey = opDayKey(rot.outEtdMs, rot.outFlightNo);
+    const inDayKey = opDayKey(rot.inEtdMs, rot.inFlightNo);
+
+    // Match explicit slot claim OR per-operating-day flight number lock from active/turnaround user task
+    const claimedOutTask =
+      claimedSlotToTask.get(rot.outSlotId) || userLockedFlightDays.get(outDayKey);
+    const claimedInTask =
+      claimedSlotToTask.get(rot.inSlotId) || userLockedFlightDays.get(inDayKey);
     const claimedTask = claimedOutTask || claimedInTask;
+
+    const outBlockedForAi =
+      !claimedOutTask &&
+      (userLoggedFlightDays.has(outDayKey) || aiOccupiedFlightDays.has(outDayKey));
+    const inBlockedForAi =
+      !claimedInTask &&
+      (userLoggedFlightDays.has(inDayKey) || aiOccupiedFlightDays.has(inDayKey));
+
+    // If neither leg is claimed by user and BOTH legs are already flown/occupied on this operating day, skip cleanly
+    if (outBlockedForAi && inBlockedForAi) continue;
 
     let assignedAc: Aircraft | null = null;
     if (claimedTask) {
@@ -1276,91 +1348,118 @@ export function buildAirlineTimetable(
     const outStatus = resolveLegStatus(rot.outEtdMs, rot.outEtaMs, claimedOutTask);
     const inStatus = resolveLegStatus(rot.inEtdMs, rot.inEtaMs, claimedInTask);
 
-    const outSlot: ScheduledFlightSlot = {
-      slotId: rot.outSlotId,
-      rotationId: rot.rotationId,
-      pairedSlotId: rot.inSlotId,
-      legDirection: 'OUTBOUND',
-      airlineIcao,
-      callsignPrefix,
-      flightNumber: rot.outFlightNo,
-      pairedFlightNumber: rot.inFlightNo,
-      originIcao: homeBase,
-      originCity: homeCity,
-      destIcao: rot.tpl.destIcao,
-      destCity: rot.tpl.destCity,
-      region: rot.tpl.region,
-      distanceNm: rot.tpl.distanceNm,
-      durationMin: rot.tpl.eteMinutes,
-      etdMs: rot.outEtdMs,
-      etaMs: rot.outEtaMs,
-      etdUtc: new Date(rot.outEtdMs).toISOString(),
-      etaUtc: new Date(rot.outEtaMs).toISOString(),
-      aircraftReg: assignedAc.registration,
-      aircraftType: assignedAc.type,
-      isCargo: rot.tpl.isCargo,
-      inRouteBook: rot.tpl.inRouteBook,
-      routeId: rot.tpl.routeId,
-      flightTier: rot.tpl.flightTier,
-      opsRestriction: rot.tpl.opsRestriction,
-      cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, true, rot.outSlotId),
-      crewLabel: claimedOutTask
-        ? 'PIC / Crew'
-        : pickAiCrewLabel(airlineIcao, rot.outSlotId),
-      status: outStatus,
-      claimedTaskId: claimedOutTask?.id,
-      turnaroundMinAfter: rot.outTurnMin,
-    };
+    const emitOut = !outBlockedForAi;
+    const sameTailBusyForAiIn =
+      Boolean(claimedOutTask && !claimedInTask) &&
+      hasIntervalOverlap(
+        tailBusyIntervals.get(regUpper) || [],
+        rot.inEtdMs,
+        rot.inEtaMs
+      );
+    const emitIn = !inBlockedForAi && !sameTailBusyForAiIn;
 
-    const inSlot: ScheduledFlightSlot = {
-      slotId: rot.inSlotId,
-      rotationId: rot.rotationId,
-      pairedSlotId: rot.outSlotId,
-      legDirection: 'INBOUND',
-      airlineIcao,
-      callsignPrefix,
-      flightNumber: rot.inFlightNo,
-      pairedFlightNumber: rot.outFlightNo,
-      originIcao: rot.tpl.destIcao,
-      originCity: rot.tpl.destCity,
-      destIcao: homeBase,
-      destCity: homeCity,
-      region: rot.tpl.region,
-      distanceNm: rot.tpl.distanceNm,
-      durationMin: rot.tpl.eteMinutes,
-      etdMs: rot.inEtdMs,
-      etaMs: rot.inEtaMs,
-      etdUtc: new Date(rot.inEtdMs).toISOString(),
-      etaUtc: new Date(rot.inEtaMs).toISOString(),
-      aircraftReg: assignedAc.registration,
-      aircraftType: assignedAc.type,
-      isCargo: rot.tpl.isCargo,
-      inRouteBook: rot.tpl.inRouteBook,
-      routeId: rot.tpl.routeId,
-      flightTier: rot.tpl.flightTier,
-      opsRestriction: rot.tpl.opsRestriction,
-      cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, false, rot.inSlotId),
-      crewLabel: claimedInTask
-        ? 'PIC / Crew'
-        : pickAiCrewLabel(airlineIcao, rot.inSlotId),
-      status: inStatus,
-      claimedTaskId: claimedInTask?.id,
-      prevLegFlightNo: outSlot.flightNumber,
-      prevLegEtaUtc: outSlot.etaUtc,
-      prevLegSummary: `${outSlot.flightNumber} (${formatShortUtcHm(outSlot.etaMs)})`,
-    };
+    if (emitOut && !claimedOutTask) {
+      aiOccupiedFlightDays.add(outDayKey);
+    }
+    if (emitIn && !claimedInTask) {
+      aiOccupiedFlightDays.add(inDayKey);
+    }
 
-    if (outSlot.etaMs >= windowStartMs && outSlot.etdMs <= windowEndMs) {
-      slots.push(outSlot);
-      slotsById[outSlot.slotId] = outSlot;
-    }
-    if (inSlot.etaMs >= windowStartMs && inSlot.etdMs <= windowEndMs) {
-      slots.push(inSlot);
-      slotsById[inSlot.slotId] = inSlot;
-    }
+    const outSlot: ScheduledFlightSlot | null = emitOut
+      ? {
+          slotId: rot.outSlotId,
+          rotationId: rot.rotationId,
+          pairedSlotId: emitIn ? rot.inSlotId : undefined,
+          legDirection: 'OUTBOUND',
+          airlineIcao,
+          callsignPrefix,
+          flightNumber: rot.outFlightNo,
+          pairedFlightNumber: rot.inFlightNo,
+          originIcao: homeBase,
+          originCity: homeCity,
+          destIcao: rot.tpl.destIcao,
+          destCity: rot.tpl.destCity,
+          region: rot.tpl.region,
+          distanceNm: rot.tpl.distanceNm,
+          durationMin: rot.tpl.eteMinutes,
+          etdMs: rot.outEtdMs,
+          etaMs: rot.outEtaMs,
+          etdUtc: new Date(rot.outEtdMs).toISOString(),
+          etaUtc: new Date(rot.outEtaMs).toISOString(),
+          aircraftReg: assignedAc.registration,
+          aircraftType: assignedAc.type,
+          isCargo: rot.tpl.isCargo,
+          inRouteBook: rot.tpl.inRouteBook,
+          routeId: rot.tpl.routeId,
+          flightTier: rot.tpl.flightTier,
+          opsRestriction: rot.tpl.opsRestriction,
+          cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, true, rot.outSlotId),
+          crewLabel: claimedOutTask
+            ? 'PIC / Crew'
+            : pickAiCrewLabel(airlineIcao, rot.outSlotId),
+          status: outStatus,
+          claimedTaskId: claimedOutTask?.id,
+          turnaroundMinAfter: rot.outTurnMin,
+        }
+      : null;
+
+    const inSlot: ScheduledFlightSlot | null = emitIn
+      ? {
+          slotId: rot.inSlotId,
+          rotationId: rot.rotationId,
+          pairedSlotId: emitOut ? rot.outSlotId : undefined,
+          legDirection: 'INBOUND',
+          airlineIcao,
+          callsignPrefix,
+          flightNumber: rot.inFlightNo,
+          pairedFlightNumber: rot.outFlightNo,
+          originIcao: rot.tpl.destIcao,
+          originCity: rot.tpl.destCity,
+          destIcao: homeBase,
+          destCity: homeCity,
+          region: rot.tpl.region,
+          distanceNm: rot.tpl.distanceNm,
+          durationMin: rot.tpl.eteMinutes,
+          etdMs: rot.inEtdMs,
+          etaMs: rot.inEtaMs,
+          etdUtc: new Date(rot.inEtdMs).toISOString(),
+          etaUtc: new Date(rot.inEtaMs).toISOString(),
+          aircraftReg: assignedAc.registration,
+          aircraftType: assignedAc.type,
+          isCargo: rot.tpl.isCargo,
+          inRouteBook: rot.tpl.inRouteBook,
+          routeId: rot.tpl.routeId,
+          flightTier: rot.tpl.flightTier,
+          opsRestriction: rot.tpl.opsRestriction,
+          cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, false, rot.inSlotId),
+          crewLabel: claimedInTask
+            ? 'PIC / Crew'
+            : pickAiCrewLabel(airlineIcao, rot.inSlotId),
+          status: inStatus,
+          claimedTaskId: claimedInTask?.id,
+          prevLegFlightNo: outSlot?.flightNumber,
+          prevLegEtaUtc: outSlot?.etaUtc,
+          prevLegSummary: outSlot
+            ? `${outSlot.flightNumber} (${formatShortUtcHm(outSlot.etaMs)})`
+            : undefined,
+        }
+      : null;
 
     const regArr = slotsByReg[regUpper] || [];
-    regArr.push(outSlot, inSlot);
+    if (outSlot) {
+      if (outSlot.etaMs >= windowStartMs && outSlot.etdMs <= windowEndMs) {
+        slots.push(outSlot);
+        slotsById[outSlot.slotId] = outSlot;
+      }
+      regArr.push(outSlot);
+    }
+    if (inSlot) {
+      if (inSlot.etaMs >= windowStartMs && inSlot.etdMs <= windowEndMs) {
+        slots.push(inSlot);
+        slotsById[inSlot.slotId] = inSlot;
+      }
+      regArr.push(inSlot);
+    }
     slotsByReg[regUpper] = regArr;
   }
 
@@ -1419,9 +1518,16 @@ export function buildAirlineTimetable(
       100
   );
 
+  const occupiedFlightDayKeys = new Set<string>([
+    ...userLockedFlightDays.keys(),
+    ...userLoggedFlightDays,
+    ...aiOccupiedFlightDays,
+  ]);
+
   const snapshot: AirlineTimetableSnapshot = {
     simNowMs,
     minuteBucket,
+    hubOffsetMs,
     airlineIcao,
     homeBaseIcao: homeBase,
     pilotMode,
@@ -1432,6 +1538,7 @@ export function buildAirlineTimetable(
     upcomingByReg,
     maintenanceRegs,
     recoveryLegsByReg,
+    occupiedFlightDayKeys,
     cacheHit: false,
     computeMs,
   };
@@ -1720,4 +1827,121 @@ export function buildFidsRows(
 
   rows.sort((a, b) => a.scheduledTimeMs - b.scheduledTimeMs || a.flightNumber.localeCompare(b.flightNumber));
   return rows;
+}
+
+// ============================================================================
+// P18.3 Overnight Turnaround & Next-Cycle Fixed Return Alignment Helper
+// ============================================================================
+
+export interface OvernightReturnMatch {
+  inboundSlot?: ScheduledFlightSlot;
+  inboundEtdUtc: string;
+  inboundEtaUtc: string;
+  turnaroundMinutes: number;
+  recommendedAircraftReg: string;
+  recommendedAircraftType: string;
+  swappedTail: boolean;
+}
+
+/**
+ * Resolves the next fixed-schedule return departure after an overnight crew rest (>= 14h after outbound ETA)
+ * and automatically recommends a fresh compatible tail arriving at the outstation for that return leg,
+ * so the outbound aircraft can return via AI crew after 2.5-3.5h instead of sitting idle for 27 hours.
+ */
+export function resolveOvernightReturnAlignment(params: {
+  timetable: AirlineTimetableSnapshot;
+  outstationIcao: string;
+  homeBaseIcao: string;
+  outboundEtaUtc: string;
+  outboundAircraftReg: string;
+  outboundAircraftType: string;
+  eteMinutes: number;
+  fleet: Aircraft[];
+  minRestHours?: number;
+}): OvernightReturnMatch {
+  const outstation = params.outstationIcao.trim().toUpperCase();
+  const homeBase = params.homeBaseIcao.trim().toUpperCase();
+  const outRegUpper = params.outboundAircraftReg.trim().toUpperCase();
+  const outTypeUpper = params.outboundAircraftType.trim().toUpperCase();
+  const outEtaMs = new Date(params.outboundEtaUtc).getTime();
+  const minRestMs = (params.minRestHours ?? 14) * 3600_000;
+  const targetMinEtdMs = outEtaMs + minRestMs;
+
+  // 1. Search timetable for the next cycle's fixed inbound departure (outstation -> homeBase) after overnight rest
+  const candidateInbound = params.timetable.slots
+    .filter(
+      (s) =>
+        s.originIcao.toUpperCase() === outstation &&
+        s.destIcao.toUpperCase() === homeBase &&
+        s.etdMs >= targetMinEtdMs &&
+        isCargoAircraftType(s.aircraftType) === isCargoAircraftType(outTypeUpper)
+    )
+    .sort((a, b) => a.etdMs - b.etdMs)[0];
+
+  // Helper to select a distinct compatible tail for overnight crew handover (never deadlock on outbound tail)
+  const pickFreshCompatibleTail = (preferredReg?: string): Aircraft | undefined => {
+    const pref = preferredReg?.trim().toUpperCase();
+    if (pref && pref !== outRegUpper) {
+      const found = params.fleet.find((a) => a.registration.toUpperCase() === pref);
+      if (found) return found;
+    }
+    const isCargo = isCargoAircraftType(outTypeUpper);
+    const sameTypeDiffReg = params.fleet.filter(
+      (a) =>
+        a.registration.toUpperCase() !== outRegUpper &&
+        a.type.toUpperCase() === outTypeUpper &&
+        !params.timetable.maintenanceRegs.has(a.registration.toUpperCase())
+    );
+    if (sameTypeDiffReg.length > 0) {
+      const idx = fnv1a32(`overnight-swap::${outstation}::${outEtaMs}`) % sameTypeDiffReg.length;
+      return sameTypeDiffReg[idx];
+    }
+    const compatDiffReg = params.fleet.filter(
+      (a) =>
+        a.registration.toUpperCase() !== outRegUpper &&
+        isCargoAircraftType(a.type) === isCargo &&
+        getAircraftMaxEteMinutes(a.type) >= params.eteMinutes &&
+        !params.timetable.maintenanceRegs.has(a.registration.toUpperCase())
+    );
+    if (compatDiffReg.length > 0) {
+      const idx = fnv1a32(`overnight-swap-compat::${outstation}::${outEtaMs}`) % compatDiffReg.length;
+      return compatDiffReg[idx];
+    }
+    return undefined;
+  };
+
+  if (candidateInbound) {
+    const turnaroundMinutes = Math.max(
+      12 * 60,
+      Math.round((candidateInbound.etdMs - outEtaMs) / 60_000)
+    );
+    const swapTail = pickFreshCompatibleTail(candidateInbound.aircraftReg);
+    const recReg = swapTail?.registration || candidateInbound.aircraftReg || params.outboundAircraftReg;
+    const recType = swapTail?.type || candidateInbound.aircraftType || params.outboundAircraftType;
+    return {
+      inboundSlot: candidateInbound,
+      inboundEtdUtc: candidateInbound.etdUtc,
+      inboundEtaUtc: candidateInbound.etaUtc,
+      turnaroundMinutes,
+      recommendedAircraftReg: recReg,
+      recommendedAircraftType: recType,
+      swappedTail: recReg.toUpperCase() !== outRegUpper,
+    };
+  }
+
+  // Fallback: next-day fixed cycle offset = 24h + realistic 3h ground turn = 27h (1620m)
+  const fallbackTurnMin = 27 * 60;
+  const fallbackEtdMs = outEtaMs + fallbackTurnMin * 60_000;
+  const fallbackEtaMs = fallbackEtdMs + params.eteMinutes * 60_000;
+  const swapTail = pickFreshCompatibleTail();
+  const recReg = swapTail?.registration || params.outboundAircraftReg;
+  const recType = swapTail?.type || params.outboundAircraftType;
+  return {
+    inboundEtdUtc: new Date(fallbackEtdMs).toISOString(),
+    inboundEtaUtc: new Date(fallbackEtaMs).toISOString(),
+    turnaroundMinutes: fallbackTurnMin,
+    recommendedAircraftReg: recReg,
+    recommendedAircraftType: recType,
+    swappedTail: recReg.toUpperCase() !== outRegUpper,
+  };
 }

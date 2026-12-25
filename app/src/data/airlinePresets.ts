@@ -101,7 +101,7 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [
-  // 1. Cathay Pacific (Full 181 Mainline Jets: 161 PAX + 20 Cargo & 36 Routes)
+  // 1. Cathay Pacific (Full 182 Mainline Jets: 162 PAX + 20 Cargo & 36 Routes)
   {
     id: 'cpa',
     airlineIcao: 'CPA',
@@ -111,7 +111,7 @@ export const AIRLINE_PRESETS: AirlinePreset[] = [
     homeBase: 'VHHH',
     homeBaseIata: 'HKG',
     themeAccent: '#006564',
-    description: '181 架主线机队（161 客 + 20 货 · 8 机型）与 36 组往返航线',
+    description: '182 架主线机队（162 客 + 20 货 · 8 机型）与 36 组往返航线',
     fleet: SEED_FLEET.map((a) => ({
       ...a,
       airlineIcao: 'CPA',

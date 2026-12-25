@@ -13,6 +13,7 @@ import {
   Clock,
   Compass,
   Copy,
+  ExternalLink,
   FileText,
   FileUp,
   Info,
@@ -51,7 +52,8 @@ import {
   formatUtcHhMmZ,
   isPolarRoute,
 } from '../utils/flightOpsUtils';
-import { computeFtlSummary } from '../utils/occScheduler';
+import { buildSimbriefDispatchUrl } from '../services/simbriefService';
+import { computeFtlSummary, computeLoadsheetForMission } from '../utils/occScheduler';
 import {
   addMinutesUtc,
   diffMinutesUtc,
@@ -146,10 +148,10 @@ interface DispatchViewProps {
 
 const TURNAROUND_QUICK_CHIPS = [
   { label: '90m', minutes: 90 },
-  { label: '2h', minutes: 120 },
-  { label: '12h', minutes: 720 },
+  { label: '2.5h', minutes: 150 },
+  { label: '3h', minutes: 180 },
   { label: '16h', minutes: 960 },
-  { label: '24h', minutes: 1440 },
+  { label: '次日班期', minutes: 1620 },
 ];
 
 const ETA_NUDGE_OPTIONS = [-15, -5, 5, 15];
@@ -659,23 +661,31 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     ? addMinutesUtc(computedInboundEtd, estMinutes)
     : undefined;
 
-  // Airborne Sim-Clock Progress Bar calculations (strictly synchronized with live ETA & ATD)
+  // Airborne Sim-Clock Progress Bar calculations (Sim Time rewind-safe: atdUtc > simNowMs clamps to 0% Pre-Departure)
   const airborneAtd = activeLeg?.atdUtc || activeLeg?.etdUtc;
   const airborneEta = activeLeg?.etaUtc;
   const atdMs = airborneAtd ? new Date(airborneAtd).getTime() : NaN;
   const etaMs = airborneEta ? new Date(airborneEta).getTime() : NaN;
   const hasValidSpan = Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs;
-  const elapsedSimMin = Number.isFinite(atdMs)
-    ? Math.max(0, Math.round((activeClockMs - atdMs) / 60_000))
-    : 0;
-  const remainingSimMin = Number.isFinite(etaMs)
+  const isPreDeparture = Boolean(isAirborne && Number.isFinite(atdMs) && activeClockMs < atdMs);
+  const elapsedSimMin =
+    isPreDeparture || !Number.isFinite(atdMs)
+      ? 0
+      : Math.max(0, Math.round((activeClockMs - atdMs) / 60_000));
+  const remainingSimMin = isPreDeparture
+    ? hasValidSpan
+      ? Math.max(0, Math.round((etaMs - atdMs) / 60_000))
+      : estMinutes
+    : Number.isFinite(etaMs)
     ? Math.max(0, Math.round((etaMs - activeClockMs) / 60_000))
     : Math.max(0, estMinutes - elapsedSimMin);
   const overdueSimMin =
-    Number.isFinite(etaMs) && activeClockMs > etaMs
+    !isPreDeparture && Number.isFinite(etaMs) && activeClockMs > etaMs
       ? Math.round((activeClockMs - etaMs) / 60_000)
       : 0;
-  const progressPct = hasValidSpan
+  const progressPct = isPreDeparture
+    ? 0
+    : hasValidSpan
     ? Math.min(100, Math.max(0, Math.round(((activeClockMs - atdMs) / (etaMs - atdMs)) * 100)))
     : Math.min(100, Math.max(0, Math.round((elapsedSimMin / Math.max(1, estMinutes)) * 100)));
 
@@ -887,7 +897,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                   </strong>
                 </span>
                 <span className="text-[11px] text-slate-400 truncate">
-                  {profile.clockMode === 'SIM'
+                  {isPreDeparture
+                    ? isZh
+                      ? '待起飞 · 0%'
+                      : 'Pre-Departure · 0%'
+                    : profile.clockMode === 'SIM'
                     ? isZh
                       ? `模拟时钟 · ${progressPct}%`
                       : `Sim Est. · ${progressPct}%`
@@ -1261,6 +1275,77 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       · {activeLeg.flightNo} ({activeLeg.depIcao}→{activeLeg.arrIcao})
                     </span>
                   </div>
+
+                  {/* Direct SimBrief Dispatch Button with Fixed UTC Date + Structured Loadsheet + Child/Parent Airframe */}
+                  {(task.status === 'TURNAROUND' || task.status === 'SCHEDULED') && (() => {
+                    const targetReg = legAircraftReg || activeLeg.aircraftReg || task.aircraftReg;
+                    const targetAc = fleet.find(
+                      (a) => a.registration.toUpperCase() === targetReg.toUpperCase()
+                    );
+                    const targetType = targetAc?.type || activeLeg.aircraftType || task.aircraftType;
+                    const storedLs =
+                      task.status === 'TURNAROUND' || isSingleInbound
+                        ? task.inboundLoadsheet
+                        : task.outboundLoadsheet;
+                    const effectiveLs =
+                      storedLs ||
+                      computeLoadsheetForMission(
+                        targetType,
+                        estMinutes,
+                        '日常客运刚需',
+                        `preflight-${task.id}-${activeLeg.flightNo}-${targetType}`
+                      );
+                    const targetEtdUtc =
+                      task.status === 'TURNAROUND'
+                        ? computedInboundEtd || activeLeg.etdUtc
+                        : activeLeg.etdUtc;
+                    const sbRes = buildSimbriefDispatchUrl({
+                      airlineIcao: profile.airlineIcao || 'CPA',
+                      flightNo: activeLeg.flightNo,
+                      origIcao: activeLeg.depIcao,
+                      destIcao: activeLeg.arrIcao,
+                      aircraftType: targetType,
+                      aircraftReg: targetReg,
+                      aircraftAirframeId: targetAc?.simbriefAirframeId,
+                      airframesByType: profile.simbriefAirframesByType,
+                      units: profile.simbriefUnits === 'LBS' ? 'LBS' : 'KGS',
+                      pax: effectiveLs.paxCount,
+                      cargoKg: effectiveLs.cargoKg,
+                      costIndex: effectiveLs.costIndex,
+                      extraFuelMin: effectiveLs.extraFuelMin,
+                      extraFuelLabel: effectiveLs.extraFuelSimbriefLabel,
+                      etdUtc: targetEtdUtc,
+                    });
+                    const afBadge =
+                      sbRes.airframeSource === 'TAIL'
+                        ? isZh
+                          ? `子机模 ${targetReg}`
+                          : `Tail ${targetReg}`
+                        : sbRes.airframeSource === 'TYPE'
+                        ? isZh
+                          ? `机型 ${targetType}`
+                          : `Type ${targetType}`
+                        : isZh
+                        ? '通用'
+                        : 'Generic';
+                    return (
+                      <a
+                        href={sbRes.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`${afBadge} · ${sbRes.dateParam || ''} · ${effectiveLs.paxCount} PAX · ${(
+                          effectiveLs.cargoKg / 1000
+                        ).toFixed(1)}T · CI ${effectiveLs.costIndex}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 border border-[#38BDF8]/45 text-[11px] font-semibold text-[#38BDF8] transition whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isZh ? 'SimBrief 配载' : 'SimBrief OFP'}</span>
+                        <span className="font-mono text-[10px] text-sky-200/80 hidden sm:inline">
+                          ({afBadge})
+                        </span>
+                      </a>
+                    );
+                  })()}
                 </div>
 
                 {/* Live ETA & ATD Correction Card (At Very Top during Cruise) */}
@@ -2050,23 +2135,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 </div>
               )}
 
-              {/* Quiet Secondary Footer Row: AIRAC & Safe Bottom Undo Step */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
-                <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 font-mono">
-                  <span>AIRAC</span>
-                  <input
-                    type="text"
-                    value={airac}
-                    maxLength={8}
-                    onChange={(e) => setAirac(e.target.value.toUpperCase())}
-                    onBlur={persistTextEditsOnBlur}
-                    className="w-16 h-6 rounded bg-[#0B0F19] border border-slate-800 px-1.5 text-[11px] font-mono text-slate-300 text-center focus:outline-none focus:border-slate-600"
-                  />
-                </div>
-
-                {(task.status === 'OUTBOUND' ||
-                  task.status === 'TURNAROUND' ||
-                  task.status === 'INBOUND') && (
+              {/* Quiet Secondary Footer Row: Safe Bottom Undo Step */}
+              {(task.status === 'OUTBOUND' ||
+                task.status === 'TURNAROUND' ||
+                task.status === 'INBOUND') && (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-800/70">
                   <button
                     type="button"
                     onClick={() => {
@@ -2085,8 +2158,8 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                     <RotateCcw className="w-3 h-3" />
                     <span>{isZh ? '回退上一步' : 'Undo Step'}</span>
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </>
           ) : (
             /* COMPLETED TASK DETAILS */
@@ -2172,9 +2245,6 @@ const LegSummaryBox: React.FC<{
               {formatDurationMinutes(leg.flightMinutes)}
             </span>
           )}
-          <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap">
-            AIRAC {leg.airacCycle}
-          </span>
         </div>
       </div>
 

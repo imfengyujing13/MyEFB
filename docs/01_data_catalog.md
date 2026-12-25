@@ -1,13 +1,13 @@
 # 01 — 初始业务数据字典（机队与航线库）
 
-## 1. 国泰航空（CPA / CX）主线全量预置机队库（共 181 架：161 客 + 20 货）
-> 注：完整保留既有 81 架注册号，并补全至国泰主线 8 大机型 181 架（`A35K` 19、`A359` 30、`B77W` 36、`B773` 17、`A333` 41、`A21N` 18、`B748F` 14、`B744F` 6），初始停场均为 `VHHH`，无个人化硬编码备注。
+## 1. 国泰航空（CPA / CX）主线全量预置机队库（共 182 架：162 客 + 20 货）
+> 注：完整保留既有 81 架注册号，并补全至国泰主线 8 大机型 182 架（`A35K` 19、`A359` 31 含 `B-LQG`、`B77W` 36、`B773` 17、`A333` 41、`A21N` 18、`B748F` 14、`B744F` 6），初始停场均为 `VHHH`，无个人化硬编码备注。
 
 ### A350-1000 (`A35K`) — 共 19 架（客机）
 `B-LXA`, `B-LXB`, `B-LXC`, `B-LXD`, `B-LXE`, `B-LXF`, `B-LXG`, `B-LXH`, `B-LXI`, `B-LXJ`, `B-LXK`, `B-LXL`, `B-LXM`, `B-LXN`, `B-LXO`, `B-LXP`, `B-LXQ`, `B-LXR`, `B-LXS`
 
-### A350-900 (`A359`) — 共 30 架（客机）
-`B-LRA`, `B-LRB`, `B-LRC`, `B-LRD`, `B-LRE`, `B-LRF`, `B-LRG`, `B-LRH`, `B-LRI`, `B-LRJ`, `B-LRK`, `B-LRL`, `B-LRM`, `B-LRN`, `B-LRO`, `B-LRP`, `B-LRQ`, `B-LRR`, `B-LRS`, `B-LRT`, `B-LRU`, `B-LRV`, `B-LRW`, `B-LRX`, `B-LQA`, `B-LQB`, `B-LQC`, `B-LQD`, `B-LQE`, `B-LQF`
+### A350-900 (`A359`) — 共 31 架（客机）
+`B-LRA`, `B-LRB`, `B-LRC`, `B-LRD`, `B-LRE`, `B-LRF`, `B-LRG`, `B-LRH`, `B-LRI`, `B-LRJ`, `B-LRK`, `B-LRL`, `B-LRM`, `B-LRN`, `B-LRO`, `B-LRP`, `B-LRQ`, `B-LRR`, `B-LRS`, `B-LRT`, `B-LRU`, `B-LRV`, `B-LRW`, `B-LRX`, `B-LQA`, `B-LQB`, `B-LQC`, `B-LQD`, `B-LQE`, `B-LQF`, `B-LQG`
 
 ### Boeing 777-300ER (`B77W`) — 共 36 架（客机）
 `B-KPA`, `B-KPB`, `B-KPC`, `B-KPF`, `B-KPM`, `B-KPO`, `B-KQA`, `B-KQB`, `B-KQE`, `B-KQM`, `B-KPG`, `B-KPH`, `B-KPJ`, `B-KPK`, `B-KPL`, `B-KPN`, `B-KPP`, `B-KPQ`, `B-KPR`, `B-KPS`, `B-KPT`, `B-KPU`, `B-KPV`, `B-KPW`, `B-KPX`, `B-KPY`, `B-KPZ`, `B-KQC`, `B-KQD`, `B-KQF`, `B-KQG`, `B-KQH`, `B-KQJ`, `B-KQK`, `B-KQL`, `B-KQN`

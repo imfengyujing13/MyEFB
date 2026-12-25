@@ -138,6 +138,17 @@ export interface OfpBriefing {
   altnMetar?: string;
 }
 
+export interface StoredLoadsheet {
+  paxCount: number;
+  maxPax: number;
+  cargoKg: number;
+  costIndex: number;
+  extraFuelMin: number;
+  extraFuelReason?: string;
+  extraFuelSimbriefLabel?: string;
+  corridorHint?: string;
+}
+
 export interface DispatchLegPlan {
   flightNo: string;
   depIcao: string;
@@ -146,7 +157,7 @@ export interface DispatchLegPlan {
   aircraftReg?: string; // Optional per-leg override (e.g. different tail for return leg)
   aircraftType?: string;
   crewRole?: CrewRole; // 'PIC' (counts toward captain hours) | 'DEADHEAD'
-  airacCycle: string; // Default '2612'
+  airacCycle?: string; // Legacy optional field (not rendered in UI)
   routeString: string;
   routeTag?: RouteTag;
   etdUtc: string; // ISO UTC string
@@ -175,6 +186,9 @@ export interface DispatchTask {
   currentParkedIcao?: string;
   outbound?: DispatchLegPlan;
   inbound?: DispatchLegPlan;
+  // P18.3 Structured Loadsheet Persistence (purely optional, backward compatible)
+  outboundLoadsheet?: StoredLoadsheet;
+  inboundLoadsheet?: StoredLoadsheet;
   // P18.2 Timetable Bidding & Slot Claim Lock (purely optional, lossless backward compatible)
   scheduledSlotId?: string;
   scheduledInboundSlotId?: string;
@@ -195,7 +209,7 @@ export interface FlightLogEntry {
   arrIcao: string;
   altnIcao?: string;
   city: string;
-  airacCycle: string;
+  airacCycle?: string; // Legacy optional field (not rendered in UI)
   routeString: string;
   routeTag?: RouteTag;
   atdUtc: string;

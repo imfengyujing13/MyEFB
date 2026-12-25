@@ -4,6 +4,51 @@
 
 ---
 
+## [P18.3 部署缓存根治、可见 AIRAC UI 移除、全局运营日排他锁、固定时刻表、隔夜换机与子层 Airframe / SimBrief 日期 / Sim Time 回调保护完成] 2026-12-25 14:12 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **任务 0 — 线上版本停滞 81 机根因排查、SW 自动热激活、`B-LQG` 补录与构建版本角标**：
+     - **真实核查结果**：`git log` 与 `git branch -vv` 确认 `HEAD` 与 `origin/main` 已包含 `b4ac9f6`（P18.1）与 `2c47e5f`（P18.2）；线上浏览器滞留 81 机 / P17 的真实根因在于旧版 `app/public/sw.js` 未在 `install` 阶段调用 `self.skipWaiting()` 且未对 `navigate` 绕过 HTTP 缓存（`cache: 'no-cache'`），同时 `main.tsx` 注册 SW 时未设置 `updateViaCache: 'none'`，导致浏览器/PWA 被锁在旧 SW 缓存壳中。
+     - **修复与增强**：升级 `app/public/sw.js`（`install` 立即 `self.skipWaiting()`、`activate` 立即 `self.clients.claim()` 并清理旧缓存、`/sw.js` 永不缓存、`navigate` 强制 `cache: 'no-cache'`）与 `app/src/main.tsx`（`updateViaCache: 'none'` + 启动即触发 `registration.update()`）；在 `app/vite.config.ts` 通过 `define` 注入构建版本与短 SHA（`__APP_VERSION__ = 'v18.3'`、`__GIT_SHA__`）并自动写入 `dist/sw.js` 版本戳；在 `AirlineHubModal` 底部及桌面/移动端不碍眼角标展示 `MyEFB v18.3 · <sha>`。
+     - **补录 `B-LQG`**：核验 `B-LQG` 为国泰真实在役 A350-941（280 座），纳入 `app/src/data/seedData.ts`（国泰总计 **182 架**：162 客 + 20 货，`A359` 共 31 架），升级 `SEED_CATALOG_VERSION = 7`，确认 `v5/v6 → v7` 幂等无损迁移并在拉取旧云端快照时自动回写 Supabase；同步更新 `docs/01_data_catalog.md`、`AGENT.md` 与 `docs/04_review_and_decisions.md`（追加 `DEC-017`）。
+  2. **任务 1 — 全面移除可见 `AIRAC` UI 与文案**：
+     - 清理 `DispatchView`、`LogbookView`、`RouteDetailModal`、`FlightPlanDropzone`、`DispatchModal`、`OccDispatchModal`、`App.tsx` 及 `zh-CN.ts` / `en.ts` 中的全部可见 `AIRAC` 徽章、输入框、列、过滤项与提示语；`efb.ts` 保留可选遗留字段 `airacCycle?: string` 以静默向下兼容旧快照与解析器，全组件扫描 0 处可见 `AIRAC` 残留。
+  3. **任务 2 — 按「运营日」建立全局航班号排他锁（根治人机撞号）**：
+     - 在 `scheduleTimetableEngine.ts` 新增 `getOperatingDayKey(utcMs, hubOffsetMs)` 与三层排他集合（`userLockedFlightDays` + `userLoggedFlightDays` + `aiOccupiedFlightDays`），并导出 `occupiedFlightDayKeys` 贯通至 `livingFleetEngine.ts` 备用/回退排班：用户在 `OUTBOUND` 或 `TURNAROUND` 执飞/等待 `CX185`/`CX186` 时，同运营日内 182 架 AI 绝不重复执行该航班号，且同运营日两架 AI 飞机绝不重飞同号。
+  4. **任务 3 — 严格固定发车时刻表 + T-45m 截止交 AI + 动态定制独立加班号**：
+     - `generateTimetableBiddingMissions` 强制采用 `earliestWindowMs = simNowMs + 45m`（窗口至 `+36h`），所有班表 ETD 严格锚定固定时刻表绝不随 `simNow + 2h` 漂移；一过 `ETD - 45m` 自动移交 AI 并从 OCC 可选单隐藏。
+     - `generateOccMissions`（动态定制）在 `Living Fleet` 开启且命中既有主干目的地时，强制通过 `suggestSafeFlightPair(..., { tier: 'TIER2_EXTRA' })` 分配干净 `CX2xxx` 临时加班号，不再劫持正班号。
+  5. **任务 4 & 5 — 结构化配载持久化、长途隔夜自动换机（~27h 次日班期）与回程 `SimBrief 配载` 按钮**：
+     - 在 `DispatchTask` 新增纯可选 `outboundLoadsheet?: StoredLoadsheet` 与 `inboundLoadsheet?: StoredLoadsheet`（不改 Supabase 表结构）。
+     - 在 `scheduleTimetableEngine.ts` 新增 `resolveOvernightReturnAlignment`，长途（`> 4.5h`）往返自动对齐次日固定回程班次（`~26.5–28h`，回退 `27h = 1620m`）并自动切换 `inbound.aircraftReg` 为另一架兼容新尾号（`buildDispatchFromScheduledSlot`、`buildDispatchFromOccProposal` 与 `App.tsx` `handleLandOutbound` 全链路覆盖）；短途（`<= 4.5h`）维持 `90–120m` 同机快返；过站快捷按钮升级为 `90m / 2.5h / 3h / 16h / 次日班期`。
+     - 在 `DispatchView.tsx` 的 `TURNAROUND` / `SCHEDULED` 航前区新增紧凑 **`SimBrief 配载`** 按钮，直传回程航班号、起降场、所选新注册号与对应子/父层 Airframe ID、固定 `ETD` UTC 日期+时刻及结构化载荷。
+  6. **任务 6 & 7 — 子层注册号 Airframe 直绑 + 批量粘贴导入 + 官方 SimBrief `date=DDMMMYY` URL**：
+     - 重构 `AirlineHubModal.tsx` Airframe 抽屉为 **「1. 子层注册号直绑（含单条增删 + 折叠式批量粘贴导入 `parseBulkAirframeBindings`）」** + **「2. 父层机型默认（Fallback）」**；`App.tsx` 的 `onLearnedAirframe` 优先写入匹配注册号的子层 `aircraft.simbriefAirframeId`；`DispatchView` / `OccDispatchModal` 清晰提示命中层级（`子机模 <REG>` / `机型 <TYPE>` / `通用`）。
+     - 核验 Navigraph/SimBrief 官方参数规范，在 `simbriefService.ts` 新增 `formatSimbriefUtcDate`（`DDMMMYY` 大写 UTC，如 `2026-12-22T22:30Z` → `date=22DEC26&deph=22&depm=30`）。
+  7. **任务 8 — `Sim Time` 往回拨保护（防负值与时间穿越错乱）**：
+     - `computeFtlSummary` 过滤 `ataMs <= nowMs`，当 `simNowMs` 早于最新 PIC 日志时置 `clockBeforeLatestLog: true`、`restMinutes: null`（绝不出现负小时），并在 `OccDispatchModal` 顶部柔和展示 `时钟早于最新日志`。
+     - `getPilotLocationState` 接入可选 `simNowMs` 忽略未来日志；`DispatchView.tsx` 在 `atdMs > activeClockMs` 时锁 `0% · 待起飞`；`scheduleTimetableEngine.ts` 与 `livingFleetEngine.ts` 仅纳入 `<= simNowMs` 的历史日志且缓存键严格锚定当前模拟分钟，确保回调后 182 机全量零 `NaN`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：回程 `SimBrief 配载` 直接放在 `TURNAROUND`/`SCHEDULED` 操作栏首位，批量 Airframe 导入默认折叠按需展开；换机与 `v7` 迁移均自动同步 Hero、地图与 Supabase。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：可见 `AIRAC` 徽章与输入框全面清零进一步降低卡片视觉噪音；底部版本角标采用柔和低对比 `10px` 等宽字，绝不干扰点击区。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`Sim Time` 往回拨保护覆盖 FTL、机长位置、执飞进度、地图与 182 机时刻表全链路；所有新徽章均 `whitespace-nowrap` 且严格双语一致。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：全球运营日排他锁杜绝 `CX185`/`CX186` 人机撞号与 AI 同日撞号，动态定制对主干航点自动分配 `TIER2_EXTRA CX2xxx`，`B-LQG` 等 182 架零个人硬编码。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 18 个组件 0 `<select>` 叠图、45 个源码文件 0 旧冗余文案、`UTC+0` 严控。
+- **新增/修改文件列表**：
+  - `docs/prompts/P18_3_deploy_audit_fixed_timetable_and_simbrief_fixes.md`, `docs/04_review_and_decisions.md`, `docs/01_data_catalog.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`, `AGENT.md`
+  - `app/vite.config.ts`, `app/src/vite-env.d.ts`, `app/public/sw.js`, `app/src/main.tsx`
+  - `app/src/types/efb.ts`, `app/src/data/seedData.ts`, `app/src/data/airlinePresets.ts`
+  - `app/src/services/simbriefService.ts`, `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/livingFleetEngine.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/DispatchView.tsx`, `app/src/components/DispatchModal.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/RouteDetailModal.tsx`, `app/src/components/FlightPlanDropzone.tsx`, `app/src/components/OccDispatchModal.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`
+- **校验与安全检查结果**：
+  - `verify_p18_3.mjs` 7 项核心证明全部通过（部署与 182 机含 `B-LQG` + `v5→v7` 迁移 + SW 自动热激活、全站 0 处可见 `AIRAC` 扫描、运营日 `CX185/186` 排他锁与 0 AI 撞号、固定 ETD + `T-45m` 截止 + 动态 `TIER2_EXTRA`、长途隔夜换机 `~1620m` + 回程 SimBrief 配载 URL + 短途快返、双层 Airframe 解析 + 批量粘贴 + `date=22DEC26&deph=22&depm=30`、`24 DEC → 23 DEC` Sim Time 回调零负值零 `NaN` 进度归 `0%`）。
+  - 全量回归测试 `verify_p18_2.mjs`、`verify_p18_1.mjs`、`verify_p17.mjs`、`verify_p16_1.mjs`、`verify_p16.mjs` 全部 100% 通过；`npm --prefix app run build`（`tsc -b && vite build`）零报错通过（1.35s）；`git grep --cached` 确认零凭据泄露。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可直接从底部角标确认 `v18.3 · <sha>` 生效并验证 182 架机队（含 `B-LQG`）、回程 `SimBrief 配载`、子层注册号 Airframe 批量导入与固定时刻表体验。
+
+---
+
 ## [P18.2 时刻表驱动 AI 机队托管、FIDS 离到港大屏、未来班次预约接班与机身续飞联动完成] 2026-12-24 11:28 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

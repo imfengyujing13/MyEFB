@@ -53,11 +53,11 @@ interface DispatchModalProps {
 }
 
 const TURNAROUND_PRESETS = [
-  { label: '90m 快速过站', minutes: 90 },
-  { label: '2h 标准过站', minutes: 120 },
-  { label: '14h 跨夜休整', minutes: 840 },
-  { label: '18h 次日执飞', minutes: 1080 },
-  { label: '24h 隔日同刻', minutes: 1440 },
+  { label: '90m 短途快返', minutes: 90 },
+  { label: '2.5h 长途快返', minutes: 150 },
+  { label: '3h 标准宽体', minutes: 180 },
+  { label: '16h 跨夜休整', minutes: 960 },
+  { label: '次日班期 (27h)', minutes: 1620 },
 ];
 
 export const DispatchModal: React.FC<DispatchModalProps> = ({
@@ -275,9 +275,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
     }
     if (targetLog.airacCycle) setAiracCycle(targetLog.airacCycle);
     if (targetLog.altnIcao) setAltnIcao(targetLog.altnIcao);
-    setRouteMatchHint(
-      `已复用历史航路 (${targetLog.flightNo} · AIRAC ${targetLog.airacCycle})`
-    );
+    setRouteMatchHint(`已复用历史航路 (${targetLog.flightNo})`);
   };
 
   if (!selectedRoute) return null;
@@ -469,20 +467,6 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                AIRAC 周期
-              </label>
-              <input
-                type="text"
-                value={airacCycle}
-                onChange={(e) => setAiracCycle(e.target.value.toUpperCase())}
-                placeholder="2612"
-                maxLength={8}
-                className="w-full rounded-lg bg-[#0B0F19] border border-slate-700 px-3 py-2.5 text-sm font-mono text-[#38BDF8] font-bold focus:outline-none focus:border-[#38BDF8]"
-              />
             </div>
 
             <div>
@@ -766,8 +750,7 @@ export const DispatchModal: React.FC<DispatchModalProps> = ({
             {(latestOutboundLog || latestInboundLog) && (
               <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#006564]/20 border border-[#006564]/50 text-xs">
                 <span className="text-slate-300 font-mono text-[11px]">
-                  历史库有同航线航路记录 (AIRAC{' '}
-                  {(latestOutboundLog || latestInboundLog)?.airacCycle})
+                  历史库有同航线航路记录 ({(latestOutboundLog || latestInboundLog)?.flightNo})
                 </span>
                 <button
                   type="button"

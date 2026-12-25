@@ -230,14 +230,74 @@ export interface SimbriefDispatchUrlResult {
   url: string;
   resolvedType: string;
   usedCustomAirframe: boolean;
+  airframeSource: 'TAIL' | 'TYPE' | 'GENERIC';
+  dateParam?: string;
   units: SimbriefUnits;
   cargoValueParam?: string;
 }
 
+const SIMBRIEF_MONTHS_UTC = [
+  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+  'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+] as const;
+
+/**
+ * Formats a UTC Date into SimBrief's official Dispatch URL `date` parameter (`DDMMMYY`, e.g. `22DEC26`).
+ * Verified against Navigraph / SimBrief official custom dispatch URL specification.
+ */
+export function formatSimbriefUtcDate(dt: Date): string {
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  const mmm = SIMBRIEF_MONTHS_UTC[dt.getUTCMonth()];
+  const yy = String(dt.getUTCFullYear()).slice(-2);
+  return `${dd}${mmm}${yy}`;
+}
+
+export interface ParsedBulkAirframeEntry {
+  registration: string;
+  airframeId: string;
+  inFleet: boolean;
+}
+
+/**
+ * Parses multi-line user-pasted `REG=AIRFRAME_ID` or `REG AIRFRAME_ID` bindings for child-tail SimBrief Airframe setup.
+ */
+export function parseBulkAirframeBindings(
+  rawText: string,
+  knownRegs?: Set<string>
+): { entries: ParsedBulkAirframeEntry[]; invalidLines: string[] } {
+  const entries: ParsedBulkAirframeEntry[] = [];
+  const invalidLines: string[] = [];
+  const seen = new Map<string, ParsedBulkAirframeEntry>();
+
+  for (const rawLine of rawText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    const match = line.match(/^([A-Za-z0-9-]{3,10})\s*(?:=|:|,|\s+)\s*([A-Za-z0-9_-]{4,64})$/);
+    if (!match) {
+      invalidLines.push(line);
+      continue;
+    }
+    const registration = match[1].toUpperCase();
+    const airframeId = match[2].trim();
+    const entry: ParsedBulkAirframeEntry = {
+      registration,
+      airframeId,
+      inFleet: knownRegs ? knownRegs.has(registration) : true,
+    };
+    seen.set(registration, entry);
+  }
+
+  for (const val of seen.values()) {
+    entries.push(val);
+  }
+  return { entries, invalidLines };
+}
+
 /**
  * Constructs a verified free public SimBrief custom dispatch URL.
- * Parameter verification notes:
- * - `type`: accepts Saved Airframe Internal ID (priority: tail -> type binding -> ICAO type)
+ * Parameter verification notes (Navigraph / SimBrief official spec):
+ * - `type`: accepts Saved Airframe Internal ID (strict priority: child reg ID -> parent type ID -> generic ICAO type)
+ * - `date`: `DDMMMYY` in UTC (e.g. `22DEC26`) paired with `deph` (00-23) & `depm` (00-59)
  * - `units`: uppercase 'KGS' | 'LBS'
  * - `cargo`: metric TONNES when KGS (e.g. 12.4 for 12,400 kg), or THOUSANDS OF POUNDS when LBS
  * - `cruise=CI` + `civalue`: activates Cost Index profile
@@ -251,7 +311,12 @@ export function buildSimbriefDispatchUrl(
   const tailOverride = params.aircraftAirframeId?.trim();
   const typeBinding = params.airframesByType?.[cleanType]?.trim();
   const resolvedType = tailOverride || typeBinding || cleanType;
-  const usedCustomAirframe = Boolean(tailOverride || typeBinding);
+  const airframeSource: 'TAIL' | 'TYPE' | 'GENERIC' = tailOverride
+    ? 'TAIL'
+    : typeBinding
+    ? 'TYPE'
+    : 'GENERIC';
+  const usedCustomAirframe = airframeSource !== 'GENERIC';
 
   const units: SimbriefUnits = params.units === 'LBS' ? 'LBS' : 'KGS';
   const fltDigits = params.flightNo.replace(/^[A-Z]+/i, '').trim() || '101';
@@ -298,9 +363,12 @@ export function buildSimbriefDispatchUrl(
     }
   }
 
+  let dateParam: string | undefined;
   if (params.etdUtc) {
     const dt = new Date(params.etdUtc);
     if (!Number.isNaN(dt.getTime())) {
+      dateParam = formatSimbriefUtcDate(dt);
+      qs.set('date', dateParam);
       qs.set('deph', String(dt.getUTCHours()).padStart(2, '0'));
       qs.set('depm', String(dt.getUTCMinutes()).padStart(2, '0'));
     }
@@ -314,6 +382,8 @@ export function buildSimbriefDispatchUrl(
     url: `https://dispatch.simbrief.com/options/custom?${qs.toString()}`,
     resolvedType,
     usedCustomAirframe,
+    airframeSource,
+    dateParam,
     units,
     cargoValueParam,
   };

@@ -1,8 +1,6 @@
 const SW_VERSION = '__BUILD_VERSION__';
 const CACHE_NAME = `myefb-shell-${SW_VERSION}`;
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
   '/manifest.json',
   '/apple-touch-icon.png',
   '/icon-192.png',
@@ -11,10 +9,11 @@ const SHELL_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
+  // Immediately activate new builds so deployed browsers/PWAs never stay stuck on stale cached shells
+  self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => undefined)
   );
-  // Wait for user confirmation via SKIP_WAITING message so active forms are never abruptly reloaded
 });
 
 self.addEventListener('message', (event) => {
@@ -25,15 +24,17 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
-    )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -42,22 +43,23 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // NEVER cache Supabase Auth / REST / Realtime, SimBrief API, or non-same-origin requests
+  // NEVER cache Supabase Auth / REST / Realtime, SimBrief API, sw.js, or non-same-origin requests
   if (
     url.hostname.endsWith('.supabase.co') ||
     url.hostname.endsWith('simbrief.com') ||
     url.pathname.startsWith('/auth/') ||
-    url.pathname.startsWith('/rest/')
+    url.pathname.startsWith('/rest/') ||
+    url.pathname === '/sw.js'
   ) {
     return;
   }
 
   if (url.origin !== self.location.origin) return;
 
-  // Navigation HTML requests: Network-First with cached index.html fallback when offline
+  // Navigation HTML requests: Always bypass HTTP cache (no-cache) so new Vercel bundles load immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-cache' }))
         .then((res) => {
           if (res && res.status === 200) {
             const copy = res.clone();
@@ -70,7 +72,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static hashed assets & icons: Cache-First
+  // Static hashed assets & icons: Cache-First (immutable content-hashed filenames)
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;

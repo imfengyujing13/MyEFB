@@ -112,7 +112,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [airlineFilter, setAirlineFilter] = useState<string>('ALL');
   const [airportFilter, setAirportFilter] = useState<string>('ALL');
-  const [airacFilter, setAiracFilter] = useState<string>('ALL');
   const [sortMode, setSortMode] = useState<LogSortMode>('SIM_DESC');
   const [flightNoFilter, setFlightNoFilter] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -178,18 +177,15 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
   const [syncFleet, setSyncFleet] = useState<boolean>(true);
 
   // Dynamic Filter Options derived from existing logs
-  const { airacList, airlineList, airportList } = useMemo(() => {
-    const airacs = new Set<string>();
+  const { airlineList, airportList } = useMemo(() => {
     const airlines = new Set<string>();
     const airports = new Set<string>();
     for (const l of logs) {
-      if (l.airacCycle) airacs.add(l.airacCycle);
       airlines.add(inferAirlineIcao(l.flightNo, fleet, l.aircraftReg, l.airlineIcao));
       if (l.depIcao) airports.add(l.depIcao.toUpperCase());
       if (l.arrIcao) airports.add(l.arrIcao.toUpperCase());
     }
     return {
-      airacList: Array.from(airacs).sort().reverse(),
       airlineList: Array.from(airlines).sort(),
       airportList: Array.from(airports).sort(),
     };
@@ -300,7 +296,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
         ) {
           return false;
         }
-        if (airacFilter !== 'ALL' && l.airacCycle !== airacFilter) return false;
         if (flightNoFilter && l.flightNo !== flightNoFilter) return false;
         if (mapFilter) {
           if (mapFilter.mode === 'route' && mapFilter.depIcao && mapFilter.arrIcao) {
@@ -324,7 +319,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
           l.arrIcao.toUpperCase().includes(q) ||
           (l.altnIcao || '').toUpperCase().includes(q) ||
           l.aircraftReg.toUpperCase().includes(q) ||
-          l.airacCycle.toUpperCase().includes(q) ||
           l.routeString.toUpperCase().includes(q) ||
           l.city.toUpperCase().includes(q) ||
           l.remarks.toUpperCase().includes(q)
@@ -342,7 +336,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     searchQuery,
     airlineFilter,
     airportFilter,
-    airacFilter,
     flightNoFilter,
     mapFilter,
     sortMode,
@@ -669,7 +662,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
 
       {/* Compact Multi-Dimensional Filter & Dual-Time Sort Bar */}
       <div className="rounded-2xl bg-[#111827] p-3.5 border border-slate-800 space-y-2.5">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {/* Airline Filter */}
           <select
             value={airlineFilter}
@@ -700,23 +693,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             {airportList.map((icao) => (
               <option key={icao} value={icao}>
                 {icao} · {resolveAirportMeta(icao, customAirports).city}
-              </option>
-            ))}
-          </select>
-
-          {/* AIRAC Filter */}
-          <select
-            value={airacFilter}
-            onChange={(e) => setAiracFilter(e.target.value)}
-            aria-label={t.logbook.airacFilterLabel}
-            className="h-9 rounded-xl bg-[#0B0F19] border border-slate-700/80 px-2.5 font-mono text-xs text-slate-200 focus:outline-none focus:border-[#38BDF8]"
-          >
-            <option value="ALL">
-              {t.logbook.airacFilterLabel}: {t.logbook.allLogs} ({logs.length})
-            </option>
-            {airacList.map((cycle) => (
-              <option key={cycle} value={cycle}>
-                AIRAC {cycle}
               </option>
             ))}
           </select>
@@ -856,9 +832,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     </button>
                     <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-800 text-white border border-slate-700 whitespace-nowrap">
                       {log.aircraftReg} · {log.aircraftType}
-                    </span>
-                    <span className="font-mono text-[11px] px-2 py-0.5 rounded-md bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25 whitespace-nowrap">
-                      AIRAC {log.airacCycle}
                     </span>
                     {log.routeTag && (
                       <span
@@ -1015,7 +988,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                       <div className="flex flex-wrap items-center gap-2 font-mono">
                         <span className="uppercase tracking-wider">
-                          ARCHIVED ROUTE STRING (AIRAC {log.airacCycle})
+                          ARCHIVED ROUTE STRING
                         </span>
                         {log.altnIcao && (
                           <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700">
@@ -1098,17 +1071,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">AIRAC</label>
-                  <input
-                    type="text"
-                    required
-                    value={editAirac}
-                    onChange={(e) => setEditAirac(e.target.value.toUpperCase())}
-                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] font-bold"
-                  />
-                </div>
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">ALTN</label>
                   <input
@@ -1210,7 +1173,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                 compact
               />
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">
                     {isZh ? '航班号' : 'Flight No'}
@@ -1240,18 +1203,6 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-300 mb-1">AIRAC</label>
-                  <input
-                    type="text"
-                    required
-                    value={airacCycle}
-                    onChange={(e) => setAiracCycle(e.target.value.toUpperCase())}
-                    placeholder="2612"
-                    className="w-full h-9 rounded-lg bg-[#0B0F19] border border-slate-700 px-3 text-xs font-mono text-[#38BDF8] font-bold"
-                  />
                 </div>
               </div>
 

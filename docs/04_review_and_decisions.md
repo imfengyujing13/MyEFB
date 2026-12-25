@@ -141,3 +141,13 @@
   2. **双向预约接班锁（`scheduledSlotId`）与并发任务共存**：在 `DispatchTask` 新增纯可选字段 `scheduledSlotId?: string` 与 `plannedHandoverNote?: string`（零 Supabase 表结构变动、向后无损兼容）。用户执飞活跃任务时可安全并存认领未来的 `SCHEDULED` 预约任务；只要存在未归档任务引用某 `slotId`，AI 托管自动让位（标为 `USER_CLAIMED / USER_OPERATING`）；取消预约后立即无缝回归 AI 托管。
   3. **三端联动接班入口**：① `OccDispatchModal` 顶部新增 **`班表接班` | `动态定制`** 双模式（标注 `即时可飞 / AI 抵港接班 / 未来预排`，延续原则 16 紧凑折叠卡）；② 首页顶栏新增 **`离到港 / FIDS`** 航显大屏弹窗（`FidsBoardModal.tsx`，桌面等宽表格 / 390px 双行卡片，支持 DEP/ARR、6h/24h、客/货筛选与一键接班）；③ `AircraftDetailModal` 新增 **`后续班表（未来 24–48h）`** 支持看中单机直接预约其后续航班。
 - **确认人**：决策者（用户）
+
+## DEC-017：移除可见 AIRAC UI、PWA 无感强更新审计、按运营日全局航班号排他锁、固定发车时刻表、隔夜换机与回程 SimBrief 载荷直传及子层 Airframe 绑定（2026-12-25）
+- **背景**：实机验收暴露了 7 项真实运行痛点：① 旧版 PWA Service Worker 等待手动点横幅导致线上浏览器停留在 P17 / 81 架旧包，且国泰真实 `A359` 在役清单漏录 `B-LQG`；② 界面仍残留对模拟飞行日常决策价值低的 `AIRAC` 标签与输入框；③ 用户执飞或外站过站 `CX185/CX186` 时，同运营日 AI 飞机可能撞号；④ OCC 班表接班及动态定制易把定期正班改写为滑动时间（`simNow + 2h`）而非严格锚定固定发车时刻；⑤ 隔夜过站写死粗糙 `24h`、去程飞机傻蹲外站且回程缺少一键 `SimBrief 配载` 按钮及 `date=DDMMMYY` 参数；⑥ SimBrief Saved Airframe 需区分父层机型兜底与子层注册号直绑并支持批量粘贴；⑦ `Sim Time` 回调至早于最新日志时刻时可能产生负休息时长或负进度。
+- **决策**：
+  1. **PWA 强更新与版本可观测性 + `B-LQG` 补全（`SEED_CATALOG_VERSION = 7`）**：`sw.js` 在 `install` 阶段立即 `skipWaiting()`、`activate` 阶段 `clients.claim()` 并对 `navigate` 请求采用 `no-cache` 实时拉取，彻底根治旧包锁死；Vite 构建期注入 `v18.3 · <git-sha>` 角标与设置页版本行；国泰 `A359` 核验补入 `B-LQG`（全主线机队升级为 **182 架**：162 客 + 20 货）。
+  2. **全面移除可见 AIRAC UI（零破坏向下兼容）**：前端所有视图、筛选与词典移除可见 `AIRAC` 渲染与输入框，数据模型保留纯可选字段静默兼容旧快照与 `.fpl/.pln`/SimBrief 解析。
+  3. **按运营日全局航班号排他锁 & 固定发车时刻表**：用户活跃任务（含 `TURNAROUND` 对应的去程与计划回程日）及当日日志占用的航班号全网排他，AI 严禁同日重飞；所有定期正班严格锚定固定 `ETD`（过 `ETD - 45m` 自动交由 AI 飞走不再推给机长），`动态定制` 若命中已有正班目的地强制分配 `TIER2_EXTRA`（`CX2xxx`）并标明 `临时加班`。
+  4. **结构化载荷持久化 + 真实隔夜过站换机 + SimBrief `date=DDMMMYY` 直传**：`DispatchTask` 新增可选 `outboundLoadsheet` / `inboundLoadsheet`；长途隔夜默认对齐下一周期固定回程班次（约 `26.5–28h`）并自动为回程匹配次日抵港接力的新尾号（原机 2.5–3.5h 后由 AI 飞走）；`TURNAROUND` 面板补齐 **`SimBrief 配载`** 按钮；`buildSimbriefDispatchUrl` 严格按官方规范附加 `date=DDMMMYY&deph=HH&depm=MM`。
+  5. **父/子双层 Airframe 绑定 & Sim Time 回调保护**：`AirlineHubModal` 升级为父层机型兜底 + 子层注册号直绑 + 批量粘贴导入，OFP 自动学习优先写入子层注册号；全站（FTL/进度条/地图/位置推演/Living Fleet）加固时间倒退保护，杜绝负休息、负进度与 `NaN`。
+- **确认人**：决策者（用户）

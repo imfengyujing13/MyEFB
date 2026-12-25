@@ -53,7 +53,7 @@ export const FlightPlanDropzone: React.FC<FlightPlanDropzoneProps> = ({
           type: 'success',
           text: `${isZh ? '已解析' : 'Parsed'} ${file.name} (${parsed.format.toUpperCase()}): ${flightLabel}${parsed.depIcao} → ${parsed.arrIcao}${
             parsed.altnIcao ? ` (ALTN ${parsed.altnIcao})` : ''
-          }${parsed.airacCycle ? ` · AIRAC ${parsed.airacCycle}` : ''}`,
+          }`,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : '飞行计划文件解析失败';
@@ -93,7 +93,7 @@ export const FlightPlanDropzone: React.FC<FlightPlanDropzoneProps> = ({
           parsed.flightNo ? `${parsed.flightNo} · ` : ''
         }${parsed.depIcao} → ${parsed.arrIcao}${
           parsed.altnIcao ? ` (ALTN ${parsed.altnIcao})` : ''
-        }${parsed.airacCycle ? ` · AIRAC ${parsed.airacCycle}` : ''}`,
+        }`,
       });
     } catch (err) {
       setStatus({

@@ -628,6 +628,11 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                           ? formatDurationMinutes(ftl.restMinutes)
                           : t.occ.fullRest}
                       </span>
+                      {ftl.clockBeforeLatestLog && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-[10px] text-amber-300 whitespace-nowrap">
+                          {isZh ? '时钟早于最新日志' : 'Clock < Latest Log'}
+                        </span>
+                      )}
                     </div>
 
                     {ftl.lastPicLog && (
@@ -1567,18 +1572,23 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                                     className="rounded border-slate-600 bg-[#0B0F19] text-[#38BDF8] focus:ring-0"
                                   />
                                   <span>
-                                    {t.occ.includePrevRouteLabel} ({p.previousLoggedRoute.flightNo}{' '}
-                                    · {p.previousLoggedRoute.airacCycle})
+                                    {t.occ.includePrevRouteLabel} ({p.previousLoggedRoute.flightNo})
                                   </span>
                                 </label>
                               )}
                             </div>
 
-                            {!simbriefRes.usedCustomAirframe && (
-                              <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                                {t.occ.airframeFallbackHint}
-                              </span>
-                            )}
+                            <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
+                              {simbriefRes.airframeSource === 'TAIL'
+                                ? isZh
+                                  ? `子机模 ${effectiveReg}`
+                                  : `Tail ${effectiveReg}`
+                                : simbriefRes.airframeSource === 'TYPE'
+                                ? isZh
+                                  ? `机型 ${effectiveType}`
+                                  : `Type ${effectiveType}`
+                                : t.occ.airframeFallbackHint}
+                            </span>
                           </div>
                         </div>
                       )}
@@ -1609,11 +1619,17 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         target="_blank"
                         rel="noopener noreferrer"
                         title={
-                          !simbriefRes.usedCustomAirframe
+                          simbriefRes.airframeSource === 'TAIL'
                             ? isZh
-                              ? '未绑定自定义 Airframe，将使用通用机型'
-                              : 'Generic ICAO type (no custom Airframe bound)'
-                            : undefined
+                              ? `子机模 ${effectiveReg} · ${simbriefRes.dateParam || ''}`
+                              : `Tail Airframe ${effectiveReg} · ${simbriefRes.dateParam || ''}`
+                            : simbriefRes.airframeSource === 'TYPE'
+                            ? isZh
+                              ? `机型模板 ${effectiveType} · ${simbriefRes.dateParam || ''}`
+                              : `Type Airframe ${effectiveType} · ${simbriefRes.dateParam || ''}`
+                            : isZh
+                            ? `通用机型 ${effectiveType} · ${simbriefRes.dateParam || ''}`
+                            : `Generic ${effectiveType} · ${simbriefRes.dateParam || ''}`
                         }
                         className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 transition whitespace-nowrap"
                       >

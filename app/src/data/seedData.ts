@@ -4,7 +4,7 @@ export const DEFAULT_AIRAC_CYCLE = '2612';
 export const BASE_HUB_ICAO = 'VHHH';
 export const BASE_HUB_IATA = 'HKG';
 /** Increment whenever new built-in CPA seed routes or aircraft are added for idempotent incremental sync */
-export const SEED_CATALOG_VERSION = 6;
+export const SEED_CATALOG_VERSION = 7;
 
 /**
  * Legacy pre-P14.2 (v1–v3 & P14.1 v4 CX2xxx) built-in CPA flight number pairs (by destIcao).
@@ -55,9 +55,9 @@ export const LEGACY_CPA_SEED_FLIGHT_PAIRS: Record<string, Array<[string, string]
 export const REGIONS: Region[] = ['北美', '欧洲', '非洲', '大洋洲', '日韩', '东南亚'];
 
 /**
- * 国泰航空（CPA / CX）主线全量机队库 — 共 181 架（161 客 + 20 货）
- * 19 架 A35K + 30 架 A359 + 36 架 B77W + 17 架 B773 + 41 架 A333 + 18 架 A21N + 14 架 B748F + 6 架 B744F
- * 严格遵循 docs/01_data_catalog.md，完整保留既有 81 架注册号，初始位置全部为 VHHH
+ * 国泰航空（CPA / CX）主线全量机队库 — 共 182 架（162 客 + 20 货）
+ * 19 架 A35K + 31 架 A359 + 36 架 B77W + 17 架 B773 + 41 架 A333 + 18 架 A21N + 14 架 B748F + 6 架 B744F
+ * 严格遵循 docs/01_data_catalog.md，完整保留既有 81 架注册号并补齐 B-LQG，初始位置全部为 VHHH
  */
 const A35K_REGISTRATIONS = [
   'B-LXA', 'B-LXB', 'B-LXC', 'B-LXD', 'B-LXE',
@@ -71,7 +71,7 @@ const A359_REGISTRATIONS = [
   'B-LRG', 'B-LRH', 'B-LRI', 'B-LRJ', 'B-LRK', 'B-LRL',
   'B-LRM', 'B-LRN', 'B-LRO', 'B-LRP', 'B-LRQ', 'B-LRR',
   'B-LRS', 'B-LRT', 'B-LRU', 'B-LRV', 'B-LRW', 'B-LRX',
-  'B-LQA', 'B-LQB', 'B-LQC', 'B-LQD', 'B-LQE', 'B-LQF',
+  'B-LQA', 'B-LQB', 'B-LQC', 'B-LQD', 'B-LQE', 'B-LQF', 'B-LQG',
 ] as const;
 
 const A21N_REGISTRATIONS = [

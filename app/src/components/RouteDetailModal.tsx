@@ -584,9 +584,6 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = (props) => {
                 >
                   {props.log.crewRole === 'DEADHEAD' ? 'DEADHEAD' : 'PIC'}
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/30 whitespace-nowrap">
-                  AIRAC {props.log.airacCycle}
-                </span>
                 {props.log.altnIcao && (
                   <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-amber-300 border border-amber-500/30 whitespace-nowrap">
                     ALTN {props.log.altnIcao}

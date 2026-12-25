@@ -43,6 +43,7 @@ import {
 } from './livingFleetEngine';
 import {
   AirlineTimetableSnapshot,
+  resolveOvernightReturnAlignment,
   ScheduledFlightSlot,
 } from './scheduleTimetableEngine';
 import { isPolarRoute } from './flightOpsUtils';
@@ -313,7 +314,8 @@ export interface PilotLocationState {
 export function getPilotLocationState(
   tasks: DispatchTask[],
   logs: FlightLogEntry[],
-  homeBaseIcao: string
+  homeBaseIcao: string,
+  simNowMs?: number
 ): PilotLocationState {
   const home = (homeBaseIcao || 'VHHH').trim().toUpperCase();
 
@@ -373,9 +375,17 @@ export function getPilotLocationState(
     };
   }
 
-  // Priority 2: Latest Logbook entry across ALL roles (PIC & DEADHEAD alike!)
-  if (logs.length > 0) {
-    const sorted = [...logs].sort((a, b) => {
+  // Priority 2: Latest Logbook entry at or before simNowMs (Sim Time rewind-safe!)
+  const eligibleLogs =
+    typeof simNowMs === 'number' && Number.isFinite(simNowMs)
+      ? logs.filter((l) => {
+          const t = new Date(l.ataUtc || l.atdUtc || l.createdAtUtc).getTime();
+          return Number.isFinite(t) && t <= simNowMs;
+        })
+      : logs;
+
+  if (eligibleLogs.length > 0) {
+    const sorted = [...eligibleLogs].sort((a, b) => {
       const ta = new Date(a.ataUtc || a.atdUtc || a.createdAtUtc).getTime();
       const tb = new Date(b.ataUtc || b.atdUtc || b.createdAtUtc).getTime();
       return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
@@ -426,6 +436,7 @@ export interface FtlSummary {
   activeDuty?: ActiveDutyStatus;
   lastPicLog?: FlightLogEntry;
   restMinutes: number | null;
+  clockBeforeLatestLog?: boolean; // True when Sim Clock was rewound earlier than latest PIC log
   longHaulRequiredRestMin: number;
   shortHaulRequiredRestMin: number;
   isRestedForLongHaul: boolean;
@@ -490,6 +501,9 @@ export interface OccMissionProposal {
   ftlRecommendedDhReason?: string;
   recommendedAircraftReg: string;
   recommendedAircraftType: string;
+  recommendedInboundAircraftReg?: string; // P18.3 overnight tail swap (fresh tail on return leg)
+  recommendedInboundAircraftType?: string;
+  isExtraSection?: boolean; // True when Dynamic OCC generated a TIER2_EXTRA ad-hoc flight for an existing mainline dest
   recommendedAircraftLiveState?: AircraftLiveState;
   recommendedAircraftTakeover?: boolean;
   handoverSummaryZh?: string;
@@ -1565,12 +1579,24 @@ export function computeFtlSummary(
     .filter((l) => l.crewRole !== 'DEADHEAD')
     .sort((a, b) => new Date(b.ataUtc || b.atdUtc).getTime() - new Date(a.ataUtc || a.atdUtc).getTime());
 
-  const lastPicLog = picLogs[0];
+  // Sim Time rewind protection: ignore future-dated logs relative to nowMs so restMinutes is NEVER negative
+  const pastPicLogs = picLogs.filter((l) => {
+    const tMs = new Date(l.ataUtc || l.atdUtc).getTime();
+    return Number.isFinite(tMs) && tMs <= nowMs;
+  });
+  const clockBeforeLatestLog =
+    picLogs.length > 0 &&
+    picLogs.some((l) => {
+      const tMs = new Date(l.ataUtc || l.atdUtc).getTime();
+      return Number.isFinite(tMs) && tMs > nowMs;
+    });
+
+  const lastPicLog = pastPicLogs[0];
   let restMinutes: number | null = null;
   if (lastPicLog && !activeDuty) {
     const lastEndIso = lastPicLog.ataUtc || lastPicLog.atdUtc;
     const diff = Math.round((nowMs - new Date(lastEndIso).getTime()) / 60000);
-    restMinutes = Math.max(0, diff);
+    restMinutes = Number.isFinite(diff) ? Math.max(0, diff) : 0;
   }
 
   const ms7d = 7 * 24 * 60 * 60 * 1000;
@@ -1579,7 +1605,7 @@ export function computeFtlSummary(
   let rolling7dMinutes = 0;
   let rolling28dMinutes = 0;
 
-  for (const log of picLogs) {
+  for (const log of pastPicLogs) {
     const tMs = new Date(log.ataUtc || log.atdUtc).getTime();
     if (Number.isNaN(tMs)) continue;
     const delta = nowMs - tMs;
@@ -1623,6 +1649,7 @@ export function computeFtlSummary(
     activeDuty,
     lastPicLog,
     restMinutes,
+    clockBeforeLatestLog,
     longHaulRequiredRestMin,
     shortHaulRequiredRestMin,
     isRestedForLongHaul,
@@ -1957,11 +1984,12 @@ function computeScheduleWithCurfewCheck(
     }
   }
 
-  const isLongHaul = eteMinutes >= 360;
+  const isLongHaul = eteMinutes > 270;
+  // Realistic airline turnaround: short-haul quick turn (105m); long-haul overnight next-cycle (~27h = 24h + 3h ground turn)
   let turnaroundMinutes = isLongHaul
     ? dutyMode === 'DH_PIC'
-      ? 26 * 60
-      : 24 * 60
+      ? 27 * 60
+      : 27 * 60
     : 105;
 
   let inboundEtdUtc = addMinutesUtc(outboundEtaUtc, turnaroundMinutes);
@@ -2052,7 +2080,12 @@ export function generateOccMissions(
           customAirports
         )
       : undefined;
-  const pilotLocation = getPilotLocationState(dispatches, logs, homeBase);
+  const pilotLocation = getPilotLocationState(
+    dispatches,
+    logs,
+    homeBase,
+    getActiveClockDate(profile).getTime()
+  );
   const isOutstationMode = pilotLocation.isAtOutstation && !options.forceHomeBase;
   const effectiveDepartureIcao = isOutstationMode
     ? pilotLocation.currentOrProjectedIcao
@@ -2792,11 +2825,28 @@ export function generateOccMissions(
         inboundFlightNo = safePair.outboundFlightNo;
       }
     } else if (cand.existingRoute && !isCargoMission) {
-      outboundFlightNo = cand.existingRoute.outboundFlightNo;
-      inboundFlightNo = cand.existingRoute.inboundFlightNo;
-      flightTier =
-        cand.existingRoute.flightTier || inferTierFromFlightNumber(cand.existingRoute.outboundFlightNo);
-      lockedCatalogPair = true;
+      // Dynamic Custom OCC: never hijack a fixed mainline flight number (e.g. CX185) at a sliding ad-hoc time;
+      // allocate a clean TIER2_EXTRA (CX2xxx) extra-section flight pair when Living Fleet timetable hosting is active!
+      if (livingFleet) {
+        flightTier = 'TIER2_EXTRA';
+        const extraPair = suggestSafeFlightPair(airlinePrefix, cand.occRegion, routes, {
+          tier: 'TIER2_EXTRA',
+          isCargo: false,
+          seedKey: `extra-${effectiveDepartureIcao}-${cand.destIcao}-${options.seedOffset}`,
+          destIcao: cand.destIcao,
+          excludeNumbers: batchUsedFlightNos,
+        });
+        outboundFlightNo = extraPair.outboundFlightNo;
+        inboundFlightNo = extraPair.inboundFlightNo;
+        lockedCatalogPair = false;
+      } else {
+        outboundFlightNo = cand.existingRoute.outboundFlightNo;
+        inboundFlightNo = cand.existingRoute.inboundFlightNo;
+        flightTier =
+          cand.existingRoute.flightTier ||
+          inferTierFromFlightNumber(cand.existingRoute.outboundFlightNo);
+        lockedCatalogPair = true;
+      }
     } else {
       flightTier = classifyFlightNumberTier({
         destIcao: cand.destIcao,
@@ -3081,21 +3131,56 @@ export function buildDispatchFromOccProposal(
     remarks: remarkLine,
   };
 
+  const isOvernightReturn = tripType === 'ROUND_TRIP' && proposal.turnaroundMinutes >= 12 * 60;
+  const inboundReg =
+    isOvernightReturn && proposal.recommendedInboundAircraftReg
+      ? proposal.recommendedInboundAircraftReg
+      : reg;
+  const inboundAc = overrides.fleet.find(
+    (a) => a.registration.toUpperCase() === inboundReg.toUpperCase()
+  );
+  const inboundAcType =
+    inboundAc?.type || proposal.recommendedInboundAircraftType || acType;
+
+  const inboundLoadsheet =
+    tripType === 'ROUND_TRIP'
+      ? {
+          ...computeLoadsheetForMission(
+            inboundAcType,
+            proposal.eteMinutes,
+            proposal.demandTag,
+            `in-${proposal.destIcao}-${proposal.inboundFlightNo}-${inboundAcType}`
+          ),
+          corridorHint: proposal.corridorGuidanceZh,
+        }
+      : undefined;
+
+  const outboundStoredLoadsheet = {
+    ...loadsheet,
+    corridorHint: proposal.corridorGuidanceZh,
+  };
+
   const inboundPlan =
     tripType === 'ROUND_TRIP'
       ? {
           flightNo: proposal.inboundFlightNo,
           depIcao: proposal.destIcao,
           arrIcao: proposal.originIcao,
-          aircraftReg: reg,
-          aircraftType: acType,
+          aircraftReg: inboundReg,
+          aircraftType: inboundAcType,
           crewRole: inboundCrewRole,
           airacCycle: DEFAULT_AIRAC_CYCLE,
           routeString: '',
           routeTag: '标准航路' as const,
           etdUtc: proposal.inboundEtdUtc,
           etaUtc: proposal.inboundEtaUtc,
-          remarks: remarkLine,
+          remarks: inboundLoadsheet
+            ? `[OCC ${proposal.demandTag}] · ${formatLoadsheetSummary(
+                inboundLoadsheet,
+                units,
+                true
+              )} · ${proposal.corridorGuidanceZh}`
+            : remarkLine,
         }
       : undefined;
 
@@ -3113,6 +3198,8 @@ export function buildDispatchFromOccProposal(
     turnaroundMinutes: proposal.turnaroundMinutes,
     outbound: outboundPlan,
     inbound: inboundPlan,
+    outboundLoadsheet: outboundStoredLoadsheet,
+    inboundLoadsheet,
     scheduledSlotId: proposal.scheduledSlotId,
     scheduledInboundSlotId:
       tripType === 'ROUND_TRIP' ? proposal.scheduledInboundSlotId : undefined,
@@ -3442,7 +3529,7 @@ export function generateTimetableBiddingMissions(
     customAirports
   );
   const timetable = livingFleet.timetable;
-  const pilotLocation = getPilotLocationState(dispatches, logs, homeBase);
+  const pilotLocation = getPilotLocationState(dispatches, logs, homeBase, simNowMs);
   const isOutstationMode = pilotLocation.isAtOutstation && !options.forceHomeBase;
   const effectiveDepartureIcao = isOutstationMode
     ? pilotLocation.currentOrProjectedIcao
@@ -3457,8 +3544,9 @@ export function generateTimetableBiddingMissions(
   const bucketDef =
     OCC_DURATION_BUCKETS.find((b) => b.id === options.durationBucket) || OCC_DURATION_BUCKETS[0];
 
-  const earliestWindowMs = simNowMs - 10 * 60_000;
-  const latestWindowMs = simNowMs + 48 * 3600_000;
+  // Strict Fixed Timetable Cutoff: once ETD - 45m < simNow, AI flies that departure on time (never re-pushed to pilot!)
+  const earliestWindowMs = simNowMs + 45 * 60_000;
+  const latestWindowMs = simNowMs + 36 * 3600_000;
 
   // Candidate unclaimed timetable slots departing effectiveDepartureIcao within next 48h
   const matchingSlots = timetable.slots.filter((slot) => {
@@ -3603,16 +3691,46 @@ export function generateTimetableBiddingMissions(
     const corridor = generateCorridorGuidance(slot.originIcao, slot.destIcao, occRegion, customAirports);
     const previousLoggedRoute = findLatestLoggedRoute(logs, slot.originIcao, slot.destIcao);
 
-    const turnaroundMinutes =
-      pairedSlot && pairedSlot.etdMs > slot.etaMs
-        ? Math.max(45, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
-        : slot.turnaroundMinAfter || (slot.durationMin >= 360 ? 180 : 90);
-    const inboundEtdUtc = pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
-    const inboundEtaUtc = pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
+    const isLongHaulOvernight = hasPairedReturn && slot.durationMin > 270;
+    const overnightAlignment = isLongHaulOvernight
+      ? resolveOvernightReturnAlignment({
+          timetable,
+          outstationIcao: slot.destIcao,
+          homeBaseIcao: slot.originIcao,
+          outboundEtaUtc: slot.etaUtc,
+          outboundAircraftReg: slot.aircraftReg,
+          outboundAircraftType: slot.aircraftType,
+          eteMinutes: slot.durationMin,
+          fleet,
+        })
+      : null;
+
+    const turnaroundMinutes = overnightAlignment
+      ? overnightAlignment.turnaroundMinutes
+      : pairedSlot && pairedSlot.etdMs > slot.etaMs
+      ? Math.max(60, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
+      : slot.turnaroundMinAfter || (slot.durationMin <= 270 ? 105 : 180);
+    const inboundEtdUtc = overnightAlignment
+      ? overnightAlignment.inboundEtdUtc
+      : pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
+    const inboundEtaUtc = overnightAlignment
+      ? overnightAlignment.inboundEtaUtc
+      : pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
+    const scheduledInboundSlotId = overnightAlignment
+      ? overnightAlignment.inboundSlot?.slotId
+      : hasPairedReturn
+      ? pairedSlot?.slotId
+      : undefined;
+    const recommendedInboundAircraftReg = overnightAlignment
+      ? overnightAlignment.recommendedAircraftReg
+      : slot.aircraftReg;
+    const recommendedInboundAircraftType = overnightAlignment
+      ? overnightAlignment.recommendedAircraftType
+      : slot.aircraftType;
     const reportUtc = addMinutesUtc(slot.etdUtc, -75);
     const blockMinutes = slot.durationMin + 30;
     const fdpMinutes =
-      slot.durationMin >= 360 || !hasPairedReturn
+      slot.durationMin > 270 || !hasPairedReturn
         ? 75 + blockMinutes
         : 75 + blockMinutes * 2 + turnaroundMinutes;
 
@@ -3657,12 +3775,14 @@ export function generateTimetableBiddingMissions(
       inboundCrewRole,
       recommendedAircraftReg: slot.aircraftReg,
       recommendedAircraftType: slot.aircraftType,
+      recommendedInboundAircraftReg,
+      recommendedInboundAircraftType,
       recommendedAircraftLiveState: snap?.liveState,
       recommendedAircraftTakeover: false,
       handoverSummaryZh,
       handoverSummaryEn,
       scheduledSlotId: slot.slotId,
-      scheduledInboundSlotId: hasPairedReturn ? pairedSlot?.slotId : undefined,
+      scheduledInboundSlotId,
       readinessKind,
       readinessLabelZh,
       readinessLabelEn,
@@ -3741,12 +3861,30 @@ export function buildDispatchFromScheduledSlot(
   );
   const originMeta = resolveAirportMeta(slot.originIcao, options.customAirports);
   const destMeta = resolveAirportMeta(slot.destIcao, options.customAirports);
-  const turnaroundMinutes =
-    pairedSlot && pairedSlot.etdMs > slot.etaMs
-      ? Math.max(45, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
-      : slot.turnaroundMinAfter || (slot.durationMin >= 360 ? 180 : 90);
-  const inboundEtdUtc = pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
-  const inboundEtaUtc = pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
+  const isLongHaulOvernight = useRoundTrip && slot.durationMin > 270;
+  const overnightAlignment = isLongHaulOvernight
+    ? resolveOvernightReturnAlignment({
+        timetable,
+        outstationIcao: slot.destIcao,
+        homeBaseIcao: slot.originIcao,
+        outboundEtaUtc: slot.etaUtc,
+        outboundAircraftReg: slot.aircraftReg,
+        outboundAircraftType: slot.aircraftType,
+        eteMinutes: slot.durationMin,
+        fleet: options.fleet,
+      })
+    : null;
+  const turnaroundMinutes = overnightAlignment
+    ? overnightAlignment.turnaroundMinutes
+    : pairedSlot && pairedSlot.etdMs > slot.etaMs
+    ? Math.max(60, Math.round((pairedSlot.etdMs - slot.etaMs) / 60_000))
+    : slot.turnaroundMinAfter || (slot.durationMin <= 270 ? 105 : 180);
+  const inboundEtdUtc = overnightAlignment
+    ? overnightAlignment.inboundEtdUtc
+    : pairedSlot?.etdUtc || addMinutesUtc(slot.etaUtc, turnaroundMinutes);
+  const inboundEtaUtc = overnightAlignment
+    ? overnightAlignment.inboundEtaUtc
+    : pairedSlot?.etaUtc || addMinutesUtc(inboundEtdUtc, slot.durationMin);
   const flightTier = slot.flightTier || (slot.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP');
   const tierMeta = getTierEconomicMeta(flightTier);
 
@@ -3778,8 +3916,12 @@ export function buildDispatchFromScheduledSlot(
     inboundCrewRole: 'PIC',
     recommendedAircraftReg: slot.aircraftReg,
     recommendedAircraftType: slot.aircraftType,
+    recommendedInboundAircraftReg: overnightAlignment?.recommendedAircraftReg || slot.aircraftReg,
+    recommendedInboundAircraftType: overnightAlignment?.recommendedAircraftType || slot.aircraftType,
     scheduledSlotId: slot.slotId,
-    scheduledInboundSlotId: useRoundTrip ? pairedSlot?.slotId : undefined,
+    scheduledInboundSlotId: useRoundTrip
+      ? overnightAlignment?.inboundSlot?.slotId || pairedSlot?.slotId
+      : undefined,
     prevLegSummary: slot.prevLegSummary,
     reportUtc: addMinutesUtc(slot.etdUtc, -75),
     outboundEtdUtc: slot.etdUtc,

@@ -46,9 +46,13 @@ import {
 } from './utils/livingFleetEngine';
 import {
   buildDispatchFromScheduledSlot,
+  computeLoadsheetForMission,
   getPilotLocationState,
 } from './utils/occScheduler';
-import { ScheduledFlightSlot } from './utils/scheduleTimetableEngine';
+import {
+  resolveOvernightReturnAlignment,
+  ScheduledFlightSlot,
+} from './utils/scheduleTimetableEngine';
 import {
   ensureRouteUnlockedOnLanding,
   purgeUnflownSeedRoutes,
@@ -284,7 +288,8 @@ export const App: React.FC = () => {
     }, 1800);
   }, [cloudUser, pushCurrentLocalToCloud, syncConflict]);
 
-  // Auto-learn SimBrief Saved Airframe Internal ID from fetched OFPs when unbound
+  // Auto-learn SimBrief Saved Airframe Internal ID from fetched OFPs:
+  // Strict priority: write to matching child aircraft registration FIRST; only fall back to parent type if no reg match.
   useEffect(() => {
     const onLearnedAirframe = (e: Event) => {
       const detail = (
@@ -292,8 +297,35 @@ export const App: React.FC = () => {
       ).detail;
       const acType = detail?.aircraftType?.trim().toUpperCase();
       const airframeId = detail?.airframeId?.trim();
-      if (!acType || !airframeId) return;
+      const acReg = detail?.aircraftReg?.trim().toUpperCase();
+      if (!airframeId) return;
 
+      if (acReg) {
+        let learnedOnTail = false;
+        setFleet((prev) => {
+          const idx = prev.findIndex((a) => a.registration.toUpperCase() === acReg);
+          if (idx === -1) return prev;
+          if (prev[idx].simbriefAirframeId === airframeId) {
+            learnedOnTail = true;
+            return prev;
+          }
+          learnedOnTail = true;
+          const next = prev.map((a, i) =>
+            i === idx ? { ...a, simbriefAirframeId: airframeId } : a
+          );
+          void storageService.saveFleet(next).then(scheduleCloudPush);
+          showToast(
+            locale === 'zh-CN'
+              ? `已自动绑定子机模 ${acReg} (${airframeId})`
+              : `Auto-bound child airframe ${acReg} (${airframeId})`,
+            'info'
+          );
+          return next;
+        });
+        if (learnedOnTail) return;
+      }
+
+      if (!acType) return;
       setProfile((prev) => {
         const existing = prev.simbriefAirframesByType?.[acType];
         if (existing) return prev;
@@ -307,8 +339,8 @@ export const App: React.FC = () => {
         void storageService.saveProfile(nextProfile).then(scheduleCloudPush);
         showToast(
           locale === 'zh-CN'
-            ? `已自动记住 ${acType} 的 SimBrief Airframe (${airframeId})`
-            : `Auto-learned SimBrief Airframe for ${acType} (${airframeId})`,
+            ? `已自动记住机型 ${acType} 默认 Airframe (${airframeId})`
+            : `Auto-learned default Airframe for ${acType} (${airframeId})`,
           'info'
         );
         return nextProfile;
@@ -939,9 +971,54 @@ export const App: React.FC = () => {
     updateFleet(nextFleet);
 
     // 3. Transition Task to TURNAROUND (if Round-Trip) or COMPLETED (if One-Way)
+    // For overnight long-haul turnarounds (>= 12h), align to next fixed return cycle & auto-swap to a fresh compatible tail
     const isRoundTrip = target.tripType === 'ROUND_TRIP' && Boolean(target.inbound);
-    const nextInboundEtd = addMinutesUtc(ataIso, target.turnaroundMinutes);
-    const nextInboundEta = addMinutesUtc(nextInboundEtd, estMin);
+    const isOvernightTurn = isRoundTrip && target.turnaroundMinutes >= 12 * 60;
+    const overnightSwap =
+      isOvernightTurn && target.inbound
+        ? resolveOvernightReturnAlignment({
+            timetable: livingFleetOverview.timetable,
+            outstationIcao,
+            homeBaseIcao: target.inbound.arrIcao,
+            outboundEtaUtc: ataIso,
+            outboundAircraftReg: legReg,
+            outboundAircraftType: legType,
+            eteMinutes: estMin,
+            fleet: nextFleet,
+          })
+        : null;
+
+    const effectiveTurnaroundMin = overnightSwap
+      ? overnightSwap.turnaroundMinutes
+      : target.turnaroundMinutes;
+    const nextInboundEtd = overnightSwap
+      ? overnightSwap.inboundEtdUtc
+      : addMinutesUtc(ataIso, effectiveTurnaroundMin);
+    const nextInboundEta = overnightSwap
+      ? overnightSwap.inboundEtaUtc
+      : addMinutesUtc(nextInboundEtd, estMin);
+    const currentInboundReg = target.inbound?.aircraftReg || legReg;
+    const nextInboundReg =
+      isOvernightTurn &&
+      currentInboundReg.toUpperCase() === legReg.toUpperCase() &&
+      overnightSwap?.recommendedAircraftReg
+        ? overnightSwap.recommendedAircraftReg
+        : currentInboundReg;
+    const nextInboundAc = nextFleet.find(
+      (a) => a.registration.toUpperCase() === nextInboundReg.toUpperCase()
+    );
+    const nextInboundType =
+      nextInboundAc?.type || overnightSwap?.recommendedAircraftType || legType;
+    const ensuredInboundLoadsheet =
+      target.inboundLoadsheet ||
+      (isRoundTrip && target.inbound
+        ? computeLoadsheetForMission(
+            nextInboundType,
+            estMin,
+            '日常客运刚需',
+            `in-${outstationIcao}-${target.inbound.flightNo}-${nextInboundType}`
+          )
+        : undefined);
 
     const nextDispatches = dispatches.map((t) => {
       if (t.id !== taskId || !t.outbound) return t;
@@ -949,7 +1026,11 @@ export const App: React.FC = () => {
         ...t,
         status: isRoundTrip ? ('TURNAROUND' as const) : ('COMPLETED' as const),
         outboundCrewRole: crewRole,
+        turnaroundMinutes: effectiveTurnaroundMin,
         currentParkedIcao: isRoundTrip ? outstationIcao : undefined,
+        inboundLoadsheet: ensuredInboundLoadsheet,
+        scheduledInboundSlotId:
+          t.scheduledInboundSlotId || overnightSwap?.inboundSlot?.slotId,
         updatedAtUtc: new Date().toISOString(),
         outbound: {
           ...t.outbound,
@@ -967,6 +1048,8 @@ export const App: React.FC = () => {
         inbound: t.inbound
           ? {
               ...t.inbound,
+              aircraftReg: nextInboundReg,
+              aircraftType: nextInboundType,
               etdUtc: nextInboundEtd,
               etaUtc: nextInboundEta,
             }
@@ -1426,7 +1509,12 @@ export const App: React.FC = () => {
             routes={routes}
             customAirports={customAirports}
             onOpenNewDispatch={() => {
-              const pilotLoc = getPilotLocationState(dispatches, logs, profile.homeBase || 'VHHH');
+              const pilotLoc = getPilotLocationState(
+                dispatches,
+                logs,
+                profile.homeBase || 'VHHH',
+                getActiveClockDate(profile, livingFleetTickMs).getTime()
+              );
               if (pilotLoc.status === 'AT_OUTSTATION_IDLE' && pilotLoc.isAtOutstation) {
                 const outIcao = pilotLoc.currentOrProjectedIcao;
                 const matchedOutRoute = routes.find(
@@ -1628,7 +1716,7 @@ export const App: React.FC = () => {
                   true
                 )
               );
-              showToast(`已归档航班 ${enriched.flightNo} (AIRAC ${enriched.airacCycle})`);
+              showToast(`已归档航班 ${enriched.flightNo}`);
             }}
             onEditLog={(updated) => {
               const nextLogs = logs.map((l) => (l.id === updated.id ? updated : l));
@@ -1662,15 +1750,25 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Footer Status Strip (Desktop/Tablet) */}
+      {/* Footer Status Strip (Desktop/Tablet + Subtle Mobile Build Version Tag) */}
       <footer className="hidden md:block border-t border-slate-800/80 bg-[#0B0F19]/90 py-3 px-4 sm:px-6 text-[11px] text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 font-mono">
-          <span>{t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase})</span>
+          <span>
+            {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
+            <span className="text-slate-400">
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v18.3'} ·{' '}
+              {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
+            </span>
+          </span>
           <span>
             {t.app.allUtcNote} · FLEET: {fleet.length} · ROUTES: {routes.length} PAIRS ({routes.length * 2} FLIGHTS)
           </span>
         </div>
       </footer>
+      <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v18.3'} ·{' '}
+        {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
+      </div>
 
       {/* Airline & Hub Modal */}
       {hubModalOpen && (
@@ -1683,6 +1781,22 @@ export const App: React.FC = () => {
           onUpdateProfile={(next) => {
             updateProfile(next);
             showToast(`已更新基地为 ${next.homeBase} (${next.airlineName})`);
+          }}
+          onUpdateAircraftAirframes={(updates) => {
+            const nextFleet = fleet.map((ac) => {
+              const key = ac.registration.toUpperCase();
+              if (Object.prototype.hasOwnProperty.call(updates, key)) {
+                return { ...ac, simbriefAirframeId: updates[key] };
+              }
+              return ac;
+            });
+            updateFleet(nextFleet);
+            showToast(
+              locale === 'zh-CN'
+                ? '已更新子机模 SimBrief Airframe 绑定'
+                : 'Updated child airframe bindings',
+              'info'
+            );
           }}
           onImportPreset={handleImportPreset}
           onRemovePreset={handleRemovePreset}
@@ -1806,7 +1920,12 @@ export const App: React.FC = () => {
 
       {/* Base FIDS Departures & Arrivals Board Modal (P18.2) */}
       {fidsModalOpen && profile.livingFleetEnabled !== false && (() => {
-        const pilotLoc = getPilotLocationState(dispatches, logs, profile.homeBase || 'VHHH');
+        const pilotLoc = getPilotLocationState(
+          dispatches,
+          logs,
+          profile.homeBase || 'VHHH',
+          getActiveClockDate(profile, livingFleetTickMs).getTime()
+        );
         return (
           <FidsBoardModal
             profile={profile}

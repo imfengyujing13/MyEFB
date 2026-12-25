@@ -24,6 +24,7 @@ import {
   AircraftUpcomingFlight,
   AirlineTimetableSnapshot,
   buildAirlineTimetable,
+  getOperatingDayKey,
   makeTimetableSlotId,
 } from './scheduleTimetableEngine';
 import { calculateGreatCircleNm, resolveAirportMeta } from './timeUtils';
@@ -792,6 +793,21 @@ export function computeLivingFleetSnapshot(
     else logsByReg.set(regKey, [log]);
   }
 
+  // Global per-operating-day flight exclusivity set shared with fallback/standby jets
+  const globalOccupiedFlightDays = new Set<string>(timetable.occupiedFlightDayKeys);
+  const isFlightDayOccupied = (etdMs: number, flightNumber: string): boolean => {
+    const key = `${getOperatingDayKey(etdMs, timetable.hubOffsetMs)}::${normalizeFlightNumber(
+      flightNumber
+    )}`;
+    return globalOccupiedFlightDays.has(key);
+  };
+  const reserveFlightDay = (etdMs: number, flightNumber: string) => {
+    const key = `${getOperatingDayKey(etdMs, timetable.hubOffsetMs)}::${normalizeFlightNumber(
+      flightNumber
+    )}`;
+    globalOccupiedFlightDays.add(key);
+  };
+
   // Cache candidate route pools per (airlineIcao, homeBase, typeBucket)
   const routePoolCache = new Map<string, ResolvedAiRoute[]>();
   const getRoutePool = (
@@ -1286,6 +1302,7 @@ export function computeLivingFleetSnapshot(
       }
     } else {
       // Standby / secondary-airline fallback: O(1) deterministic epoch-aligned cycle bracket around simNowMs
+      // Strictly checks globalOccupiedFlightDays so standby aircraft NEVER duplicate an active user/AI flight number on the same operating day!
       const cycles = generateEpochCyclesAround(simNowMs, 5, 2);
       liveState = 'IDLE_READY';
       readyReason = 'STANDBY';
@@ -1295,6 +1312,17 @@ export function computeLivingFleetSnapshot(
       const upcomingCutoff = simNowMs + 48 * 3600_000;
 
       for (const cyc of cycles) {
+        if (
+          isPrimaryAirline &&
+          (isFlightDayOccupied(cyc.outLeg.atdMs, cyc.outLeg.flightNumber) ||
+            isFlightDayOccupied(cyc.inLeg.atdMs, cyc.inLeg.flightNumber))
+        ) {
+          continue;
+        }
+        if (isPrimaryAirline) {
+          reserveFlightDay(cyc.outLeg.atdMs, cyc.outLeg.flightNumber);
+          reserveFlightDay(cyc.inLeg.atdMs, cyc.inLeg.flightNumber);
+        }
         if (cyc.outLeg.atdMs > simNowMs && cyc.outLeg.atdMs <= upcomingCutoff) {
           const outSid = makeTimetableSlotId(
             airlineIcao,

@@ -7,8 +7,9 @@ import './index.css';
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { updateViaCache: 'none' })
       .then((registration) => {
+        registration.update().catch(() => {});
         const notifyUpdate = () => {
           window.dispatchEvent(
             new CustomEvent('myefb:sw-update-available', { detail: { registration } })

@@ -1,7 +1,27 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-function injectSwBuildVersionPlugin(): Plugin {
+async function resolveGitShortSha(): Promise<string> {
+  try {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+      ?.env;
+    const envSha = env?.VERCEL_GIT_COMMIT_SHA || env?.GITHUB_SHA;
+    if (envSha && envSha.trim().length >= 7) {
+      return envSha.trim().slice(0, 7);
+    }
+    const cpSpec = 'node:child_process';
+    const cp = (await import(/* @vite-ignore */ cpSpec)) as {
+      execSync: (cmd: string, opts: { encoding: string }) => string;
+    };
+    return cp.execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim().slice(0, 7) || 'dev';
+  } catch {
+    return 'dev';
+  }
+}
+
+const APP_VERSION = 'v18.3';
+
+function injectSwBuildVersionPlugin(gitSha: string): Plugin {
   return {
     name: 'myefb-inject-sw-version',
     apply: 'build',
@@ -21,7 +41,7 @@ function injectSwBuildVersionPlugin(): Plugin {
           .slice(0, 14);
         await fs.writeFile(
           swPath,
-          raw.replace(/__BUILD_VERSION__/g, `v${versionStamp}`),
+          raw.replace(/__BUILD_VERSION__/g, `${APP_VERSION}-${gitSha}-${versionStamp}`),
           'utf8'
         );
       } catch {
@@ -31,32 +51,39 @@ function injectSwBuildVersionPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), injectSwBuildVersionPlugin()],
-  server: {
-    port: 5173,
-    host: true,
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('globalAirports.json')) {
-            return 'airports-db';
-          }
-          if (
-            id.includes('node_modules/d3-geo') ||
-            id.includes('node_modules/topojson-client') ||
-            id.includes('node_modules/world-atlas')
-          ) {
-            return 'map-vendor';
-          }
-          if (id.includes('node_modules/@supabase/')) {
-            return 'supabase-vendor';
-          }
-          return undefined;
+export default defineConfig(async () => {
+  const gitSha = await resolveGitShortSha();
+  return {
+    define: {
+      __APP_VERSION__: JSON.stringify(APP_VERSION),
+      __GIT_SHA__: JSON.stringify(gitSha),
+    },
+    plugins: [react(), injectSwBuildVersionPlugin(gitSha)],
+    server: {
+      port: 5173,
+      host: true,
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('globalAirports.json')) {
+              return 'airports-db';
+            }
+            if (
+              id.includes('node_modules/d3-geo') ||
+              id.includes('node_modules/topojson-client') ||
+              id.includes('node_modules/world-atlas')
+            ) {
+              return 'map-vendor';
+            }
+            if (id.includes('node_modules/@supabase/')) {
+              return 'supabase-vendor';
+            }
+            return undefined;
+          },
         },
       },
     },
-  },
+  };
 });

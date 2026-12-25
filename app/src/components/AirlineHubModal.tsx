@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AIRLINE_PRESETS, AirlinePreset } from '../data/airlinePresets';
 import { useI18n } from '../i18n/I18nContext';
+import { parseBulkAirframeBindings } from '../services/simbriefService';
 import {
   Aircraft,
   AirportMeta,
@@ -34,6 +35,7 @@ interface AirlineHubModalProps {
   customAirports: Record<string, AirportMeta>;
   onClose: () => void;
   onUpdateProfile: (next: PilotProfile) => void;
+  onUpdateAircraftAirframes?: (updates: Record<string, string | undefined>) => void;
   onImportPreset: (preset: AirlinePreset) => void;
   onRemovePreset: (preset: AirlinePreset) => void;
   onResetFleetAndRoutes: () => void;
@@ -47,6 +49,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   customAirports,
   onClose,
   onUpdateProfile,
+  onUpdateAircraftAirframes,
   onImportPreset,
   onRemovePreset,
   onResetFleetAndRoutes,
@@ -56,6 +59,11 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const isZh = locale === 'zh-CN';
   const [showDangerZone, setShowDangerZone] = useState<boolean>(false);
   const [showAirframeDrawer, setShowAirframeDrawer] = useState<boolean>(false);
+  const [showBulkPaste, setShowBulkPaste] = useState<boolean>(false);
+  const [childRegInput, setChildRegInput] = useState<string>('');
+  const [childIdInput, setChildIdInput] = useState<string>('');
+  const [bulkPasteText, setBulkPasteText] = useState<string>('');
+  const [bulkAppliedMsg, setBulkAppliedMsg] = useState<string | null>(null);
 
   // Editable current base & profile fields
   const [homeBase, setHomeBase] = useState<string>(profile.homeBase);
@@ -80,6 +88,25 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
     () => Array.from(new Set(fleet.map((a) => a.type.toUpperCase()))).sort(),
     [fleet]
   );
+  const boundChildAircraft = useMemo(
+    () =>
+      fleet
+        .filter((a) => Boolean(a.simbriefAirframeId && a.simbriefAirframeId.trim()))
+        .sort((a, b) => a.registration.localeCompare(b.registration)),
+    [fleet]
+  );
+  const fleetRegSet = useMemo(
+    () => new Set(fleet.map((a) => a.registration.toUpperCase())),
+    [fleet]
+  );
+  const parsedBulk = useMemo(
+    () => parseBulkAirframeBindings(bulkPasteText, fleetRegSet),
+    [bulkPasteText, fleetRegSet]
+  );
+  const buildVersionTag =
+    typeof __APP_VERSION__ !== 'undefined' && typeof __GIT_SHA__ !== 'undefined'
+      ? `${__APP_VERSION__} · ${__GIT_SHA__}`
+      : 'v18.3 · dev';
 
   const toggleTypeRating = (code: string) => {
     setTypeRatings((prev) =>
@@ -373,32 +400,200 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                   <span>{t.hubModal.airframeBindingToggle}</span>
                 </span>
                 <span className="font-mono text-[10px] text-slate-500">
-                  {Object.values(airframesByType).filter((v) => v.trim()).length}/{fleetTypes.length}
+                  {isZh
+                    ? `子机 ${boundChildAircraft.length} · 机型 ${
+                        Object.values(airframesByType).filter((v) => v.trim()).length
+                      }/${fleetTypes.length}`
+                    : `Tails ${boundChildAircraft.length} · Types ${
+                        Object.values(airframesByType).filter((v) => v.trim()).length
+                      }/${fleetTypes.length}`}
                 </span>
               </button>
               {showAirframeDrawer && (
-                <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-2">
-                  <p className="text-[11px] text-slate-400">{t.hubModal.airframeBindingHint}</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {fleetTypes.map((code) => (
-                      <div key={code} className="flex items-center gap-2">
-                        <span className="w-14 shrink-0 font-mono text-[11px] font-bold text-[#38BDF8]">
-                          {code}
-                        </span>
-                        <input
-                          type="text"
-                          value={airframesByType[code] || ''}
-                          onChange={(e) =>
-                            setAirframesByType((prev) => ({
-                              ...prev,
-                              [code]: e.target.value,
-                            }))
-                          }
-                          placeholder={isZh ? '留空回退通用机型' : 'Leave blank for generic'}
-                          className="flex-1 h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-[11px] font-mono text-white placeholder:font-sans placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                <div className="px-3 pb-3 pt-2.5 border-t border-slate-800/80 space-y-3.5">
+                  {/* Child Layer: Per-Registration Direct Binding (Highest Priority) */}
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-emerald-300">
+                        {isZh
+                          ? '1. 子层注册号直绑（优先级最高）'
+                          : '1. Child Tail Bindings (Highest Priority)'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowBulkPaste((v) => !v)}
+                        className="text-[11px] text-[#38BDF8] hover:underline"
+                      >
+                        {showBulkPaste
+                          ? isZh
+                            ? '收起批量导入'
+                            : 'Hide Bulk Paste'
+                          : isZh
+                          ? '批量粘贴导入'
+                          : 'Bulk Paste Import'}
+                      </button>
+                    </div>
+
+                    {/* Quick Single Tail Add */}
+                    <div className="flex flex-col sm:flex-row gap-1.5">
+                      <input
+                        type="text"
+                        list="hub-child-reg-list"
+                        value={childRegInput}
+                        onChange={(e) => setChildRegInput(e.target.value.toUpperCase())}
+                        placeholder={isZh ? '注册号 (如 B-LQA)' : 'Reg (e.g. B-LQA)'}
+                        className="sm:w-32 h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-[11px] font-mono text-white uppercase focus:outline-none focus:border-[#38BDF8]"
+                      />
+                      <datalist id="hub-child-reg-list">
+                        {fleet.map((a) => (
+                          <option key={a.registration} value={a.registration}>
+                            {a.registration} ({a.type})
+                          </option>
+                        ))}
+                      </datalist>
+                      <input
+                        type="text"
+                        value={childIdInput}
+                        onChange={(e) => setChildIdInput(e.target.value)}
+                        placeholder={
+                          isZh ? 'SimBrief Internal ID (如 1307641_...)' : 'SimBrief Internal ID'
+                        }
+                        className="flex-1 h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-[11px] font-mono text-[#38BDF8] placeholder:font-sans placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const reg = childRegInput.trim().toUpperCase();
+                          const id = childIdInput.trim();
+                          if (!reg || !id || !onUpdateAircraftAirframes) return;
+                          onUpdateAircraftAirframes({ [reg]: id });
+                          setChildRegInput('');
+                          setChildIdInput('');
+                        }}
+                        className="h-8 px-3 rounded-lg bg-[#006564] hover:bg-[#008987] text-[11px] font-semibold text-white transition whitespace-nowrap"
+                      >
+                        {isZh ? '绑定' : 'Bind'}
+                      </button>
+                    </div>
+
+                    {/* Bulk Paste Drawer */}
+                    {showBulkPaste && (
+                      <div className="rounded-lg bg-[#0B0F19] border border-slate-800 p-2.5 space-y-2">
+                        <textarea
+                          rows={3}
+                          value={bulkPasteText}
+                          onChange={(e) => {
+                            setBulkPasteText(e.target.value);
+                            setBulkAppliedMsg(null);
+                          }}
+                          placeholder={'B-LQA=1307641_1712345678\nB-LRJ 1307641_1712349999'}
+                          className="w-full rounded-lg bg-[#111827] border border-slate-700 px-2.5 py-1.5 text-[11px] font-mono text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
                         />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono text-slate-400">
+                            {isZh
+                              ? `已识别 ${parsedBulk.entries.length} 条${
+                                  parsedBulk.invalidLines.length > 0
+                                    ? ` · 无效 ${parsedBulk.invalidLines.length} 行`
+                                    : ''
+                                }`
+                              : `Parsed ${parsedBulk.entries.length}${
+                                  parsedBulk.invalidLines.length > 0
+                                    ? ` · ${parsedBulk.invalidLines.length} invalid`
+                                    : ''
+                                }`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={parsedBulk.entries.length === 0 || !onUpdateAircraftAirframes}
+                            onClick={() => {
+                              if (!onUpdateAircraftAirframes || parsedBulk.entries.length === 0) return;
+                              const map: Record<string, string> = {};
+                              let matchedCount = 0;
+                              for (const item of parsedBulk.entries) {
+                                if (item.inFleet) {
+                                  map[item.registration] = item.airframeId;
+                                  matchedCount += 1;
+                                }
+                              }
+                              onUpdateAircraftAirframes(map);
+                              setBulkAppliedMsg(
+                                isZh
+                                  ? `已绑定 ${matchedCount} 架子机模`
+                                  : `Bound ${matchedCount} child airframes`
+                              );
+                              setBulkPasteText('');
+                            }}
+                            className="px-2.5 py-1 rounded-md bg-[#38BDF8]/20 hover:bg-[#38BDF8]/30 disabled:opacity-40 border border-[#38BDF8]/40 text-[#38BDF8] font-semibold transition"
+                          >
+                            {isZh ? '应用批量绑定' : 'Apply Bulk'}
+                          </button>
+                        </div>
+                        {bulkAppliedMsg && (
+                          <div className="text-[11px] text-emerald-300 font-mono">{bulkAppliedMsg}</div>
+                        )}
                       </div>
-                    ))}
+                    )}
+
+                    {/* Bound Child Tails List */}
+                    {boundChildAircraft.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {boundChildAircraft.map((ac) => (
+                          <span
+                            key={ac.registration}
+                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0B0F19] border border-emerald-500/35 text-[11px] font-mono"
+                          >
+                            <strong className="text-white">{ac.registration}</strong>
+                            <span className="text-slate-500">{ac.type}</span>
+                            <span className="text-emerald-300 max-w-[130px] truncate">
+                              {ac.simbriefAirframeId}
+                            </span>
+                            {onUpdateAircraftAirframes && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateAircraftAirframes({ [ac.registration.toUpperCase()]: undefined })
+                                }
+                                title={isZh ? '移除绑定' : 'Remove binding'}
+                                className="text-slate-500 hover:text-rose-300"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Parent Layer: Per-Type Fallback Defaults */}
+                  <div className="space-y-2 pt-2 border-t border-slate-800/70">
+                    <div className="text-[11px] font-semibold text-slate-300">
+                      {isZh
+                        ? '2. 父层机型默认（无子机模时兜底）'
+                        : '2. Parent Type Defaults (Fallback)'}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {fleetTypes.map((code) => (
+                        <div key={code} className="flex items-center gap-2">
+                          <span className="w-14 shrink-0 font-mono text-[11px] font-bold text-[#38BDF8]">
+                            {code}
+                          </span>
+                          <input
+                            type="text"
+                            value={airframesByType[code] || ''}
+                            onChange={(e) =>
+                              setAirframesByType((prev) => ({
+                                ...prev,
+                                [code]: e.target.value,
+                              }))
+                            }
+                            placeholder={isZh ? '留空回退通用机型' : 'Leave blank for generic'}
+                            className="flex-1 h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-[11px] font-mono text-white placeholder:font-sans placeholder:text-slate-600 focus:outline-none focus:border-[#38BDF8]"
+                          />
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -523,8 +718,8 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
             </div>
           </div>
 
-          {/* Section 3: Collapsed Danger Zone (Isolated at Bottom) */}
-          <div className="pt-2 border-t border-slate-800/80">
+          {/* Section 3: Collapsed Danger Zone + Build Version Watermark */}
+          <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowDangerZone((prev) => !prev)}
@@ -538,8 +733,12 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                 <ChevronDown className="w-3 h-3" />
               )}
             </button>
+            <span className="font-mono text-[10px] text-slate-500 select-all">
+              MyEFB {buildVersionTag} · {fleet.length} {t.hubModal.aircraftCountUnit}
+            </span>
+          </div>
 
-            {showDangerZone && (
+          {showDangerZone && (
               <div className="mt-2.5 rounded-xl bg-red-500/[0.06] border border-red-500/30 p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-[11px] text-slate-300 max-w-xl">
                   {t.hubModal.dangerResetDesc}
@@ -564,7 +763,6 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                 </button>
               </div>
             )}
-          </div>
         </div>
       </div>
     </div>
