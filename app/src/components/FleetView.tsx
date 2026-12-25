@@ -954,13 +954,65 @@ export const FleetView: React.FC<FleetViewProps> = ({
                   </div>
                 </div>
 
-                {/* 2. Middle Dynamic Body: AI Airborne Progress OR Parked + 1-Line Handover Summary */}
+                {/* 2. Middle Dynamic Body: User Airborne / AI Airborne Progress OR Ground Status + Station-Validated Handover */}
                 <div className="rounded-xl bg-[#0B0F19] border border-slate-800/90 px-3 py-2 space-y-1.5 text-xs">
-                  {aiFlight ? (
+                  {livingEnabled && snap?.liveState === 'USER_ACTIVE' && snap.activeUserIsAirborne ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                        <span
+                          className={`font-bold whitespace-nowrap ${
+                            snap.activeUserCrewRole === 'DEADHEAD'
+                              ? 'text-violet-300'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {isZh
+                            ? `执飞 ${snap.activeUserFlightNo || ''} 中`
+                            : `Flying ${snap.activeUserFlightNo || ''}`}
+                        </span>
+                        <span className="text-slate-200 truncate">
+                          {snap.activeUserDepIcao} → {snap.activeUserArrIcao}
+                        </span>
+                        {snap.activeUserEtaUtc && (
+                          <span className="text-slate-400 whitespace-nowrap">
+                            ETA {formatUtcHhMmZ(snap.activeUserEtaUtc)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              snap.activeUserCrewRole === 'DEADHEAD'
+                                ? 'bg-gradient-to-r from-violet-500 to-sky-400'
+                                : 'bg-gradient-to-r from-emerald-500 to-teal-300'
+                            }`}
+                            style={{
+                              width: `${Math.max(
+                                4,
+                                Math.round((snap.activeUserProgress ?? 0) * 100)
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <span
+                          className={`font-mono text-[10px] w-8 text-right ${
+                            snap.activeUserCrewRole === 'DEADHEAD'
+                              ? 'text-violet-300'
+                              : 'text-emerald-300'
+                          }`}
+                        >
+                          {Math.round((snap.activeUserProgress ?? 0) * 100)}%
+                        </span>
+                      </div>
+                    </>
+                  ) : aiFlight ? (
                     <>
                       <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
                         <span className="text-sky-300 font-bold whitespace-nowrap">
-                          {aiFlight.flightNumber}
+                          {isZh
+                            ? `执飞 ${aiFlight.flightNumber} 中`
+                            : `Flying ${aiFlight.flightNumber}`}
                         </span>
                         <span className="text-slate-200 truncate">
                           {aiFlight.originIcao} → {aiFlight.destIcao}
@@ -986,7 +1038,9 @@ export const FleetView: React.FC<FleetViewProps> = ({
                   ) : (
                     <>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-500">{t.fleet.currentLocation}</span>
+                        <span className="text-[11px] text-slate-500 whitespace-nowrap">
+                          {t.fleet.currentStatus}
+                        </span>
                         <button
                           type="button"
                           onClick={() => {
@@ -996,10 +1050,17 @@ export const FleetView: React.FC<FleetViewProps> = ({
                           }}
                           title={isZh ? '点击手动调整停场位置或 Airframe ID' : 'Reposition or edit Airframe ID'}
                           className={`font-mono text-xs font-bold hover:underline flex items-center gap-1 whitespace-nowrap ${
-                            displayIcao !== homeBase ? 'text-amber-300' : 'text-emerald-400'
+                            aiTurn
+                              ? 'text-amber-300'
+                              : displayIcao !== homeBase
+                              ? 'text-amber-300'
+                              : 'text-emerald-400'
                           }`}
                         >
                           <MapPin className="w-3 h-3 shrink-0" />
+                          <span className="font-sans text-[11px] font-medium">
+                            {aiTurn ? t.fleet.turnaroundAtPrefix : t.fleet.parkedAtPrefix}
+                          </span>
                           <span>{displayIcao}</span>
                           <span className="font-sans text-[10px] font-normal text-slate-400">
                             ({locMeta.city})
@@ -1008,12 +1069,21 @@ export const FleetView: React.FC<FleetViewProps> = ({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70 text-[11px]">
-                        {aiTurn ? (
-                          <span className="text-amber-300/90 font-mono truncate">
-                            {isZh ? '过站' : 'Turn'} · {aiTurn.prevFlightNumber} →{' '}
-                            {aiTurn.nextFlightNumber} ({formatUtcHhMmZ(aiTurn.readyAtUtc)})
+                        {livingEnabled && snap?.liveState === 'USER_ACTIVE' && snap.activeUserFlightNo ? (
+                          <span className="text-emerald-300 font-mono truncate">
+                            {isZh ? '待飞' : 'Next'} <strong>{snap.activeUserFlightNo}</strong>
+                            {snap.activeUserEtdUtc
+                              ? ` · ETD ${formatUtcHhMmZ(snap.activeUserEtdUtc)}`
+                              : ''}
                           </span>
-                        ) : livingEnabled && snap?.lastHandover ? (
+                        ) : aiTurn ? (
+                          <span className="text-amber-300/90 font-mono truncate">
+                            AI {aiTurn.prevFlightNumber} → {aiTurn.nextFlightNumber} (
+                            {formatUtcHhMmZ(aiTurn.readyAtUtc)})
+                          </span>
+                        ) : livingEnabled &&
+                          snap?.lastHandover &&
+                          snap.lastHandover.destIcao.toUpperCase() === displayIcao ? (
                           <span className="text-slate-300 truncate font-mono">
                             <span
                               className={
@@ -1030,6 +1100,10 @@ export const FleetView: React.FC<FleetViewProps> = ({
                               {snap.lastHandover.flightNumber}
                             </strong>{' '}
                             {snap.lastHandover.originIcao}→{snap.lastHandover.destIcao}
+                          </span>
+                        ) : displayIcao !== homeBase ? (
+                          <span className="text-sky-300/85 font-mono truncate">
+                            {t.fleet.outstationRelayHandover} · @{displayIcao}
                           </span>
                         ) : ac.lastFlightNumber ? (
                           <span className="font-mono text-slate-200 whitespace-nowrap">

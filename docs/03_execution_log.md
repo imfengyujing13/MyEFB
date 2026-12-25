@@ -4,6 +4,39 @@
 
 ---
 
+## [P19.1 全主线高频背景托管班表、跨机型负载均衡尾号指派、单腿唯一活跃锁与机队动态状态/前序站点校验完成 (`v19.1`)] 2026-12-25 15:46 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P19_1_high_utilization_timetable_and_active_tail_fix.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-019`；核验 106/107 座新增背景机场均在 `globalAirports.json` 具备精确经纬度与 IANA 时区（跳过缺失的 `VGHS` 确保 0 缺坐标）。
+  2. **全主线高频背景托管网络 + 3 级排班优先级 + 跨机型负载均衡尾号指派（`scheduleTimetableEngine.ts`）**：
+     - 保留 36 组核心客运航线（原号不动）与 12 条多航段第五航权/技术经停链，在 `CAREER` 背景托管池扩编台湾/内地、日韩/东南亚、澳新/南亚/中东/非洲/欧美与全货机多波次高频航网（含 24h 香港枢纽早班与红眼返港波次；仅用于 AI 托管与 `班表接班`，绝不污染用户 `Route Book` 与云端），VHHH 24h FIDS 达到 **DEP=212 / ARR=224（436 架次/日）**，全量经 `flightNumberGuard` 分配零冲突四级号段并严格走 P19 避俄走廊，`MAINT` 保持 **12/182（6.6%）**。
+     - 建立 **3 级排班优先级**（① 36 组核心线 → ② 12 条多航段链 → ③ 高频背景客/货加密波次）与 **跨机型负载均衡 + 最久空闲优先** 指派算法（按兼容机型当前派工占比最低者优先、单机累计分钟最少/最早空闲者优先），根治 `A333 (0/41)` 与 `B77W (3/36)` 趴窝问题，并增加 `ROUTE_POOL_CACHE` 将 2,206 班滚动窗口冷算控在 **29.01ms（<60ms）**、缓存命中 **0.021ms**。
+  3. **单腿唯一活跃锁（`getOccupiedAircraftRegForTask`，`scheduleTimetableEngine.ts` & `livingFleetEngine.ts` & `App.tsx`）**：
+     - 统一抽离 `getOccupiedAircraftRegForTask(task, simNowMs)` 供时刻表引擎、Living Fleet 与 `AircraftDetailModal` 共用：`OUTBOUND` 仅占去程注册号、`INBOUND` 仅占返程注册号、`TURNAROUND` 隔夜换机立即释放已归档去程尾号回 AI 托管池、`MULTI_LEG` 仅占当前段注册号、远期 `SCHEDULED`（`>2h`）仅锁班次不霸占机号；严格保证 1 个活跃任务最多 1 架 `USER_ACTIVE`（复现 `B-LRC` 完成 `CX185` + `B-LQA` 执飞 `INBOUND CX186` 场景：`USER_ACTIVE === 1`，`B-LRC` 自动释放回归 AI）。
+  4. **机队动态「当前状态」与前序站点强校验（`FleetView.tsx` & `livingFleetEngine.ts` & `GlobalRouteMap.tsx`）**：
+     - `livingFleetEngine.ts` 为 `USER_ACTIVE` 补充实时航段遥测（`activeUserIsAirborne`、`activeUserProgress`、`activeUserEtdUtc`、`activeUserEtaUtc`、`activeUserCrewRole`）并强制校验 `lastCompletedHandover.destIcao === expectedHandoverStation`，彻底根治外站幽灵前序（如 `B-LQA @ NZAA` 不再错误显示 `EFHK→VHHH`）。
+     - `FleetView.tsx` 将硬编码 `当前停场` 升级为动态 **`当前状态` / `Status`**：`USER_ACTIVE` 空中执飞中显示翡翠/天青进度条 + `%` + `ETA`；地面区分 `停场于 <ICAO>` / `过站于 <ICAO>`，无匹配落地前序的外站接力机清晰标注 **`外站接力交机 · @<ICAO>`**。
+     - `GlobalRouteMap.tsx` 针对 ~95–107 架高密度 AI 在飞优化未选中雷达光点缩放与透明度（`scale 0.42`、`opacity 0.48`）；确认 `FidsBoardModal.tsx` 默认窗口为 `6h`；`vite.config.ts` 升级 `__APP_VERSION__ = 'v19.1'` 并同步双语词典 `zh-CN.ts` / `en.ts`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：机队卡中 `USER_ACTIVE` 空中态即时呈现与首页 Hero 一致的进度条和 `ETA`，不再误报停场。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：机队中心沿用 30 架分页 + 紧凑单行进度条，390px 下卡片高度匀称无折行挤压；高密度公司雷达光点收小降透明，绝不遮挡用户航线与点击热区。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`USER_ACTIVE` 进度条、`ETA` 与 2,206 班托管时刻表严格统一读取 `Sim Clock`，所有新状态文案均 `whitespace-nowrap` 且严格双语一致。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：新增 64 座背景主干网点仅存在于内存托管池，0 写入用户 `Route Book` 与 `Logbook`；全网 2,206 班 + 3,441 条 AI 航段 0 黑名单冲突、0 同日重号、0 奇偶违例、0 `B773` 超程、100% 货机 `TIER4_CARGO`。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 18 个组件 0 `<select>` 叠图、47 个源码文件 0 旧冗余文案、`UTC+0` 严控；`verify_p18_3.mjs` 复测全站 0 处可见 `AIRAC` UI。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_1_high_utilization_timetable_and_active_tail_fix.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/livingFleetEngine.ts`
+  - `app/src/components/FleetView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19_1.mjs` 4 项核心证明全部通过：`07:48Z` 活跃 **67.0%**（95 在飞 + 27 过站）、`14:00Z` 活跃 **63.2%**（103 在飞 + 12 过站）、`22:00Z` 活跃 **69.2%**（107 在飞 + 19 过站），8 大机型全部充分活跃（`A333: 18–28`, `B77W: 21–24`, `A359: 22–25`, `A35K: 13–16`, `B773: 10–11`, `A21N: 10–11`, `B748F: 9–11`, `B744F: 4–6`），`MAINT = 12/182 (6.6%)`；2,206 班 0 黑名单/重号/奇偶/入俄违例；单腿唯一活跃锁精确验证 `USER_ACTIVE === 1`（仅 `B-LQA`）且 0 幽灵前序；冷算 `29.01ms` / 缓存 `0.021ms`。
+  - 全部 7 套既有回归（`verify_p19` / `verify_p18_3` / `verify_p18_2` / `verify_p18_1` / `verify_p17` / `verify_p16_1` / `verify_p16`）100% 通过（注：更新了 `verify_p18_3.mjs` 两处旧测试假设以适配 P19.1 单腿释放与多班次 14h+ 隔夜衔接）；`npm --prefix app run build` 零报错通过且 `dist/sw.js` 注入 `v19.1`；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新确认 `v19.1 · <sha>` 后即可在机队页与公司雷达验收全机型均衡高活跃态与单腿活跃锁修复。
+
+---
+
 ## [P19 避开俄罗斯领空真实走廊引擎、12 条多航段第五航权/技术经停任务链与 v19.0 升级完成] 2026-12-25 15:08 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

@@ -109,7 +109,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const buildVersionTag =
     typeof __APP_VERSION__ !== 'undefined' && typeof __GIT_SHA__ !== 'undefined'
       ? `${__APP_VERSION__} · ${__GIT_SHA__}`
-      : 'v19.0 · dev';
+      : 'v19.1 · dev';
 
   const toggleTypeRating = (code: string) => {
     setTypeRatings((prev) =>

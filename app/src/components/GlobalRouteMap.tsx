@@ -1285,8 +1285,8 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
                           />
                         )}
                         <g
-                          transform={`rotate(${b.headingDeg}) scale(${(isFocused ? 0.74 : 0.48) * invScale})`}
-                          opacity={isFocused ? 0.96 : 0.52}
+                          transform={`rotate(${b.headingDeg}) scale(${(isFocused ? 0.74 : 0.42) * invScale})`}
+                          opacity={isFocused ? 0.96 : 0.48}
                         >
                           <path
                             d="M0,-9.5 L2.1,-3 L9.5,1.2 L9.5,3.2 L2.1,1.4 L1.5,6.6 L4.6,8.7 L4.6,10.2 L0,8.7 L-4.6,10.2 L-4.6,8.7 L-1.5,6.6 L-2.1,1.4 L-9.5,3.2 L-9.5,1.2 L-2.1,-3 Z"

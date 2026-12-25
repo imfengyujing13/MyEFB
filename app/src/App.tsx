@@ -50,6 +50,7 @@ import {
   getPilotLocationState,
 } from './utils/occScheduler';
 import {
+  getOccupiedAircraftRegForTask,
   resolveOvernightReturnAlignment,
   ScheduledFlightSlot,
 } from './utils/scheduleTimetableEngine';
@@ -1938,7 +1939,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.0'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.1'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -1948,7 +1949,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.0'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.1'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 
@@ -2051,15 +2052,10 @@ export const App: React.FC = () => {
           (a) => a.registration.toUpperCase() === inspectedAircraftReg.toUpperCase()
         );
         if (!targetAc) return null;
-        const activeUserTask = dispatches.find((d) => {
-          if (d.status === 'COMPLETED') return false;
-          const regU = targetAc.registration.toUpperCase();
-          return (
-            d.aircraftReg.toUpperCase() === regU ||
-            d.outbound?.aircraftReg?.toUpperCase() === regU ||
-            d.inbound?.aircraftReg?.toUpperCase() === regU
-          );
-        });
+        const nowMs = getActiveClockDate(profile).getTime();
+        const activeUserTask = dispatches.find(
+          (d) => getOccupiedAircraftRegForTask(d, nowMs) === targetAc.registration.toUpperCase()
+        );
         return (
           <AircraftDetailModal
             aircraft={targetAc}

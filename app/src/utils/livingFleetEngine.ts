@@ -27,6 +27,7 @@ import {
   AircraftUpcomingFlight,
   AirlineTimetableSnapshot,
   buildAirlineTimetable,
+  getOccupiedAircraftRegForTask,
   getOperatingDayKey,
   makeTimetableSlotId,
 } from './scheduleTimetableEngine';
@@ -107,6 +108,11 @@ export interface AircraftLiveSnapshot {
   activeUserFlightNo?: string;
   activeUserDepIcao?: string;
   activeUserArrIcao?: string;
+  activeUserIsAirborne?: boolean;
+  activeUserEtdUtc?: string;
+  activeUserEtaUtc?: string;
+  activeUserProgress?: number; // [0..1]
+  activeUserCrewRole?: CrewRole;
   activeAiFlight?: ActiveAiFlight;
   turnaroundInfo?: AiTurnaroundInfo;
   lastHandover: AircraftHandoverLeg | null;
@@ -747,42 +753,13 @@ export function computeLivingFleetSnapshot(
 
   const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
 
-  // Pre-index currently-locking active user tasks by registration
-  // Note: Future timetable-claimed SCHEDULED tasks (> 2h away) reserve their slot via scheduledSlotId
-  // without prematurely grounding the aircraft during its prior AI inbound leg.
+  // Single-Leg Active Tail Lock (P19.1 / DEC-019):
+  // Shared with scheduleTimetableEngine -> strictly AT MOST 1 USER_ACTIVE tail per active task!
   const activeTaskByReg = new Map<string, DispatchTask>();
   for (const task of tasks) {
-    if (task.status === 'COMPLETED') continue;
-    if (task.missionPattern === 'MULTI_LEG' && task.legs && task.legs.length > 0) {
-      const idx = Math.max(0, Math.min(task.legs.length - 1, task.currentLegIndex ?? 0));
-      const curLeg = task.legs[idx];
-      if (task.status === 'SCHEDULED' && curLeg.scheduledSlotId) {
-        const etdMs = new Date(curLeg.scheduledEtdUtc).getTime();
-        if (Number.isFinite(etdMs) && etdMs > simNowMs + 2 * 3600_000) {
-          continue;
-        }
-      }
-      const curReg = (curLeg.aircraftReg || task.aircraftReg || '').toUpperCase();
-      if (curReg) activeTaskByReg.set(curReg, task);
-      continue;
-    }
-    if (task.status === 'SCHEDULED' && task.scheduledSlotId) {
-      const etdIso = task.outbound?.etdUtc || task.inbound?.etdUtc;
-      const etdMs = etdIso ? new Date(etdIso).getTime() : NaN;
-      if (Number.isFinite(etdMs) && etdMs > simNowMs + 2 * 3600_000) {
-        continue;
-      }
-    }
-    const isReturn =
-      task.status === 'INBOUND' ||
-      task.status === 'TURNAROUND' ||
-      task.tripType === 'ONE_WAY_IN';
-    const activeLeg = isReturn ? task.inbound || task.outbound : task.outbound || task.inbound;
-    const activeReg = (activeLeg?.aircraftReg || task.aircraftReg || '').toUpperCase();
-    if (activeReg) activeTaskByReg.set(activeReg, task);
-    const primaryReg = (task.aircraftReg || '').toUpperCase();
-    if (primaryReg && !activeTaskByReg.has(primaryReg)) {
-      activeTaskByReg.set(primaryReg, task);
+    const occupiedReg = getOccupiedAircraftRegForTask(task, simNowMs);
+    if (occupiedReg && !activeTaskByReg.has(occupiedReg)) {
+      activeTaskByReg.set(occupiedReg, task);
     }
   }
 
@@ -912,23 +889,68 @@ export function computeLivingFleetSnapshot(
     let activeUserFlightNo: string | undefined;
     let activeUserDepIcao: string | undefined;
     let activeUserArrIcao: string | undefined;
+    let activeUserIsAirborne: boolean | undefined;
+    let activeUserEtdUtc: string | undefined;
+    let activeUserEtaUtc: string | undefined;
+    let activeUserProgress: number | undefined;
+    let activeUserCrewRole: CrewRole | undefined;
 
     if (activeUserTask) {
       liveState = 'USER_ACTIVE';
-      const isReturn =
-        activeUserTask.status === 'INBOUND' ||
-        activeUserTask.status === 'TURNAROUND' ||
-        activeUserTask.tripType === 'ONE_WAY_IN';
-      const leg = isReturn
-        ? activeUserTask.inbound || activeUserTask.outbound
-        : activeUserTask.outbound || activeUserTask.inbound;
-      activeUserFlightNo = leg?.flightNo;
-      activeUserDepIcao = leg?.depIcao?.toUpperCase();
-      activeUserArrIcao = leg?.arrIcao?.toUpperCase();
-      currentAirportIcao =
-        activeUserTask.status === 'TURNAROUND'
-          ? (activeUserTask.currentParkedIcao || leg?.depIcao || homeBase).toUpperCase()
-          : (leg?.depIcao || ac.currentLocation || homeBase).toUpperCase();
+      if (activeUserTask.missionPattern === 'MULTI_LEG' && activeUserTask.legs?.length) {
+        const idx = Math.max(
+          0,
+          Math.min(activeUserTask.legs.length - 1, activeUserTask.currentLegIndex ?? 0)
+        );
+        const curLeg = activeUserTask.legs[idx];
+        activeUserFlightNo = curLeg.flightNumber;
+        activeUserDepIcao = curLeg.originIcao.toUpperCase();
+        activeUserArrIcao = curLeg.destIcao.toUpperCase();
+        activeUserIsAirborne = curLeg.status === 'IN_FLIGHT';
+        activeUserEtdUtc = curLeg.atdUtc || curLeg.scheduledEtdUtc;
+        activeUserEtaUtc = curLeg.scheduledEtaUtc;
+        activeUserCrewRole = curLeg.role || 'PIC';
+        currentAirportIcao = activeUserDepIcao;
+        if (activeUserIsAirborne && activeUserEtdUtc && activeUserEtaUtc) {
+          const atdMs = Date.parse(activeUserEtdUtc);
+          const etaMs = Date.parse(activeUserEtaUtc);
+          activeUserProgress =
+            Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+              ? Math.max(0, Math.min(1, (simNowMs - atdMs) / (etaMs - atdMs)))
+              : 0;
+        }
+      } else {
+        const isReturn =
+          activeUserTask.status === 'INBOUND' ||
+          activeUserTask.status === 'TURNAROUND' ||
+          activeUserTask.tripType === 'ONE_WAY_IN';
+        const leg = isReturn
+          ? activeUserTask.inbound || activeUserTask.outbound
+          : activeUserTask.outbound || activeUserTask.inbound;
+        activeUserFlightNo = leg?.flightNo;
+        activeUserDepIcao = leg?.depIcao?.toUpperCase();
+        activeUserArrIcao = leg?.arrIcao?.toUpperCase();
+        activeUserIsAirborne =
+          activeUserTask.status === 'OUTBOUND' || activeUserTask.status === 'INBOUND';
+        activeUserEtdUtc = leg?.atdUtc || leg?.etdUtc;
+        activeUserEtaUtc = leg?.etaUtc;
+        activeUserCrewRole =
+          leg?.crewRole ||
+          (isReturn ? activeUserTask.inboundCrewRole : activeUserTask.outboundCrewRole) ||
+          'PIC';
+        currentAirportIcao =
+          activeUserTask.status === 'TURNAROUND'
+            ? (activeUserTask.currentParkedIcao || leg?.depIcao || homeBase).toUpperCase()
+            : (leg?.depIcao || ac.currentLocation || homeBase).toUpperCase();
+        if (activeUserIsAirborne && activeUserEtdUtc && activeUserEtaUtc) {
+          const atdMs = Date.parse(activeUserEtdUtc);
+          const etaMs = Date.parse(activeUserEtaUtc);
+          activeUserProgress =
+            Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+              ? Math.max(0, Math.min(1, (simNowMs - atdMs) / (etaMs - atdMs)))
+              : 0;
+        }
+      }
 
       // Still populate prior non-overlapping AI history so the dossier timeline stays rich
       const priorAnchor = latestUserLog ? latestUserLog.atdMs : simNowMs;
@@ -1514,9 +1536,20 @@ export function computeLivingFleetSnapshot(
       .sort((a, b) => new Date(b.atdUtc).getTime() - new Date(a.atdUtc).getTime())
       .slice(0, 8);
 
-    // Last completed handover (excluding any currently airborne live AI leg)
+    // Station-Validated Handover (P19.1 / DEC-019):
+    // Only display a completed leg as "previous handover" when its destIcao strictly equals the aircraft's current/departure station!
+    // Prevents ghost handovers like showing EFHK->VHHH when aircraft is at NZAA.
+    const expectedHandoverStation = (
+      liveState === 'USER_ACTIVE'
+        ? activeUserDepIcao || currentAirportIcao
+        : liveState === 'AI_IN_FLIGHT'
+        ? activeAiFlight?.originIcao || currentAirportIcao
+        : currentAirportIcao
+    ).toUpperCase();
     const lastCompletedHandover =
-      mergedTimeline.find((leg) => !leg.isLive) || mergedTimeline[0] || null;
+      mergedTimeline.find(
+        (leg) => !leg.isLive && leg.destIcao.toUpperCase() === expectedHandoverStation
+      ) || null;
 
     const aiRecentMinutes = mergedTimeline
       .filter((leg) => leg.by === 'AI' && !leg.isLive)
@@ -1551,6 +1584,11 @@ export function computeLivingFleetSnapshot(
       activeUserFlightNo,
       activeUserDepIcao,
       activeUserArrIcao,
+      activeUserIsAirborne,
+      activeUserEtdUtc,
+      activeUserEtaUtc,
+      activeUserProgress,
+      activeUserCrewRole,
       activeAiFlight,
       turnaroundInfo,
       lastHandover: lastCompletedHandover,

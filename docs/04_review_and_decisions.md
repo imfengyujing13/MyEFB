@@ -159,3 +159,11 @@
   2. **可扩展多航段任务链 `legs[]`（向后 100% 兼容）**：在 `DispatchTask` 追加纯可选 `missionPattern?: 'ROUND_TRIP' | 'ONE_WAY' | 'MULTI_LEG'`、`legs?: TaskLeg[]`、`currentLegIndex?: number`，在 `FlightLogEntry` 追加纯可选 `chainMissionId?: string`、`legSequenceLabel?: string`、`isFifthFreedom?: boolean`；不改 Supabase 表结构，每段落地独立归档 1 条扁平日志以维持机队工时 SSOT 绝不重复计入。
   3. **12 条内置多航段联程走廊纳入固定时刻表与全链运营日排他锁**：覆盖大洋洲↔南美、北美↔南美、欧洲(中亚绕飞)↔南美、内地经停↔墨西哥城/迈阿密共 4 大类 12 条联程（客货按机型航程严格校验、四级号段零冲突），按周频次由 AI 机队托管（中间站 `150–180m` 同机快停、远端终点对齐下一班期隔夜换机）；用户认领全程 4 段或去程 2 段后，全链所有关联航段航班号在各自运营日全部锁定，取消预约时原子释放全部 `scheduledSlotId`；未飞联程绝不塞入用户 `Route Book`。
 - **确认人**：决策者（用户）
+
+## DEC-019：全主线高频背景托管班表、跨机型负载均衡尾号指派、单腿唯一活跃锁与动态状态/前序站点校验（2026-12-25）
+- **背景**：实机验收 `v19.0` 时在 `07:48Z`（香港 `15:48 LT`）暴露出 3 项真实运行体验问题：① 既有背景班表规模偏小且尾号分配按固定偏好数组硬抓，导致 182 机仅 ~47 架在飞、`A333 (0/41)` 完全趴窝、`B77W (3/36)` 极度闲置而 `A35K (16/19)` 过度集中；② 隔夜换机执飞返程（`B-LRC` 已完成 `CX185` 归档、`B-LQA` 正在飞 `INBOUND CX186`）时，旧代码同时将 `task.aircraftReg` (`B-LRC`) 与 `inbound.aircraftReg` (`B-LQA`) 均锁进 `USER_ACTIVE`，造成 1 个任务错锁 2 架飞机；③ `FleetView` 对 `USER_ACTIVE` 空中执飞中飞机仍写死 `当前停场`，且外站接力机可能展示目的站不符的幽灵 AI 前序（如 `B-LQA @ NZAA` 显示 `CX282 EFHK→VHHH`）。
+- **决策**：
+  1. **全主线高频背景托管网络 + 跨机型负载均衡指派（`scheduleTimetableEngine.ts`）**：保留 36 组核心航线与 12 条多航段链不动，在 `CAREER` 托管池增补台海/内地、日韩/东南亚、澳新/南亚/中东/非洲/欧美与全货机多波次高频网点（仅用于 AI 托管与 `班表接班`，绝不污染用户 `Route Book` 与云端，全量过 `flightNumberGuard` 四级合规号段与 P19 避俄走廊），达到约 `160–210` 组往返/日；尾号分配改为按**兼容机型当前派工占比最低者优先 + 单机最久空闲/最少班次优先**，实现 8 大机型全部均衡高利用率轮转（白天/傍晚波次约 `50%–65%` 在飞、`15%–25%` 过站、`~6%` 定检维护）并保持冷算 `< 60ms` / 缓存 `< 0.5ms`。
+  2. **单腿唯一活跃锁（`getOccupiedAircraftRegForTask`）**：在 `livingFleetEngine.ts` 与 `scheduleTimetableEngine.ts` 统一采用单腿精确锁机——`OUTBOUND` 仅占去程注册号、`INBOUND` 仅占返程注册号、`TURNAROUND` 隔夜换机时立即释放已落地归档的去程尾号回 AI 轮转池、`MULTI_LEG` 仅占当前段注册号、远期 `SCHEDULED`（`> 2h`）仅锁班次不霸占机号，严格保证 1 个活跃任务最多 1 架 `USER_ACTIVE`。
+  3. **动态当前状态文案与前序站点强校验（`FleetView.tsx` & `livingFleetEngine.ts`）**：将 `当前停场` 升级为动态 **`当前状态`**（`USER_ACTIVE` 空中执飞中显示进度条 + `%` + `ETA`）；严格校验 `lastHandover.destIcao === currentStation`，彻底杜绝幽灵前序，外站接力机清晰标注 `外站接力交机 · @<ICAO>`；同步微调 `GlobalRouteMap.tsx` 高密度雷达光点尺寸与透明度。
+- **确认人**：决策者（用户）
