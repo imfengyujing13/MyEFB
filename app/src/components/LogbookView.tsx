@@ -848,6 +848,16 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                         DEADHEAD
                       </span>
                     )}
+                    {log.legSequenceLabel && (
+                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/35 whitespace-nowrap">
+                        {isZh ? `联程 ${log.legSequenceLabel}` : `Chain ${log.legSequenceLabel}`}
+                      </span>
+                    )}
+                    {log.isFifthFreedom && (
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/35 whitespace-nowrap">
+                        {isZh ? '第五航权' : '5th Freedom'}
+                      </span>
+                    )}
                     {versionsForFlight > 1 && (
                       <span className="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap">
                         {isZh ? `${versionsForFlight} 次记录` : `${versionsForFlight} logs`}

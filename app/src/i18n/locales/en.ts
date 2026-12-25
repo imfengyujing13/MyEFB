@@ -546,4 +546,20 @@ export const en: TranslationDict = {
     loadMoreBtn: 'Load More',
     emptyResult: 'No airports match these filters. Try relaxing duration or region.',
   },
+  corridors: {
+    avoidRussianTitle: 'Avoid Russian Airspace',
+    avoidRussianDesc: 'Central Asia bypass (EU) & North Pacific bypass (US East)',
+    centralAsiaBypass: 'Central Asia Bypass',
+    northPacificBypass: 'North Pacific Bypass',
+    greatCircle: 'Great Circle',
+  },
+  multiLeg: {
+    filterChip: 'Multi-Leg / 5th',
+    scopeFull4: 'Full 4 Legs',
+    scopeOutbound2: 'Outbound 2 Legs',
+    quickStop: 'Quick Stop',
+    tailSwap: 'Tail Swap',
+    fifthFreedomBadge: '5th Freedom',
+    chainBadgePrefix: 'Chain',
+  },
 };

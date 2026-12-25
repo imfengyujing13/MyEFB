@@ -19,7 +19,10 @@ import {
   normalizeFlightNumber,
   suggestSafeFlightPair,
 } from './flightNumberGuard';
-import { lonLatToVec, slerpVec, vecToLonLat } from './mapGeometry';
+import {
+  buildFlightCorridorPolyline,
+  samplePolylinePosition,
+} from './airspaceCorridors';
 import {
   AircraftUpcomingFlight,
   AirlineTimetableSnapshot,
@@ -52,6 +55,9 @@ export interface ActiveAiFlight {
   position: [number, number]; // [lon, lat]
   bearingDeg: number; // [0..360)
   distanceNm: number;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  viaIcao?: string;
 }
 
 export interface AiTurnaroundInfo {
@@ -496,54 +502,36 @@ function buildCandidateRoutesForAircraft(
 // Spherical Position & True Bearing Helpers (Finite, Antimeridian-Safe)
 // ============================================================================
 
-function computeTrueBearingDeg(from: [number, number], to: [number, number]): number {
-  const rad = Math.PI / 180;
-  const lat1 = from[1] * rad;
-  const lat2 = to[1] * rad;
-  const dLon = (to[0] - from[0]) * rad;
-  const y = Math.sin(dLon) * Math.cos(lat2);
-  const x =
-    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-  const deg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-  return Number.isFinite(deg) ? Math.round(deg) : 90;
-}
-
 function interpolateFlightPosition(
   originIcao: string,
   destIcao: string,
   progress: number,
-  customAirports: Record<string, AirportMeta>
-): { position: [number, number]; bearingDeg: number; distanceNm: number } {
-  const orig = resolveAirportMeta(originIcao, customAirports);
-  const dest = resolveAirportMeta(destIcao, customAirports);
-  const oCoord: [number, number] = [
-    Number.isFinite(orig.lon) ? (orig.lon as number) : 113.9146,
-    Number.isFinite(orig.lat) ? (orig.lat as number) : 22.3089,
-  ];
-  const dCoord: [number, number] = [
-    Number.isFinite(dest.lon) ? (dest.lon as number) : 139.7798,
-    Number.isFinite(dest.lat) ? (dest.lat as number) : 35.5523,
-  ];
-  const p = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
-  const u = lonLatToVec(oCoord);
-  const v = lonLatToVec(dCoord);
-  const currPos = vecToLonLat(slerpVec(u, v, p));
-  const aheadPos = vecToLonLat(slerpVec(u, v, Math.min(1, p + 0.015)));
-  const behindPos = vecToLonLat(slerpVec(u, v, Math.max(0, p - 0.015)));
-
-  const bearingDeg =
-    p < 0.985
-      ? computeTrueBearingDeg(currPos, aheadPos)
-      : computeTrueBearingDeg(behindPos, currPos);
-
-  const safeLon = Number.isFinite(currPos[0]) ? currPos[0] : oCoord[0];
-  const safeLat = Number.isFinite(currPos[1]) ? currPos[1] : oCoord[1];
-  const distNm = calculateGreatCircleNm(originIcao, destIcao, customAirports) || 1200;
+  customAirports: Record<string, AirportMeta>,
+  avoidRussianAirspace = true
+): {
+  position: [number, number];
+  bearingDeg: number;
+  distanceNm: number;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+} {
+  const corridor = buildFlightCorridorPolyline(originIcao, destIcao, {
+    avoidRussianAirspace,
+    customAirports,
+    steps: 48,
+  });
+  const sampled = samplePolylinePosition(corridor.waypoints, progress);
+  const safeLon = Number.isFinite(sampled.position[0]) ? sampled.position[0] : 113.9146;
+  const safeLat = Number.isFinite(sampled.position[1]) ? sampled.position[1] : 22.3089;
+  const distNm =
+    corridor.distanceNm || calculateGreatCircleNm(originIcao, destIcao, customAirports) || 1200;
 
   return {
     position: [safeLon, safeLat],
-    bearingDeg: Number.isFinite(bearingDeg) ? bearingDeg : 90,
+    bearingDeg: Number.isFinite(sampled.bearingDeg) ? sampled.bearingDeg : 90,
     distanceNm: distNm,
+    corridorLabelZh: corridor.isBypass ? corridor.corridorLabelZh : undefined,
+    corridorLabelEn: corridor.isBypass ? corridor.corridorLabelEn : undefined,
   };
 }
 
@@ -757,12 +745,27 @@ export function computeLivingFleetSnapshot(
     customAirports
   );
 
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
+
   // Pre-index currently-locking active user tasks by registration
   // Note: Future timetable-claimed SCHEDULED tasks (> 2h away) reserve their slot via scheduledSlotId
   // without prematurely grounding the aircraft during its prior AI inbound leg.
   const activeTaskByReg = new Map<string, DispatchTask>();
   for (const task of tasks) {
     if (task.status === 'COMPLETED') continue;
+    if (task.missionPattern === 'MULTI_LEG' && task.legs && task.legs.length > 0) {
+      const idx = Math.max(0, Math.min(task.legs.length - 1, task.currentLegIndex ?? 0));
+      const curLeg = task.legs[idx];
+      if (task.status === 'SCHEDULED' && curLeg.scheduledSlotId) {
+        const etdMs = new Date(curLeg.scheduledEtdUtc).getTime();
+        if (Number.isFinite(etdMs) && etdMs > simNowMs + 2 * 3600_000) {
+          continue;
+        }
+      }
+      const curReg = (curLeg.aircraftReg || task.aircraftReg || '').toUpperCase();
+      if (curReg) activeTaskByReg.set(curReg, task);
+      continue;
+    }
     if (task.status === 'SCHEDULED' && task.scheduledSlotId) {
       const etdIso = task.outbound?.etdUtc || task.inbound?.etdUtc;
       const etdMs = etdIso ? new Date(etdIso).getTime() : NaN;
@@ -1020,7 +1023,13 @@ export function computeLivingFleetSnapshot(
 
         if (simNowMs >= retAtdMs && simNowMs < retAtaMs) {
           const progress = (simNowMs - retAtdMs) / Math.max(60_000, retAtaMs - retAtdMs);
-          const geo = interpolateFlightPosition(cursorAirport, homeBase, progress, customAirports);
+          const geo = interpolateFlightPosition(
+            cursorAirport,
+            homeBase,
+            progress,
+            customAirports,
+            avoidRussianAirspace
+          );
           liveState = 'AI_IN_FLIGHT';
           currentAirportIcao = cursorAirport;
           activeAiFlight = {
@@ -1088,7 +1097,8 @@ export function computeLivingFleetSnapshot(
               cyc.outLeg.originIcao,
               cyc.outLeg.destIcao,
               progress,
-              customAirports
+              customAirports,
+              avoidRussianAirspace
             );
             liveState = 'AI_IN_FLIGHT';
             currentAirportIcao = cyc.outLeg.originIcao;
@@ -1144,7 +1154,8 @@ export function computeLivingFleetSnapshot(
               cyc.inLeg.originIcao,
               cyc.inLeg.destIcao,
               progress,
-              customAirports
+              customAirports,
+              avoidRussianAirspace
             );
             liveState = 'AI_IN_FLIGHT';
             currentAirportIcao = cyc.inLeg.originIcao;
@@ -1228,7 +1239,13 @@ export function computeLivingFleetSnapshot(
 
         if (simNowMs >= s.etdMs && simNowMs < s.etaMs) {
           const progress = (simNowMs - s.etdMs) / Math.max(60_000, s.etaMs - s.etdMs);
-          const geo = interpolateFlightPosition(s.originIcao, s.destIcao, progress, customAirports);
+          const geo = interpolateFlightPosition(
+            s.originIcao,
+            s.destIcao,
+            progress,
+            customAirports,
+            avoidRussianAirspace
+          );
           liveState = 'AI_IN_FLIGHT';
           readyReason = undefined;
           currentAirportIcao = s.originIcao;
@@ -1247,6 +1264,9 @@ export function computeLivingFleetSnapshot(
             position: geo.position,
             bearingDeg: geo.bearingDeg,
             distanceNm: geo.distanceNm,
+            corridorLabelZh: s.corridorLabelZh || geo.corridorLabelZh,
+            corridorLabelEn: s.corridorLabelEn || geo.corridorLabelEn,
+            viaIcao: s.viaIcao,
           };
           collectedAiLegs.push(toInternalLeg(s, true));
           matchedActiveSlot = true;
@@ -1368,7 +1388,8 @@ export function computeLivingFleetSnapshot(
             cyc.outLeg.originIcao,
             cyc.outLeg.destIcao,
             progress,
-            customAirports
+            customAirports,
+            avoidRussianAirspace
           );
           liveState = 'AI_IN_FLIGHT';
           currentAirportIcao = cyc.outLeg.originIcao;
@@ -1418,7 +1439,8 @@ export function computeLivingFleetSnapshot(
             cyc.inLeg.originIcao,
             cyc.inLeg.destIcao,
             progress,
-            customAirports
+            customAirports,
+            avoidRussianAirspace
           );
           liveState = 'AI_IN_FLIGHT';
           currentAirportIcao = cyc.inLeg.originIcao;

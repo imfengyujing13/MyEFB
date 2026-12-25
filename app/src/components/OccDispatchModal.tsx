@@ -25,6 +25,7 @@ import { useI18n } from '../i18n/I18nContext';
 import {
   Aircraft,
   AirportMeta,
+  CrewRole,
   DispatchTask,
   FlightLogEntry,
   FlightNumberTier,
@@ -35,6 +36,7 @@ import {
 import { getAircraftMaxEteMinutes, isCargoAircraftType } from '../utils/aircraftSpecs';
 import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
 import {
+  buildDispatchFromMultiLegProposal,
   buildDispatchFromOccProposal,
   buildOccContextForAi,
   buildSimbriefDispatchUrl,
@@ -126,6 +128,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [sourceFilter, setSourceFilter] = useState<RouteSourceFilter>('ALL');
   const [destinationTier, setDestinationTier] = useState<DestinationTierFilter>('ALL');
   const [biddingCategory, setBiddingCategory] = useState<OccBiddingCategoryFilter>('ALL');
+  const [multiLegOnly, setMultiLegOnly] = useState<boolean>(false);
   const [dutyFilter, setDutyFilter] = useState<DutyModeFilter>('SMART');
   const [ignoreQualification, setIgnoreQualification] = useState<boolean>(false);
   const [forceHomeBase, setForceHomeBase] = useState<boolean>(false);
@@ -139,6 +142,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
   const [cardRegOverrides, setCardRegOverrides] = useState<Record<string, string>>({});
   const [cardSaveRoute, setCardSaveRoute] = useState<Record<string, boolean>>({});
   const [cardIncludePrevRoute, setCardIncludePrevRoute] = useState<Record<string, boolean>>({});
+  const [cardChainScope, setCardChainScope] = useState<Record<string, 'FULL_4' | 'OUTBOUND_2'>>({});
+  const [cardChainRoles, setCardChainRoles] = useState<Record<string, CrewRole[]>>({});
 
   // Elevated Zero-cost AI bridge states (top toolbar 1-click access, paste panel toggled cleanly inline)
   const [aiPasteOpen, setAiPasteOpen] = useState<boolean>(false);
@@ -164,6 +169,7 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       source: sourceFilter,
       destinationTier,
       category: biddingCategory,
+      multiLegOnly: effectiveOccMode === 'TIMETABLE' ? multiLegOnly : false,
       dutyMode: dutyFilter,
       seedOffset,
       ignoreQualification,
@@ -178,6 +184,8 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
       sourceFilter,
       destinationTier,
       biddingCategory,
+      multiLegOnly,
+      effectiveOccMode,
       dutyFilter,
       seedOffset,
       ignoreQualification,
@@ -412,6 +420,21 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
     shouldSaveNewRoute: boolean,
     loadsheetOverride?: OccLoadsheet
   ) => {
+    if (proposal.isMultiLeg && proposal.chainLegs && proposal.chainLegs.length > 0) {
+      const scope = cardChainScope[proposal.id] || 'FULL_4';
+      const legRoles = cardChainRoles[proposal.id];
+      const builtMl = buildDispatchFromMultiLegProposal(proposal, {
+        scope,
+        legRoles,
+        profile,
+        fleet,
+        customAirports,
+      });
+      onAcceptMission(builtMl.task);
+      onClose();
+      return;
+    }
+
     const built = buildDispatchFromOccProposal(proposal, {
       dutyMode,
       aircraftReg,
@@ -1129,45 +1152,64 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
-                <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-800 p-0.5 text-[11px]">
-                  {(
-                    [
-                      { id: 'ALL', label: t.fleet.categoryAll },
-                      { id: 'PAX', label: t.fleet.categoryPax },
-                      { id: 'CARGO', label: t.fleet.categoryCargo },
-                    ] as { id: OccBiddingCategoryFilter; label: string }[]
-                  ).map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => {
-                        setBiddingCategory(cat.id);
-                        setSeedOffset(0);
-                      }}
-                      className={`px-2.5 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
-                        biddingCategory === cat.id
-                          ? cat.id === 'CARGO'
-                            ? 'bg-amber-500/20 text-amber-300'
-                            : 'bg-[#38BDF8]/20 text-[#38BDF8]'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center rounded-lg bg-[#0B0F19] border border-slate-800 p-0.5 text-[11px]">
+                    {(
+                      [
+                        { id: 'ALL', label: t.fleet.categoryAll },
+                        { id: 'PAX', label: t.fleet.categoryPax },
+                        { id: 'CARGO', label: t.fleet.categoryCargo },
+                      ] as { id: OccBiddingCategoryFilter; label: string }[]
+                    ).map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setBiddingCategory(cat.id);
+                          setSeedOffset(0);
+                        }}
+                        className={`px-2.5 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                          biddingCategory === cat.id
+                            ? cat.id === 'CARGO'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMultiLegOnly((v) => !v);
+                      setSeedOffset(0);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition whitespace-nowrap ${
+                      multiLegOnly
+                        ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
+                        : 'bg-[#0B0F19] text-slate-400 border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {isZh ? '联程 / 第五航权' : 'Multi-Leg / 5th'}
+                  </button>
                 </div>
 
-                <select
-                  value={dutyFilter}
-                  onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
-                  className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
-                >
-                  <option value="SMART">{t.occ.dutySmart}</option>
-                  <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
-                  <option value="DH_PIC">{t.occ.dutyDhPic}</option>
-                  <option value="PIC_DH">{t.occ.dutyPicDh}</option>
-                  <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
-                </select>
+                {!multiLegOnly && (
+                  <select
+                    value={dutyFilter}
+                    onChange={(e) => setDutyFilter(e.target.value as DutyModeFilter)}
+                    className="h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs text-slate-200 font-sans"
+                  >
+                    <option value="SMART">{t.occ.dutySmart}</option>
+                    <option value="PIC_PIC">{t.occ.dutyPicPic}</option>
+                    <option value="DH_PIC">{t.occ.dutyDhPic}</option>
+                    <option value="PIC_DH">{t.occ.dutyPicDh}</option>
+                    <option value="ONE_WAY_PIC">{t.occ.dutyOneWay}</option>
+                  </select>
+                )}
               </div>
             )}
 
@@ -1264,11 +1306,13 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                   ? { label: srcBadge.label, cls: srcBadge.cls, title: tierBadge.tooltip }
                   : { label: tierBadge.label, cls: tierBadge.cls, title: tierBadge.tooltip };
 
+                const simbriefDestIcao =
+                  p.isMultiLeg && p.chainLegs?.[0] ? p.chainLegs[0].destIcao : p.destIcao;
                 const simbriefRes = buildSimbriefDispatchUrl({
                   airlineIcao: profile.airlineIcao || 'CPA',
                   flightNo: p.outboundFlightNo,
                   origIcao: p.originIcao,
-                  destIcao: p.destIcao,
+                  destIcao: simbriefDestIcao,
                   aircraftType: effectiveType,
                   aircraftReg: effectiveReg,
                   aircraftAirframeId: selectedAc?.simbriefAirframeId,
@@ -1286,6 +1330,15 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                       : undefined,
                 });
 
+                const mlScope = cardChainScope[p.id] || 'FULL_4';
+                const mlVisibleLegs =
+                  p.isMultiLeg && p.chainLegs
+                    ? mlScope === 'OUTBOUND_2'
+                      ? p.chainLegs.slice(0, 2)
+                      : p.chainLegs
+                    : [];
+                const mlRoles = cardChainRoles[p.id] || ['PIC', 'PIC', 'PIC', 'PIC'];
+
                 return (
                   <div
                     key={p.id}
@@ -1294,23 +1347,47 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                     <div className="space-y-2">
                       {/* Zero-Overlap 2-Line Route Header */}
                       <div className="space-y-1.5">
-                        {/* Line 1: [A] + ICAO ↔ ICAO + shrink-0 mono Flight Numbers */}
+                        {/* Line 1: [A] + ICAO ↔ ICAO (or Multi-Leg Chain) + shrink-0 mono Flight Numbers */}
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span className="w-5 h-5 rounded-md bg-[#38BDF8]/20 text-[#38BDF8] font-mono text-[11px] font-bold flex items-center justify-center shrink-0">
                               {CARD_LETTERS[idx] || idx + 1}
                             </span>
-                            <div className="flex items-center gap-1 font-mono text-sm sm:text-base font-bold text-white whitespace-nowrap">
-                              <span>{p.originIcao}</span>
-                              <span className="text-slate-500">{isRoundTrip ? '↔' : '→'}</span>
-                              <span className="text-[#38BDF8]">{p.destIcao}</span>
-                            </div>
+                            {p.isMultiLeg && p.viaIcao ? (
+                              <div className="flex items-center gap-1 font-mono text-xs sm:text-sm font-bold text-white whitespace-nowrap truncate">
+                                <span>{p.originIcao}</span>
+                                <span className="text-slate-500">→</span>
+                                <span className="text-violet-300">{p.viaIcao}</span>
+                                <span className="text-slate-500">→</span>
+                                <span className="text-[#38BDF8]">{p.destIcao}</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1 font-mono text-sm sm:text-base font-bold text-white whitespace-nowrap">
+                                <span>{p.originIcao}</span>
+                                <span className="text-slate-500">{isRoundTrip ? '↔' : '→'}</span>
+                                <span className="text-[#38BDF8]">{p.destIcao}</span>
+                              </div>
+                            )}
                           </div>
 
                           <span className="font-mono text-xs font-bold text-[#38BDF8] whitespace-nowrap shrink-0">
-                            {p.outboundFlightNo}
-                            {isRoundTrip && (
-                              <span className="text-slate-400">/{p.inboundFlightNo.replace(/^[A-Z]+/, '')}</span>
+                            {p.isMultiLeg && p.chainLegs ? (
+                              <>
+                                {p.outboundFlightNo}
+                                <span className="text-violet-300 ml-1">
+                                  · {mlVisibleLegs.length}
+                                  {isZh ? '段' : 'L'}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                {p.outboundFlightNo}
+                                {isRoundTrip && (
+                                  <span className="text-slate-400">
+                                    /{p.inboundFlightNo.replace(/^[A-Z]+/, '')}
+                                  </span>
+                                )}
+                              </>
                             )}
                           </span>
                         </div>
@@ -1318,7 +1395,11 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                         {/* Line 2: City + Distance/Time + Single Refined Badge (flex-wrap, never overlaps) */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                           <span className="font-medium text-slate-200 whitespace-nowrap">
-                            {isZh ? p.cityZh : p.cityEn}
+                            {p.isMultiLeg && p.viaCity
+                              ? `${p.viaCity} · ${isZh ? p.cityZh : p.cityEn}`
+                              : isZh
+                              ? p.cityZh
+                              : p.cityEn}
                           </span>
                           <span className="font-mono text-[11px] text-slate-400 whitespace-nowrap">
                             ~{p.distanceNm.toLocaleString()} NM ·{' '}
@@ -1328,12 +1409,25 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                               )}
                             </strong>
                           </span>
-                          <span
-                            title={primaryPill.title}
-                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${primaryPill.cls}`}
-                          >
-                            {primaryPill.label}
-                          </span>
+                          {p.isMultiLeg ? (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-violet-500/18 text-violet-200 border-violet-400/45 whitespace-nowrap">
+                              {isZh
+                                ? `${mlVisibleLegs.length}段 / 第五航权`
+                                : `${mlVisibleLegs.length}-Leg · 5th`}
+                            </span>
+                          ) : (
+                            <span
+                              title={primaryPill.title}
+                              className={`text-[10px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${primaryPill.cls}`}
+                            >
+                              {primaryPill.label}
+                            </span>
+                          )}
+                          {(p.corridorLabelZh || p.corridorLabelEn) && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded border bg-sky-500/15 text-sky-300 border-sky-500/35 whitespace-nowrap">
+                              {isZh ? p.corridorLabelZh : p.corridorLabelEn}
+                            </span>
+                          )}
                           {p.destinationTier === 'HIDDEN_GEM' && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded border bg-emerald-500/12 text-emerald-300 border-emerald-500/30 whitespace-nowrap">
                               {isZh
@@ -1381,7 +1475,116 @@ export const OccDispatchModal: React.FC<OccDispatchModalProps> = ({
                       </div>
 
                       {/* Progressive Disclosure Details (Collapsed by Default) */}
-                      {isExpanded && (
+                      {isExpanded && p.isMultiLeg && p.chainLegs && (
+                        <div className="space-y-2.5 pt-1">
+                          {/* Scope Selector: Full 4 Legs vs Outbound 2 Legs */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-400">
+                              {isZh ? '执勤范围' : 'Duty Scope'}
+                            </span>
+                            <div className="inline-flex rounded-lg bg-[#0B0F19] border border-slate-800 p-0.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCardChainScope((prev) => ({ ...prev, [p.id]: 'FULL_4' }))
+                                }
+                                className={`px-2.5 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                                  mlScope === 'FULL_4'
+                                    ? 'bg-violet-500/25 text-violet-200'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {isZh ? '全程 4 段' : 'Full 4 Legs'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCardChainScope((prev) => ({ ...prev, [p.id]: 'OUTBOUND_2' }))
+                                }
+                                className={`px-2.5 py-0.5 rounded-md font-medium transition whitespace-nowrap ${
+                                  mlScope === 'OUTBOUND_2'
+                                    ? 'bg-[#38BDF8]/20 text-[#38BDF8]'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {isZh ? '去程 2 段' : 'Outbound 2 Legs'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Per-Leg Schedule, Tail Swap & PIC/DH Toggle */}
+                          <div className="rounded-xl bg-[#0B0F19]/90 border border-slate-800 divide-y divide-slate-800/80 text-[11px]">
+                            {mlVisibleLegs.map((leg, lIdx) => {
+                              const etdF = formatShort24hTime(leg.scheduledEtdUtc, leg.originIcao);
+                              const etaF = formatShort24hTime(leg.scheduledEtaUtc, leg.destIcao);
+                              const role = mlRoles[lIdx] || 'PIC';
+                              const hasNext = lIdx < mlVisibleLegs.length - 1;
+                              return (
+                                <div key={leg.scheduledSlotId || lIdx} className="p-2.5 space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">
+                                        #{lIdx + 1}
+                                      </span>
+                                      <strong className="text-[#38BDF8]">{leg.flightNumber}</strong>
+                                      <span className="text-white">
+                                        {leg.originIcao}→{leg.destIcao}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-slate-400">
+                                        {leg.aircraftType} ·{' '}
+                                        <span className="text-slate-200">{leg.aircraftReg}</span>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCardChainRoles((prev) => {
+                                            const base = [...(prev[p.id] || ['PIC', 'PIC', 'PIC', 'PIC'])];
+                                            base[lIdx] = base[lIdx] === 'DEADHEAD' ? 'PIC' : 'DEADHEAD';
+                                            return { ...prev, [p.id]: base };
+                                          })
+                                        }
+                                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold transition whitespace-nowrap ${
+                                          role === 'DEADHEAD'
+                                            ? 'bg-purple-500/20 text-purple-300 border-purple-400/45'
+                                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                        }`}
+                                      >
+                                        {role === 'DEADHEAD' ? 'DH' : 'PIC'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-slate-400">
+                                    <span>
+                                      {etdF.utc} → {etaF.utc} ({formatDurationMinutes(leg.durationMin)})
+                                    </span>
+                                    {hasNext && leg.turnaroundMinAfter && (
+                                      <span
+                                        className={
+                                          leg.isOvernightSwap
+                                            ? 'text-amber-300'
+                                            : 'text-sky-300/90'
+                                        }
+                                      >
+                                        {leg.isOvernightSwap
+                                          ? isZh
+                                            ? `终点换机 · 过站 ${formatDurationMinutes(leg.turnaroundMinAfter)}`
+                                            : `Tail Swap · ${formatDurationMinutes(leg.turnaroundMinAfter)}`
+                                          : isZh
+                                          ? `同机快停 ${formatDurationMinutes(leg.turnaroundMinAfter)}`
+                                          : `Quick Stop ${formatDurationMinutes(leg.turnaroundMinAfter)}`}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {isExpanded && !p.isMultiLeg && (
                         <div className="space-y-2.5 pt-1">
                           {/* Full 24h Schedule Strip */}
                           <div className="rounded-lg bg-[#0B0F19]/80 border border-slate-800/80 px-3 py-2 space-y-1 text-[11px] font-mono">

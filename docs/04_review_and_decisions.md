@@ -151,3 +151,11 @@
   4. **结构化载荷持久化 + 真实隔夜过站换机 + SimBrief `date=DDMMMYY` 直传**：`DispatchTask` 新增可选 `outboundLoadsheet` / `inboundLoadsheet`；长途隔夜默认对齐下一周期固定回程班次（约 `26.5–28h`）并自动为回程匹配次日抵港接力的新尾号（原机 2.5–3.5h 后由 AI 飞走）；`TURNAROUND` 面板补齐 **`SimBrief 配载`** 按钮；`buildSimbriefDispatchUrl` 严格按官方规范附加 `date=DDMMMYY&deph=HH&depm=MM`。
   5. **父/子双层 Airframe 绑定 & Sim Time 回调保护**：`AirlineHubModal` 升级为父层机型兜底 + 子层注册号直绑 + 批量粘贴导入，OFP 自动学习优先写入子层注册号；全站（FTL/进度条/地图/位置推演/Living Fleet）加固时间倒退保护，杜绝负休息、负进度与 `NaN`。
 - **确认人**：决策者（用户）
+
+## DEC-018：避开俄罗斯领空真实欧/美走廊引擎、可扩展多航段第五航权/技术经停任务链 `legs[]` 与全链运营日排他锁（2026-12-25）
+- **背景**：在真实民航运行与国泰航空长途航网中，东亚往返欧洲与北美东部的航路绕飞俄罗斯领空（分别经中亚南缘/里海/土耳其与日本以东/北太平洋/阿拉斯加-加拿大），此前纯球面大圆直连导致欧洲与美东 AI 航班与蓝图弧线横穿西伯利亚与俄远东；同时南美/拉美超长途第五航权与内地技术经停航线（如香港↔马德里↔圣保罗、香港↔奥克兰↔圣地亚哥、香港↔北京/上海/哈尔滨↔墨西哥城/迈阿密）天然由 4 段联程构成，原有 `outbound + inbound` 两段模型无法完整承载经停推进与全链锁号。
+- **决策**：
+  1. **离线真实航路走廊引擎（`app/src/utils/airspaceCorridors.ts`）**：在 `PilotProfile` 新增可选开关 `avoidRussianAirspace?: boolean`（默认 `true`）；提供确定性双向对称的分段球面走廊 `buildFlightCorridorPolyline` 与沿折线采样 `samplePolylinePosition`，实现欧线「中亚绕飞走廊」（中国西部→中亚南缘→里海/南高加索→土耳其/黑海→欧洲）与美东/美中/加东「北太平洋绕飞走廊」（东海/日本以东→北太平洋/阿留申南侧→阿拉斯加/加拿大），跨 ±180° 无割裂且按折线真实累计距离与航时；全链路统一服务于时刻表、Living Fleet、全球地图与局部 2D 地图，且**绝不篡改用户已导入的真实 SimBrief `trackPoints`**。
+  2. **可扩展多航段任务链 `legs[]`（向后 100% 兼容）**：在 `DispatchTask` 追加纯可选 `missionPattern?: 'ROUND_TRIP' | 'ONE_WAY' | 'MULTI_LEG'`、`legs?: TaskLeg[]`、`currentLegIndex?: number`，在 `FlightLogEntry` 追加纯可选 `chainMissionId?: string`、`legSequenceLabel?: string`、`isFifthFreedom?: boolean`；不改 Supabase 表结构，每段落地独立归档 1 条扁平日志以维持机队工时 SSOT 绝不重复计入。
+  3. **12 条内置多航段联程走廊纳入固定时刻表与全链运营日排他锁**：覆盖大洋洲↔南美、北美↔南美、欧洲(中亚绕飞)↔南美、内地经停↔墨西哥城/迈阿密共 4 大类 12 条联程（客货按机型航程严格校验、四级号段零冲突），按周频次由 AI 机队托管（中间站 `150–180m` 同机快停、远端终点对齐下一班期隔夜换机）；用户认领全程 4 段或去程 2 段后，全链所有关联航段航班号在各自运营日全部锁定，取消预约时原子释放全部 `scheduledSlotId`；未飞联程绝不塞入用户 `Route Book`。
+- **确认人**：决策者（用户）

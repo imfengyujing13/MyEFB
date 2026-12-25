@@ -1,10 +1,15 @@
-import { geoInterpolate, geoNaturalEarth1, geoPath, type GeoPermissibleObjects } from 'd3-geo';
+import { geoNaturalEarth1, geoPath, type GeoPermissibleObjects } from 'd3-geo';
+import { buildCorridorFromCoords, type CorridorId } from './airspaceCorridors';
 import { resolveTrackPolyline } from './mapGeometry';
 
 export interface LocalizedRouteMapGeometry {
   centerLon: number;
   centerLat: number;
   isRealTrack: boolean;
+  corridorId: CorridorId;
+  corridorLabelZh: string;
+  corridorLabelEn: string;
+  isBypass: boolean;
   initialBearingDeg: number;
   projection: ReturnType<typeof geoNaturalEarth1>;
   pathGenerator: ReturnType<typeof geoPath>;
@@ -36,6 +41,7 @@ export function buildLocalizedRouteMapGeometry(params: {
   originCoord: [number, number];
   destCoord: [number, number];
   trackPoints?: [number, number][];
+  avoidRussianAirspace?: boolean;
   width?: number;
   height?: number;
   padding?: number;
@@ -44,27 +50,25 @@ export function buildLocalizedRouteMapGeometry(params: {
     originCoord,
     destCoord,
     trackPoints,
+    avoidRussianAirspace = true,
     width = 640,
     height = 300,
     padding = 42,
   } = params;
 
   const isRealTrack = Boolean(trackPoints && trackPoints.length >= 2);
-  const polylineCoords =
-    resolveTrackPolyline(originCoord, destCoord, trackPoints, false) || [originCoord, destCoord];
+  const corridor = buildCorridorFromCoords(originCoord, destCoord, {
+    avoidRussianAirspace,
+    steps: 52,
+  });
 
-  // For smooth great-circle drawing when no real trackPoints exist, interpolate 48 points
-  let curveCoords: [number, number][] = polylineCoords;
-  if (!isRealTrack) {
-    const interp = geoInterpolate(originCoord, destCoord);
-    curveCoords = [];
-    for (let i = 0; i <= 48; i += 1) {
-      curveCoords.push(interp(i / 48));
-    }
-  }
+  // Never alter user-imported real SimBrief/.fpl/.pln trackPoints; otherwise use realistic airspace corridor
+  const curveCoords: [number, number][] = isRealTrack
+    ? resolveTrackPolyline(originCoord, destCoord, trackPoints, false) || corridor.waypoints
+    : corridor.waypoints;
 
-  // Spherical midpoint longitude prevents antimeridian (±180°) tearing (e.g. VHHH <-> PHNL)
-  const midPoint = geoInterpolate(originCoord, destCoord)(0.5);
+  // Midpoint along the actual corridor/track prevents antimeridian (±180°) tearing and frames bypass arcs naturally
+  const midPoint = curveCoords[Math.floor(curveCoords.length / 2)] || originCoord;
   const centerLon = Number.isFinite(midPoint[0]) ? midPoint[0] : 0;
   const centerLat = Number.isFinite(midPoint[1]) ? midPoint[1] : 0;
 
@@ -129,7 +133,11 @@ export function buildLocalizedRouteMapGeometry(params: {
     centerLon,
     centerLat,
     isRealTrack,
-    initialBearingDeg: computeInitialBearingDeg(originCoord, destCoord),
+    corridorId: corridor.corridorId,
+    corridorLabelZh: corridor.corridorLabelZh,
+    corridorLabelEn: corridor.corridorLabelEn,
+    isBypass: corridor.isBypass,
+    initialBearingDeg: computeInitialBearingDeg(originCoord, curveCoords[Math.min(4, curveCoords.length - 1)] || destCoord),
     projection,
     pathGenerator,
     routePathD,

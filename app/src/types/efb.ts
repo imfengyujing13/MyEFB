@@ -67,6 +67,8 @@ export interface PilotProfile {
   // Onboarding & Career/Freelance Mode (P17)
   pilotMode?: PilotMode; // 'CAREER' | 'FREELANCE' (default 'CAREER')
   onboardingCompleted?: boolean; // Legacy snapshots auto-migrate to true; fresh installs start false
+  // Airspace Corridor Policy (P19)
+  avoidRussianAirspace?: boolean; // Default true: route Asia<->Europe via Central Asia & Asia<->NA via North Pacific
 }
 
 export interface Aircraft {
@@ -118,6 +120,40 @@ export type DispatchStatus =
   | 'COMPLETED';  // 已完成
 
 export type TripType = 'ROUND_TRIP' | 'ONE_WAY_OUT' | 'ONE_WAY_IN';
+
+export type MissionPattern = 'ROUND_TRIP' | 'ONE_WAY' | 'MULTI_LEG';
+
+export type TaskLegStatus = 'SCHEDULED' | 'IN_FLIGHT' | 'COMPLETED';
+
+export interface TaskLeg {
+  legIndex: number;
+  role: CrewRole;
+  flightNumber: string;
+  originIcao: string;
+  destIcao: string;
+  altnIcao?: string;
+  aircraftReg: string;
+  aircraftType: string;
+  scheduledEtdUtc: string;
+  scheduledEtaUtc: string;
+  plannedBlockMin: number;
+  status: TaskLegStatus;
+  turnaroundMinAfter?: number;
+  plannedEtdNextLegUtc?: string;
+  loadsheet?: StoredLoadsheet;
+  routeString?: string;
+  routeTag?: RouteTag;
+  trackPoints?: [number, number][];
+  ofpBriefing?: OfpBriefing;
+  notes?: string;
+  atdUtc?: string;
+  ataUtc?: string;
+  durationMin?: number;
+  scheduledSlotId?: string;
+  isFifthFreedom?: boolean;
+  corridorLabel?: string;
+  loggedId?: string;
+}
 
 export type RouteTag = '标准航路' | '延长绕飞' | '备降/改航' | '测试';
 
@@ -193,6 +229,11 @@ export interface DispatchTask {
   scheduledSlotId?: string;
   scheduledInboundSlotId?: string;
   plannedHandoverNote?: string;
+  // P19 Multi-Leg Fifth-Freedom & Technical-Stop Mission Chains (purely optional, backward compatible)
+  missionPattern?: MissionPattern;
+  legs?: TaskLeg[];
+  currentLegIndex?: number;
+  chainId?: string;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -218,6 +259,10 @@ export interface FlightLogEntry {
   remarks: string;
   trackPoints?: [number, number][]; // Optional real waypoint coordinates [lon, lat]
   archivedAt?: string; // Real-world UTC ISO timestamp when logged/archived (legacy falls back to createdAtUtc/ataUtc)
+  // P19 Multi-Leg Chain Audit Fields (purely optional, flat 1-log-per-sector SSOT)
+  chainMissionId?: string;
+  legSequenceLabel?: string; // e.g. '2/4'
+  isFifthFreedom?: boolean;
   createdAtUtc: string;
 }
 

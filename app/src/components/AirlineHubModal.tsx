@@ -80,6 +80,9 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
     profile.pilotDivision || 'ALL'
   );
   const [typeRatings, setTypeRatings] = useState<string[]>(profile.typeRatings || []);
+  const [avoidRussianAirspace, setAvoidRussianAirspace] = useState<boolean>(
+    profile.avoidRussianAirspace !== false
+  );
   const [airframesByType, setAirframesByType] = useState<Record<string, string>>(
     profile.simbriefAirframesByType || {}
   );
@@ -106,7 +109,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const buildVersionTag =
     typeof __APP_VERSION__ !== 'undefined' && typeof __GIT_SHA__ !== 'undefined'
       ? `${__APP_VERSION__} · ${__GIT_SHA__}`
-      : 'v18.3 · dev';
+      : 'v19.0 · dev';
 
   const toggleTypeRating = (code: string) => {
     setTypeRatings((prev) =>
@@ -152,6 +155,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
       simbriefAirframesByType: cleanedAirframes,
       pilotDivision,
       typeRatings,
+      avoidRussianAirspace,
       activeAirlineId:
         airlineIcao.trim().toUpperCase() === profile.airlineIcao
           ? profile.activeAirlineId
@@ -380,6 +384,37 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Airspace Corridor Policy Toggle (P19) */}
+              <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-slate-200">
+                    {isZh ? '避开俄罗斯领空' : 'Avoid Russian Airspace'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {isZh
+                      ? '欧线经中亚/土耳其 · 美东经北太平洋绕飞'
+                      : 'Central Asia bypass (EU) & North Pacific bypass (US East)'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={avoidRussianAirspace}
+                  onClick={() => setAvoidRussianAirspace((v) => !v)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                    avoidRussianAirspace
+                      ? 'bg-[#006564] border-[#38BDF8]/60'
+                      : 'bg-slate-800 border-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                      avoidRussianAirspace ? 'translate-x-5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 

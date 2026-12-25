@@ -544,6 +544,22 @@ export const zhCN = {
     loadMoreBtn: '加载更多',
     emptyResult: '当前筛选下无匹配机场，请放宽航程或大区。',
   },
+  corridors: {
+    avoidRussianTitle: '避开俄罗斯领空',
+    avoidRussianDesc: '欧线经中亚/土耳其 · 美东经北太平洋绕飞',
+    centralAsiaBypass: '中亚绕飞走廊',
+    northPacificBypass: '北太平洋绕飞走廊',
+    greatCircle: '标准大圆航线',
+  },
+  multiLeg: {
+    filterChip: '联程 / 第五航权',
+    scopeFull4: '全程 4 段',
+    scopeOutbound2: '去程 2 段',
+    quickStop: '同机快停',
+    tailSwap: '终点换机',
+    fifthFreedomBadge: '第五航权',
+    chainBadgePrefix: '联程',
+  },
 };
 
 export type TranslationDict = typeof zhCN;

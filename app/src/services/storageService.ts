@@ -100,6 +100,9 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (typeof profile.livingFleetEnabled !== 'boolean') {
     profile.livingFleetEnabled = true;
   }
+  if (typeof profile.avoidRussianAirspace !== 'boolean') {
+    profile.avoidRussianAirspace = true;
+  }
   if (profile.pilotMode !== 'CAREER' && profile.pilotMode !== 'FREELANCE') {
     profile.pilotMode = 'CAREER';
   }

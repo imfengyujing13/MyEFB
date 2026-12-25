@@ -58,6 +58,14 @@ import {
   purgeUnflownSeedRoutes,
 } from './utils/routeBookUtils';
 import {
+  departMultiLegTask,
+  getCurrentMultiLeg,
+  isMultiLegTask,
+  landMultiLegTask,
+  undoMultiLegStep,
+  updateMultiLegTaskField,
+} from './utils/multiLegOps';
+import {
   addMinutesUtc,
   diffMinutesUtc,
   formatDurationMinutes,
@@ -868,6 +876,29 @@ export const App: React.FC = () => {
     const swappedAc = outboundAircraftReg
       ? fleet.find((a) => a.registration === outboundAircraftReg)
       : undefined;
+    const targetMl = dispatches.find((t) => t.id === taskId);
+    if (targetMl && isMultiLegTask(targetMl)) {
+      const cur = getCurrentMultiLeg(targetMl);
+      const next = dispatches.map((t) =>
+        t.id === taskId
+          ? departMultiLegTask(t, {
+              atdUtc: atdIso,
+              aircraftReg: outboundAircraftReg,
+              aircraftType: swappedAc?.type,
+              role: crewRole,
+              routeString,
+              notes: remarks,
+            })
+          : t
+      );
+      updateDispatches(next);
+      showToast(
+        cur
+          ? `联程第 ${cur.index + 1}/${cur.total} 段 ${cur.leg.flightNumber} 已推出起飞`
+          : '联程航段已推出起飞'
+      );
+      return;
+    }
     const next = dispatches.map((t) => {
       if (t.id !== taskId || !t.outbound) return t;
       const matchedRoute = routes.find((r) => r.id === t.routeId);
@@ -907,6 +938,66 @@ export const App: React.FC = () => {
   ) => {
     const target = dispatches.find((t) => t.id === taskId);
     if (!target || !target.outbound) return;
+
+    if (isMultiLegTask(target)) {
+      const swappedAcMl = outboundAircraftReg
+        ? fleet.find((a) => a.registration === outboundAircraftReg)
+        : undefined;
+      const curMl = getCurrentMultiLeg(target);
+      const preUpdated =
+        curMl && (outboundAircraftReg || crewRole)
+          ? updateMultiLegTaskField(target, curMl.index, {
+              aircraftReg: outboundAircraftReg || curMl.leg.aircraftReg,
+              aircraftType: swappedAcMl?.type || curMl.leg.aircraftType,
+              role: crewRole || curMl.leg.role,
+            })
+          : target;
+      const landed = landMultiLegTask(preUpdated, {
+        ataUtc: ataIso,
+        routeString,
+        notes: remarks,
+        airlineIcao: profile.airlineIcao || 'CPA',
+        customAirports,
+      });
+      const nextLogs = [landed.logEntry, ...logs];
+      updateLogs(nextLogs);
+
+      const unlockedRoutes = ensureRouteUnlockedOnLanding(
+        routes,
+        landed.logEntry,
+        target,
+        profile,
+        customAirports
+      );
+      if (unlockedRoutes !== routes) {
+        updateRoutes(unlockedRoutes);
+      }
+
+      const nextDispatches = dispatches.map((t) =>
+        t.id === taskId ? landed.updatedTask : t
+      );
+      const locationUpdatedFleet = fleet.map((ac) =>
+        ac.registration === landed.landedLeg.aircraftReg
+          ? { ...ac, currentLocation: landed.landedLeg.destIcao }
+          : ac
+      );
+      updateFleet(
+        reconcileFleetFromLogs(
+          locationUpdatedFleet,
+          nextLogs,
+          nextDispatches,
+          profile.homeBase || 'VHHH',
+          true
+        )
+      );
+      updateDispatches(nextDispatches);
+      showToast(
+        landed.completedChain
+          ? `联程全程完结！${landed.landedLeg.flightNumber} 已归档于 ${landed.landedLeg.destIcao}`
+          : `第 ${landed.logEntry.legSequenceLabel} 段 ${landed.landedLeg.flightNumber} 已落地 ${landed.landedLeg.destIcao}，进入经停准备`
+      );
+      return;
+    }
 
     const atdIso = target.outbound.atdUtc || target.outbound.etdUtc;
     const duration = diffMinutesUtc(atdIso, ataIso);
@@ -1076,6 +1167,27 @@ export const App: React.FC = () => {
 
     const next = dispatches.map((t) => {
       if (t.id !== taskId) return t;
+      if (isMultiLegTask(t)) {
+        const cur = getCurrentMultiLeg(t);
+        if (!cur) return t;
+        return updateMultiLegTaskField(t, cur.index, {
+          ...(patch.flightNo !== undefined ? { flightNumber: patch.flightNo } : {}),
+          ...(patch.aircraftReg !== undefined ? { aircraftReg: patch.aircraftReg } : {}),
+          ...(swappedAc?.type || patch.aircraftType
+            ? { aircraftType: swappedAc?.type || patch.aircraftType }
+            : {}),
+          ...(patch.crewRole !== undefined ? { role: patch.crewRole } : {}),
+          ...(patch.etaUtc !== undefined ? { scheduledEtaUtc: patch.etaUtc } : {}),
+          ...(patch.atdUtc !== undefined ? { atdUtc: patch.atdUtc } : {}),
+          ...(patch.etdUtc !== undefined ? { scheduledEtdUtc: patch.etdUtc } : {}),
+          ...(patch.routeString !== undefined ? { routeString: patch.routeString } : {}),
+          ...(patch.routeTag !== undefined ? { routeTag: patch.routeTag } : {}),
+          ...(patch.remarks !== undefined ? { notes: patch.remarks } : {}),
+          ...(patch.trackPoints !== undefined ? { trackPoints: patch.trackPoints } : {}),
+          ...(patch.ofpBriefing !== undefined ? { ofpBriefing: patch.ofpBriefing } : {}),
+          ...(patch.altnIcao !== undefined ? { altnIcao: patch.altnIcao } : {}),
+        });
+      }
       const existingLeg = legSide === 'inbound' ? t.inbound : t.outbound;
       if (!existingLeg) return t;
       const mergedLeg: DispatchLegPlan = {
@@ -1114,6 +1226,24 @@ export const App: React.FC = () => {
       : undefined;
     const next = dispatches.map((t) => {
       if (t.id !== taskId) return t;
+      if (isMultiLegTask(t)) {
+        const cur = getCurrentMultiLeg(t);
+        if (!cur || !t.legs) return t;
+        const prevLeg = cur.index > 0 ? t.legs[cur.index - 1] : undefined;
+        const baseAta = prevLeg?.ataUtc || new Date().toISOString();
+        const recomputedEtd = addMinutesUtc(baseAta, turnaroundMinutes);
+        const recomputedEta = addMinutesUtc(recomputedEtd, cur.leg.plannedBlockMin || 360);
+        const updated = updateMultiLegTaskField(t, cur.index, {
+          scheduledEtdUtc: recomputedEtd,
+          scheduledEtaUtc: recomputedEta,
+          routeString: inboundRouteStr,
+          notes: inboundRemarks,
+          aircraftReg: inboundAircraftReg || cur.leg.aircraftReg,
+          aircraftType: swappedAc?.type || cur.leg.aircraftType,
+          role: inboundCrewRole || cur.leg.role,
+        });
+        return { ...updated, turnaroundMinutes };
+      }
       const matchedRoute = routes.find((r) => r.id === t.routeId);
       const estMin = matchedRoute?.estMinutes || 360;
       const baseAta = t.outbound?.ataUtc || new Date().toISOString();
@@ -1152,6 +1282,19 @@ export const App: React.FC = () => {
     inboundAircraftReg?: string,
     inboundCrewRole?: CrewRole
   ) => {
+    const targetMl = dispatches.find((t) => t.id === taskId);
+    if (targetMl && isMultiLegTask(targetMl)) {
+      handleDepartOutbound(
+        taskId,
+        atdIso,
+        routeString,
+        airac,
+        remarks,
+        inboundCrewRole || 'PIC',
+        inboundAircraftReg
+      );
+      return;
+    }
     const swappedAc = inboundAircraftReg
       ? fleet.find((a) => a.registration === inboundAircraftReg)
       : undefined;
@@ -1194,7 +1337,20 @@ export const App: React.FC = () => {
     inboundCrewRole?: CrewRole
   ) => {
     const target = dispatches.find((t) => t.id === taskId);
-    if (!target || !target.inbound) return;
+    if (!target) return;
+    if (isMultiLegTask(target)) {
+      handleLandOutbound(
+        taskId,
+        ataIso,
+        routeString,
+        airac,
+        remarks,
+        inboundCrewRole || 'PIC',
+        inboundAircraftReg
+      );
+      return;
+    }
+    if (!target.inbound) return;
 
     const atdIso = target.inbound.atdUtc || target.inbound.etdUtc;
     const duration = diffMinutesUtc(atdIso, ataIso);
@@ -1311,6 +1467,32 @@ export const App: React.FC = () => {
   const handleRevertStep = (taskId: string) => {
     const target = dispatches.find((t) => t.id === taskId);
     if (!target) return;
+
+    if (isMultiLegTask(target)) {
+      const reverted = undoMultiLegStep(target);
+      if (!reverted) return;
+      const nextLogs = reverted.removeLogId
+        ? logs.filter((l) => l.id !== reverted.removeLogId)
+        : logs;
+      if (reverted.removeLogId) {
+        updateLogs(nextLogs);
+      }
+      const nextDispatches = dispatches.map((t) =>
+        t.id === taskId ? reverted.updatedTask : t
+      );
+      updateFleet(
+        reconcileFleetFromLogs(
+          fleet,
+          nextLogs,
+          nextDispatches,
+          profile.homeBase || 'VHHH',
+          false
+        )
+      );
+      updateDispatches(nextDispatches);
+      showToast('已回退联程上一步状态', 'info');
+      return;
+    }
 
     if (target.status === 'OUTBOUND' && target.outbound) {
       updateDispatches(
@@ -1756,7 +1938,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v18.3'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.0'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -1766,7 +1948,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v18.3'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.0'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 

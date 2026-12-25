@@ -98,6 +98,7 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   livingFleetEnabled: true,
   pilotMode: 'CAREER',
   onboardingCompleted: false,
+  avoidRussianAirspace: true,
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [

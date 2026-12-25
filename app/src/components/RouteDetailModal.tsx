@@ -161,11 +161,12 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = (props) => {
       originCoord: [depLon, depLat],
       destCoord: [arrLon, arrLat],
       trackPoints: resolved.trackPoints,
+      avoidRussianAirspace: props.profile.avoidRussianAirspace !== false,
       width: MAP_W,
       height: MAP_H,
       padding: 40,
     });
-  }, [resolved]);
+  }, [resolved, props.profile.avoidRussianAirspace]);
 
   const landPathD = useMemo(() => {
     if (!mapGeom) return '';
@@ -263,7 +264,12 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = (props) => {
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {mapGeom?.isBypass && !mapGeom.isRealTrack && (
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/35 whitespace-nowrap">
+                    {isZh ? mapGeom.corridorLabelZh : mapGeom.corridorLabelEn}
+                  </span>
+                )}
                 {(() => {
                   const fTier =
                     props.route.flightTier ||

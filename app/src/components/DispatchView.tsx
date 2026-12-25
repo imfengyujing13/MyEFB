@@ -53,6 +53,7 @@ import {
   isPolarRoute,
 } from '../utils/flightOpsUtils';
 import { buildSimbriefDispatchUrl } from '../services/simbriefService';
+import { isMultiLegTask } from '../utils/multiLegOps';
 import { computeFtlSummary, computeLoadsheetForMission } from '../utils/occScheduler';
 import {
   addMinutesUtc,
@@ -267,9 +268,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
+  const isMultiLeg = isMultiLegTask(task);
   const isSingleInbound = task.tripType === 'ONE_WAY_IN';
   const isReturnPhase =
-    task.status === 'TURNAROUND' || task.status === 'INBOUND' || isSingleInbound;
+    !isMultiLeg &&
+    (task.status === 'TURNAROUND' || task.status === 'INBOUND' || isSingleInbound);
   const activeLegSide: 'outbound' | 'inbound' = isReturnPhase ? 'inbound' : 'outbound';
   const activeLeg: DispatchLegPlan | undefined = isReturnPhase ? task.inbound : task.outbound;
   const isAirborne = task.status === 'OUTBOUND' || task.status === 'INBOUND';
@@ -405,6 +408,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     }
   }, [
     task.status,
+    task.currentLegIndex,
     task.outbound?.flightNo,
     task.outbound?.routeString,
     task.outbound?.airacCycle,
@@ -649,9 +653,16 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     : legAircraftReg || task.outbound?.aircraftReg || task.aircraftReg;
   const displayRole: CrewRole = crewRole || activeLeg?.crewRole || 'PIC';
 
-  // Turnaround derived times
-  const lockedOutboundAta = task.outbound?.ataUtc;
-  const computedInboundEtd = lockedOutboundAta
+  // Turnaround derived times (supports both ROUND_TRIP and MULTI_LEG intermediate/far-end stops)
+  const prevMultiLeg =
+    isMultiLeg && task.legs && (task.currentLegIndex ?? 0) > 0
+      ? task.legs[(task.currentLegIndex ?? 0) - 1]
+      : undefined;
+  const lockedOutboundAta = isMultiLeg ? prevMultiLeg?.ataUtc : task.outbound?.ataUtc;
+  const computedInboundEtd = isMultiLeg
+    ? activeLeg?.etdUtc ||
+      (lockedOutboundAta ? addMinutesUtc(lockedOutboundAta, task.turnaroundMinutes) : undefined)
+    : lockedOutboundAta
     ? addMinutesUtc(lockedOutboundAta, task.turnaroundMinutes)
     : task.inbound?.etdUtc;
   const computedSuggestedBoarding = computedInboundEtd
@@ -844,6 +855,47 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
           </div>
         </div>
 
+        {/* P19 Multi-Leg Chain Stepper Strip (horizontally scrollable on 390px) */}
+        {isMultiLeg && task.legs && task.legs.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
+            {task.legs.map((mLeg, idx) => {
+              const isCur = idx === (task.currentLegIndex ?? 0) && task.status !== 'COMPLETED';
+              const isDone = mLeg.status === 'COMPLETED';
+              return (
+                <div
+                  key={mLeg.scheduledSlotId || idx}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-mono text-[11px] shrink-0 whitespace-nowrap ${
+                    isDone
+                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/35'
+                      : isCur
+                      ? 'bg-violet-500/20 text-white border-violet-400/60 font-semibold'
+                      : 'bg-[#0B0F19] text-slate-400 border-slate-800'
+                  }`}
+                >
+                  <span className="text-[10px] opacity-75">
+                    {isDone ? '✓' : `#${idx + 1}`}
+                  </span>
+                  <span>
+                    {mLeg.originIcao}→{mLeg.destIcao}
+                  </span>
+                  <span className="text-[10px] text-sky-300/90">{mLeg.flightNumber}</span>
+                  {isCur && (
+                    <span className="font-sans text-[10px] text-violet-200">
+                      {mLeg.status === 'IN_FLIGHT'
+                        ? isZh
+                          ? '执飞'
+                          : 'Live'
+                        : isZh
+                        ? '待飞'
+                        : 'Next'}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* HERO BODY PER STATUS */}
         {isAirborne && activeLeg && (
           <div className="space-y-3">
@@ -995,12 +1047,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         {formatDurationMinutes(task.turnaroundMinutes)}
                       </strong>
                     </span>
-                    {task.outbound?.ataUtc && (
+                    {lockedOutboundAta && (
                       <span className="whitespace-nowrap">
                         {isZh ? '已过站:' : 'Elapsed:'}{' '}
                         <strong className="text-white">
                           {formatDurationMinutes(
-                            diffMinutesUtc(task.outbound.ataUtc, activeClockIso)
+                            diffMinutesUtc(lockedOutboundAta, activeClockIso)
                           )}
                         </strong>
                       </span>
@@ -1283,10 +1335,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                       (a) => a.registration.toUpperCase() === targetReg.toUpperCase()
                     );
                     const targetType = targetAc?.type || activeLeg.aircraftType || task.aircraftType;
-                    const storedLs =
-                      task.status === 'TURNAROUND' || isSingleInbound
-                        ? task.inboundLoadsheet
-                        : task.outboundLoadsheet;
+                    const storedLs = isMultiLeg
+                      ? task.outboundLoadsheet
+                      : task.status === 'TURNAROUND' || isSingleInbound
+                      ? task.inboundLoadsheet
+                      : task.outboundLoadsheet;
                     const effectiveLs =
                       storedLs ||
                       computeLoadsheetForMission(
@@ -1295,10 +1348,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         '日常客运刚需',
                         `preflight-${task.id}-${activeLeg.flightNo}-${targetType}`
                       );
-                    const targetEtdUtc =
-                      task.status === 'TURNAROUND'
-                        ? computedInboundEtd || activeLeg.etdUtc
-                        : activeLeg.etdUtc;
+                    const targetEtdUtc = isMultiLeg
+                      ? activeLeg.etdUtc
+                      : task.status === 'TURNAROUND'
+                      ? computedInboundEtd || activeLeg.etdUtc
+                      : activeLeg.etdUtc;
                     const sbRes = buildSimbriefDispatchUrl({
                       airlineIcao: profile.airlineIcao || 'CPA',
                       flightNo: activeLeg.flightNo,

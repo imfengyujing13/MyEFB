@@ -95,6 +95,32 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
   const activeUserAirborneLeg = useMemo(() => {
     if (!activeTask) return null;
     if (activeTask.status !== 'OUTBOUND' && activeTask.status !== 'INBOUND') return null;
+    if (activeTask.missionPattern === 'MULTI_LEG' && activeTask.legs?.length) {
+      const idx = Math.max(0, Math.min(activeTask.legs.length - 1, activeTask.currentLegIndex ?? 0));
+      const mLeg = activeTask.legs[idx];
+      if (!mLeg) return null;
+      const activeClockMs = getActiveClockDate(profile).getTime();
+      const atdMs = new Date(mLeg.atdUtc || mLeg.scheduledEtdUtc).getTime();
+      const etaMs = new Date(mLeg.scheduledEtaUtc).getTime();
+      const progress =
+        Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+          ? Math.max(0, Math.min(1, (activeClockMs - atdMs) / (etaMs - atdMs)))
+          : 0.5;
+      return {
+        leg: {
+          flightNo: mLeg.flightNumber,
+          depIcao: mLeg.originIcao,
+          arrIcao: mLeg.destIcao,
+          etdUtc: mLeg.scheduledEtdUtc,
+          atdUtc: mLeg.atdUtc,
+          etaUtc: mLeg.scheduledEtaUtc,
+          crewRole: mLeg.role,
+          trackPoints: mLeg.trackPoints,
+          ofpBriefing: mLeg.ofpBriefing,
+        },
+        progress,
+      };
+    }
     const leg = activeTask.status === 'INBOUND' ? activeTask.inbound : activeTask.outbound;
     if (!leg) return null;
     const activeClockMs = getActiveClockDate(profile).getTime();
@@ -185,6 +211,7 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
         originCoord: oCoord,
         destCoord: dCoord,
         trackPoints: airborneLegInfo.trackPoints,
+        avoidRussianAirspace: profile.avoidRussianAirspace !== false,
         width: MAP_W,
         height: MAP_H,
         padding: 36,
@@ -232,6 +259,12 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
         remD,
         acPt,
         headingDeg,
+        corridorLabel:
+          geom.isBypass && !geom.isRealTrack
+            ? isZh
+              ? geom.corridorLabelZh
+              : geom.corridorLabelEn
+            : undefined,
       };
     }
 
@@ -445,7 +478,7 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
                 <span>{t.airframeDetail.liveMapTitle}</span>
               </span>
               {airborneLegInfo ? (
-                <span className="font-mono text-[11px] text-sky-300 flex items-center gap-2">
+                <span className="font-mono text-[11px] text-sky-300 flex flex-wrap items-center gap-2">
                   <strong>{airborneLegInfo.flightNo}</strong>
                   <span>
                     {airborneLegInfo.originIcao} → {airborneLegInfo.destIcao}
@@ -454,6 +487,11 @@ export const AircraftDetailModal: React.FC<AircraftDetailModalProps> = ({
                     {Math.round(airborneLegInfo.progress * 100)}%
                   </span>
                   <span className="text-slate-400">{airborneLegInfo.cruiseFl}</span>
+                  {mapRender.kind === 'AIRBORNE' && mapRender.corridorLabel && (
+                    <span className="font-sans text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 whitespace-nowrap">
+                      {mapRender.corridorLabel}
+                    </span>
+                  )}
                 </span>
               ) : (
                 <span className="font-mono text-[11px] text-emerald-300 flex items-center gap-1.5">

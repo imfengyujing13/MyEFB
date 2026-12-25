@@ -14,6 +14,7 @@ import {
   getAircraftMaxEteMinutes,
   isCargoAircraftType,
 } from './aircraftSpecs';
+import { buildFlightCorridorPolyline } from './airspaceCorridors';
 import {
   checkFlightNumberConflicts,
   extractFlightNumericPart,
@@ -66,6 +67,53 @@ export interface TimetableRouteTemplate {
   weeklyFrequency: number; // 1..14 rotations per week (7 = daily, 14 = 2x daily)
   waveHoursLocal: number[]; // Home base local departure hours (24h, e.g. [8.5, 17.5] or [23.5])
   activeDaysMask: number[]; // Day-of-week indices [0..6] (0=Sun..6=Sat)
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+}
+
+export interface MultiLegChainDefinition {
+  key: string;
+  category: 'OCEANIA_SA' | 'NA_SA' | 'EUROPE_SA' | 'CHINA_AMERICAS';
+  viaIcao: string;
+  viaCity: string;
+  farIcao: string;
+  farCity: string;
+  region: Region;
+  occRegionLeg1: string;
+  occRegionLeg2: string;
+  isCargo: boolean;
+  isFifthFreedom: boolean;
+  preferredTypes: string[];
+  weeklyFrequency: number;
+  waveHourLocal: number;
+  midTurnMin: number; // Intermediate stop quick turnaround (150-180m)
+}
+
+export interface ScheduledChainInstance {
+  chainId: string;
+  chainKey: string;
+  category: MultiLegChainDefinition['category'];
+  airlineIcao: string;
+  homeBaseIcao: string;
+  viaIcao: string;
+  viaCity: string;
+  farIcao: string;
+  farCity: string;
+  region: Region;
+  isCargo: boolean;
+  isFifthFreedom: boolean;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  legSlotIds: [string, string, string, string];
+  outboundFlightNos: [string, string];
+  inboundFlightNos: [string, string];
+  firstEtdMs: number;
+  firstEtdUtc: string;
+  totalFlightMin: number;
+  midTurnMin: number;
+  aircraftReg: string;
+  aircraftType: string;
+  status: TimetableSlotStatus;
 }
 
 export interface ScheduledFlightSlot {
@@ -103,6 +151,18 @@ export interface ScheduledFlightSlot {
   prevLegFlightNo?: string;
   prevLegEtaUtc?: string;
   turnaroundMinAfter?: number; // Outstation turnaround for outbound leg
+  // P19 Airspace Corridor & Multi-Leg Chain metadata
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  chainId?: string;
+  chainLegIndex?: number; // 0..3
+  chainTotalLegs?: number; // 4
+  viaIcao?: string;
+  viaCity?: string;
+  farIcao?: string;
+  farCity?: string;
+  isFifthFreedom?: boolean;
+  nextChainSlotId?: string;
 }
 
 export interface AircraftUpcomingFlight {
@@ -147,6 +207,8 @@ export interface AirlineTimetableSnapshot {
   maintenanceRegs: Set<string>;
   recoveryLegsByReg: Record<string, ScheduledFlightSlot[]>;
   occupiedFlightDayKeys: Set<string>; // Global per-operating-day flight number lock (YYYY-MM-DD::FLIGHTNO)
+  chains: ScheduledChainInstance[];
+  chainsById: Record<string, ScheduledChainInstance>;
   cacheHit: boolean;
   computeMs: number;
 }
@@ -184,6 +246,14 @@ export interface FidsRow {
   claimedTaskId?: string;
   nextDepartureSlot?: ScheduledFlightSlot;
   prevLegSummary?: string;
+  viaIcao?: string;
+  viaCity?: string;
+  chainId?: string;
+  chainLegIndex?: number;
+  chainTotalLegs?: number;
+  isFifthFreedom?: boolean;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
   slot: ScheduledFlightSlot;
 }
 
@@ -272,8 +342,223 @@ function pickCruiseFl(eteMin: number, isCargo: boolean, isOutbound: boolean, see
 }
 
 function estimateMinutesFromNm(nm: number): number {
-  return Math.max(65, Math.min(960, Math.round((nm / 455) * 60 + 28)));
+  return Math.max(65, Math.min(1050, Math.round((nm / 462) * 60 + 28)));
 }
+
+/**
+ * Built-in 12 Multi-Leg Fifth-Freedom & Technical-Stop Corridor Definitions (P19 / DEC-018)
+ * Covers all 4 operational families; never written into user's personal Route Book until flown.
+ */
+export const MULTI_LEG_CORRIDOR_DEFS: MultiLegChainDefinition[] = [
+  // 1. Hong Kong <-> Oceania <-> South America (PAX 5th Freedom)
+  {
+    key: 'ml-nzaa-scel',
+    category: 'OCEANIA_SA',
+    viaIcao: 'NZAA',
+    viaCity: '奥克兰',
+    farIcao: 'SCEL',
+    farCity: '圣地亚哥',
+    region: '南美',
+    occRegionLeg1: '大洋洲',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'A359', 'B77W'],
+    weeklyFrequency: 3,
+    waveHourLocal: 21.5,
+    midTurnMin: 165,
+  },
+  {
+    key: 'ml-yssy-scel',
+    category: 'OCEANIA_SA',
+    viaIcao: 'YSSY',
+    viaCity: '悉尼',
+    farIcao: 'SCEL',
+    farCity: '圣地亚哥',
+    region: '南美',
+    occRegionLeg1: '大洋洲',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'A359', 'B77W'],
+    weeklyFrequency: 2,
+    waveHourLocal: 20.5,
+    midTurnMin: 165,
+  },
+  // 2. Hong Kong <-> North America <-> South America (PAX & Cargo 5th Freedom)
+  {
+    key: 'ml-klax-sbgr',
+    category: 'NA_SA',
+    viaIcao: 'KLAX',
+    viaCity: '洛杉矶',
+    farIcao: 'SBGR',
+    farCity: '圣保罗',
+    region: '南美',
+    occRegionLeg1: '北美',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'B77W'],
+    weeklyFrequency: 3,
+    waveHourLocal: 23.0,
+    midTurnMin: 165,
+  },
+  {
+    key: 'ml-kjfk-saez',
+    category: 'NA_SA',
+    viaIcao: 'KJFK',
+    viaCity: '纽约肯尼迪',
+    farIcao: 'SAEZ',
+    farCity: '布宜诺斯艾利斯',
+    region: '南美',
+    occRegionLeg1: '北美',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'B77W'],
+    weeklyFrequency: 2,
+    waveHourLocal: 16.5,
+    midTurnMin: 170,
+  },
+  // 3. Hong Kong <-> Europe (Central Asia Bypass) <-> South America (PAX 5th Freedom)
+  {
+    key: 'ml-lemd-sbgr',
+    category: 'EUROPE_SA',
+    viaIcao: 'LEMD',
+    viaCity: '马德里',
+    farIcao: 'SBGR',
+    farCity: '圣保罗',
+    region: '南美',
+    occRegionLeg1: '欧洲',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'A359', 'B77W'],
+    weeklyFrequency: 3,
+    waveHourLocal: 0.5,
+    midTurnMin: 165,
+  },
+  {
+    key: 'ml-lfpg-saez',
+    category: 'EUROPE_SA',
+    viaIcao: 'LFPG',
+    viaCity: '巴黎戴高乐',
+    farIcao: 'SAEZ',
+    farCity: '布宜诺斯艾利斯',
+    region: '南美',
+    occRegionLeg1: '欧洲',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'A359', 'B77W'],
+    weeklyFrequency: 2,
+    waveHourLocal: 23.75,
+    midTurnMin: 165,
+  },
+  // 4. Hong Kong <-> Mainland China Tech Stop <-> Mexico City / Miami (PAX & Cargo)
+  {
+    key: 'ml-zbaa-mmmx',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZBAA',
+    viaCity: '北京首都',
+    farIcao: 'MMMX',
+    farCity: '墨西哥城',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '拉美/南美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'A359', 'B77W'],
+    weeklyFrequency: 2,
+    waveHourLocal: 14.0,
+    midTurnMin: 150,
+  },
+  {
+    key: 'ml-zspd-mmmx',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZSPD',
+    viaCity: '上海浦东',
+    farIcao: 'MMMX',
+    farCity: '墨西哥城',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '拉美/南美',
+    isCargo: true,
+    isFifthFreedom: true,
+    preferredTypes: ['B748F'],
+    weeklyFrequency: 3,
+    waveHourLocal: 15.0,
+    midTurnMin: 165,
+  },
+  {
+    key: 'ml-zyhb-mmmx',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZYHB',
+    viaCity: '哈尔滨太平',
+    farIcao: 'MMMX',
+    farCity: '墨西哥城',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '拉美/南美',
+    isCargo: true,
+    isFifthFreedom: true,
+    preferredTypes: ['B748F'],
+    weeklyFrequency: 2,
+    waveHourLocal: 13.0,
+    midTurnMin: 155,
+  },
+  {
+    key: 'ml-zbaa-kmia',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZBAA',
+    viaCity: '北京首都',
+    farIcao: 'KMIA',
+    farCity: '迈阿密',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '北美',
+    isCargo: false,
+    isFifthFreedom: true,
+    preferredTypes: ['A35K', 'B77W'],
+    weeklyFrequency: 2,
+    waveHourLocal: 11.5,
+    midTurnMin: 155,
+  },
+  {
+    key: 'ml-zspd-kmia',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZSPD',
+    viaCity: '上海浦东',
+    farIcao: 'KMIA',
+    farCity: '迈阿密',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '北美',
+    isCargo: true,
+    isFifthFreedom: true,
+    preferredTypes: ['B748F'],
+    weeklyFrequency: 3,
+    waveHourLocal: 12.5,
+    midTurnMin: 165,
+  },
+  {
+    key: 'ml-zyhb-kmia',
+    category: 'CHINA_AMERICAS',
+    viaIcao: 'ZYHB',
+    viaCity: '哈尔滨太平',
+    farIcao: 'KMIA',
+    farCity: '迈阿密',
+    region: '北美',
+    occRegionLeg1: '中国大陆',
+    occRegionLeg2: '北美',
+    isCargo: true,
+    isFifthFreedom: true,
+    preferredTypes: ['B748F'],
+    weeklyFrequency: 2,
+    waveHourLocal: 10.5,
+    midTurnMin: 155,
+  },
+];
 
 function mapRegionToOccRegion(region: Region): string {
   switch (region) {
@@ -522,6 +807,7 @@ export function buildTimetableRoutePool(
   const callsignPrefix = (profile.callsignPrefix || 'CX').toUpperCase();
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
   const pilotMode = profile.pilotMode === 'FREELANCE' ? 'FREELANCE' : 'CAREER';
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
 
   const templates: TimetableRouteTemplate[] = [];
   const seenPaxDest = new Set<string>();
@@ -533,9 +819,17 @@ export function buildTimetableRoutePool(
     seenPaxDest.add(dest);
 
     const occRegion = mapRegionToOccRegion(r.region);
-    const dist =
+    const corridor = buildFlightCorridorPolyline(homeBase, dest, {
+      avoidRussianAirspace,
+      customAirports,
+    });
+    const baseDist =
       r.distanceNm || calculateGreatCircleNm(homeBase, dest, customAirports) || 1800;
-    const ete = r.estMinutes || estimateMinutesFromNm(dist);
+    const dist = corridor.isBypass ? Math.max(baseDist, corridor.distanceNm) : baseDist;
+    const baseEte = r.estMinutes || estimateMinutesFromNm(baseDist);
+    const ete = corridor.isBypass
+      ? Math.min(1040, Math.round(baseEte * Math.min(1.16, corridor.detourFactor)))
+      : baseEte;
     const pair = ensureSafePair(
       callsignPrefix,
       occRegion,
@@ -584,6 +878,8 @@ export function buildTimetableRoutePool(
       weeklyFrequency: wave.weeklyFreq,
       waveHoursLocal: wave.waveHoursLocal,
       activeDaysMask: wave.activeDaysMask,
+      corridorLabelZh: corridor.isBypass ? corridor.corridorLabelZh : undefined,
+      corridorLabelEn: corridor.isBypass ? corridor.corridorLabelEn : undefined,
     });
   };
 
@@ -653,7 +949,11 @@ export function buildTimetableRoutePool(
   if (hasFreighters) {
     for (const hub of CARGO_BACKBONE_HUBS) {
       if (hub.icao === homeBase) continue;
-      const dist = calculateGreatCircleNm(homeBase, hub.icao, customAirports) || 2800;
+      const corridor = buildFlightCorridorPolyline(homeBase, hub.icao, {
+        avoidRussianAirspace,
+        customAirports,
+      });
+      const dist = corridor.distanceNm || calculateGreatCircleNm(homeBase, hub.icao, customAirports) || 2800;
       const ete = estimateMinutesFromNm(dist);
       const pair = suggestSafeFlightPair(callsignPrefix, hub.occRegion, [], {
         tier: 'TIER4_CARGO',
@@ -698,6 +998,8 @@ export function buildTimetableRoutePool(
         weeklyFrequency: hub.weeklyFreq,
         waveHoursLocal: hub.waveHoursLocal,
         activeDaysMask: buildActiveDaysMask(hub.weeklyFreq, h),
+        corridorLabelZh: corridor.isBypass ? corridor.corridorLabelZh : undefined,
+        corridorLabelEn: corridor.isBypass ? corridor.corridorLabelEn : undefined,
       });
     }
   }
@@ -835,18 +1137,27 @@ function buildTimetableCacheKey(
   const airline = (profile.airlineIcao || 'CPA').toUpperCase();
   const base = (profile.homeBase || 'VHHH').toUpperCase();
   const mode = profile.pilotMode === 'FREELANCE' ? 'FL' : 'CR';
+  const avoidRu = profile.avoidRussianAirspace !== false ? 'NRU' : 'GC';
   const activeKey = dispatches
     .filter((d) => d.status !== 'COMPLETED')
-    .map(
-      (d) =>
-        `${d.id}:${d.status}:${d.aircraftReg}:${d.outbound?.aircraftReg || ''}:${
-          d.inbound?.aircraftReg || ''
-        }:${d.outbound?.flightNo || ''}:${d.inbound?.flightNo || ''}:${
-          d.scheduledSlotId || ''
-        }:${d.scheduledInboundSlotId || ''}:${d.outbound?.etdUtc || ''}:${
-          d.outbound?.ataUtc || ''
-        }:${d.inbound?.etdUtc || ''}`
-    )
+    .map((d) => {
+      const legsKey =
+        d.missionPattern === 'MULTI_LEG' && d.legs?.length
+          ? `ML[${d.currentLegIndex ?? 0}:${d.legs
+              .map(
+                (l) =>
+                  `${l.flightNumber}:${l.status}:${l.aircraftReg}:${l.scheduledSlotId || ''}:${l.atdUtc || l.scheduledEtdUtc}`
+              )
+              .join(',')}]`
+          : '';
+      return `${d.id}:${d.status}:${d.aircraftReg}:${d.outbound?.aircraftReg || ''}:${
+        d.inbound?.aircraftReg || ''
+      }:${d.outbound?.flightNo || ''}:${d.inbound?.flightNo || ''}:${
+        d.scheduledSlotId || ''
+      }:${d.scheduledInboundSlotId || ''}:${d.outbound?.etdUtc || ''}:${
+        d.outbound?.ataUtc || ''
+      }:${d.inbound?.etdUtc || ''}:${legsKey}`;
+    })
     .join('|');
   const routeKey = `${routes.length}:${routes
     .slice(0, 12)
@@ -859,7 +1170,7 @@ function buildTimetableCacheKey(
   const fleetKey = `${fleet.length}:${fleet[0]?.registration || ''}:${
     fleet[fleet.length - 1]?.registration || ''
   }`;
-  return `${minuteBucket}::${airline}::${base}::${mode}::${fleetKey}::${routeKey}::${activeKey}::${logKey}`;
+  return `${minuteBucket}::${airline}::${base}::${mode}::${avoidRu}::${fleetKey}::${routeKey}::${activeKey}::${logKey}`;
 }
 
 export function clearTimetableCache(): void {
@@ -961,6 +1272,43 @@ export function buildAirlineTimetable(
   for (const task of activeDispatches) {
     if (task.scheduledSlotId) claimedSlotToTask.set(task.scheduledSlotId, task);
     if (task.scheduledInboundSlotId) claimedSlotToTask.set(task.scheduledInboundSlotId, task);
+
+    // P19 Full-Chain Per-Operating-Day Flight Number & Slot Exclusivity for MULTI_LEG tasks
+    if (task.missionPattern === 'MULTI_LEG' && task.legs && task.legs.length > 0) {
+      for (const leg of task.legs) {
+        if (leg.scheduledSlotId) claimedSlotToTask.set(leg.scheduledSlotId, task);
+        const legStartMs = new Date(
+          leg.atdUtc || leg.scheduledEtdUtc || task.createdAtUtc
+        ).getTime();
+        const legEndMs = new Date(
+          leg.ataUtc || leg.scheduledEtaUtc || new Date(legStartMs + 6 * 3600_000).toISOString()
+        ).getTime();
+        if (leg.flightNumber && Number.isFinite(legStartMs)) {
+          userLockedFlightDays.set(opDayKey(legStartMs, leg.flightNumber), task);
+        }
+        if (leg.flightNumber && leg.ataUtc) {
+          const ataMs = new Date(leg.ataUtc).getTime();
+          if (Number.isFinite(ataMs)) {
+            userLockedFlightDays.set(opDayKey(ataMs, leg.flightNumber), task);
+          }
+        }
+        if (leg.flightNumber && leg.status === 'IN_FLIGHT') {
+          userLockedFlightDays.set(opDayKey(simNowMs, leg.flightNumber), task);
+        }
+        if (leg.aircraftReg && Number.isFinite(legStartMs) && Number.isFinite(legEndMs)) {
+          const rUpper = leg.aircraftReg.toUpperCase();
+          const isCurrentOrActive =
+            leg.status === 'IN_FLIGHT' ||
+            (leg.legIndex === (task.currentLegIndex ?? 0) &&
+              (task.status === 'OUTBOUND' ||
+                task.status === 'TURNAROUND' ||
+                task.status === 'INBOUND' ||
+                legStartMs <= simNowMs + 2 * 3600_000));
+          if (isCurrentOrActive) hardUserBusyRegs.add(rUpper);
+          addBusy(rUpper, legStartMs - 90 * 60_000, legEndMs + 90 * 60_000);
+        }
+      }
+    }
 
     // Per-operating-day flight number exclusivity for ALL user active/scheduled/turnaround legs
     if (task.outbound?.flightNo) {
@@ -1400,6 +1748,8 @@ export function buildAirlineTimetable(
           status: outStatus,
           claimedTaskId: claimedOutTask?.id,
           turnaroundMinAfter: rot.outTurnMin,
+          corridorLabelZh: rot.tpl.corridorLabelZh,
+          corridorLabelEn: rot.tpl.corridorLabelEn,
         }
       : null;
 
@@ -1442,6 +1792,8 @@ export function buildAirlineTimetable(
           prevLegSummary: outSlot
             ? `${outSlot.flightNumber} (${formatShortUtcHm(outSlot.etaMs)})`
             : undefined,
+          corridorLabelZh: rot.tpl.corridorLabelZh,
+          corridorLabelEn: rot.tpl.corridorLabelEn,
         }
       : null;
 
@@ -1461,6 +1813,365 @@ export function buildAirlineTimetable(
       regArr.push(inSlot);
     }
     slotsByReg[regUpper] = regArr;
+  }
+
+  // 6B. Schedule Built-In 12 Multi-Leg Fifth-Freedom & Technical-Stop Chains (P19 / DEC-018)
+  // Never written into user's Route Book; 100% compliant with 4-tier guard, range limits & per-day exclusivity
+  const chains: ScheduledChainInstance[] = [];
+  const chainsById: Record<string, ScheduledChainInstance> = {};
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
+
+  if (pilotMode === 'CAREER' && homeBase === 'VHHH') {
+    const usedChainFlightNos = new Set<string>();
+    for (const tpl of routePool) {
+      usedChainFlightNos.add(normalizeFlightNumber(tpl.outboundFlightNo));
+      usedChainFlightNos.add(normalizeFlightNumber(tpl.inboundFlightNo));
+      if (tpl.extraOutboundFlightNo) usedChainFlightNos.add(normalizeFlightNumber(tpl.extraOutboundFlightNo));
+      if (tpl.extraInboundFlightNo) usedChainFlightNos.add(normalizeFlightNumber(tpl.extraInboundFlightNo));
+    }
+
+    const pickChainTail = (
+      def: MultiLegChainDefinition,
+      maxSectorEte: number,
+      needStart: number,
+      needEnd: number,
+      seedStr: string
+    ): Aircraft | null => {
+      const seed = fnv1a32(seedStr);
+      const tryList = (list: Aircraft[]): Aircraft | null => {
+        if (list.length === 0) return null;
+        const offset = seed % list.length;
+        for (let i = 0; i < list.length; i += 1) {
+          const ac = list[(offset + i) % list.length];
+          if (isCargoAircraftType(ac.type) !== def.isCargo) continue;
+          if (getAircraftMaxEteMinutes(ac.type) < maxSectorEte) continue;
+          const busy = tailBusyIntervals.get(ac.registration.toUpperCase()) || [];
+          if (!hasIntervalOverlap(busy, needStart, needEnd)) return ac;
+        }
+        return null;
+      };
+      for (const tp of def.preferredTypes) {
+        const hit = tryList(fleetByType.get(tp) || []);
+        if (hit) return hit;
+      }
+      return tryList(assignableFleet);
+    };
+
+    for (const def of MULTI_LEG_CORRIDOR_DEFS) {
+      if (def.viaIcao === homeBase || def.farIcao === homeBase) continue;
+      const tier: FlightNumberTier = def.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP';
+      const pair1 = suggestSafeFlightPair(callsignPrefix, def.occRegionLeg1, [], {
+        tier,
+        excludeNumbers: usedChainFlightNos,
+      });
+      const out1 = normalizeFlightNumber(pair1.outboundFlightNo);
+      const in1 = normalizeFlightNumber(pair1.inboundFlightNo);
+      usedChainFlightNos.add(out1);
+      usedChainFlightNos.add(in1);
+
+      const pair2 = suggestSafeFlightPair(callsignPrefix, def.occRegionLeg2, [], {
+        tier,
+        excludeNumbers: usedChainFlightNos,
+      });
+      const out2 = normalizeFlightNumber(pair2.outboundFlightNo);
+      const in2 = normalizeFlightNumber(pair2.inboundFlightNo);
+      usedChainFlightNos.add(out2);
+      usedChainFlightNos.add(in2);
+
+      const cor1 = buildFlightCorridorPolyline(homeBase, def.viaIcao, {
+        avoidRussianAirspace,
+        customAirports,
+      });
+      const cor2 = buildFlightCorridorPolyline(def.viaIcao, def.farIcao, {
+        avoidRussianAirspace,
+        customAirports,
+      });
+      const ete1 = estimateMinutesFromNm(cor1.distanceNm);
+      const ete2 = estimateMinutesFromNm(cor2.distanceNm);
+      const maxSectorEte = Math.max(ete1, ete2);
+
+      // Determine primary corridor label for the chain (prioritize bypass corridor if either leg bypasses Russia)
+      const chainCorridorZh = cor1.isBypass
+        ? cor1.corridorLabelZh
+        : cor2.isBypass
+        ? cor2.corridorLabelZh
+        : undefined;
+      const chainCorridorEn = cor1.isBypass
+        ? cor1.corridorLabelEn
+        : cor2.isBypass
+        ? cor2.corridorLabelEn
+        : undefined;
+
+      const activeDaysMask = buildActiveDaysMask(
+        def.weeklyFrequency,
+        fnv1a32(`ml-days::${def.key}`)
+      );
+
+      const farTurnAiMin = 210; // 3.5h far-end AI airframe turn (user crew schedule gets overnight swap in OCC)
+
+      for (let dayOffset = -3; dayOffset <= 4; dayOffset += 1) {
+        const localDayStartMs = localTodayStartMs + dayOffset * DAY_MS;
+        const localDow = new Date(localDayStartMs).getUTCDay();
+        if (!activeDaysMask.includes(localDow)) continue;
+
+        const depLocalMs = localDayStartMs + Math.round(def.waveHourLocal * 3600_000);
+        const etd0 = depLocalMs - hubOffsetMs;
+        const eta0 = etd0 + ete1 * 60_000;
+        const etd1 = eta0 + def.midTurnMin * 60_000;
+        const eta1 = etd1 + ete2 * 60_000;
+        const etd2 = eta1 + farTurnAiMin * 60_000;
+        const eta2 = etd2 + ete2 * 60_000;
+        const etd3 = eta2 + def.midTurnMin * 60_000;
+        const eta3 = etd3 + ete1 * 60_000;
+
+        if (eta3 < windowStartMs || etd0 > windowEndMs) continue;
+
+        const slotId0 = makeTimetableSlotId(airlineIcao, homeBase, def.viaIcao, out1, etd0);
+        const slotId1 = makeTimetableSlotId(airlineIcao, def.viaIcao, def.farIcao, out2, etd1);
+        const slotId2 = makeTimetableSlotId(airlineIcao, def.farIcao, def.viaIcao, in2, etd2);
+        const slotId3 = makeTimetableSlotId(airlineIcao, def.viaIcao, homeBase, in1, etd3);
+        const chainId = `chain::${def.key}::${slotId0}`;
+
+        const legSpecs = [
+          {
+            idx: 0,
+            slotId: slotId0,
+            nextSlotId: slotId1,
+            dir: 'OUTBOUND' as const,
+            flt: out1,
+            pairedFlt: in1,
+            orig: homeBase,
+            origCity: homeCity,
+            dest: def.viaIcao,
+            destCity: def.viaCity,
+            dist: cor1.distanceNm,
+            ete: ete1,
+            etdMs: etd0,
+            etaMs: eta0,
+            turnAfter: def.midTurnMin,
+            corZh: cor1.isBypass ? cor1.corridorLabelZh : undefined,
+            corEn: cor1.isBypass ? cor1.corridorLabelEn : undefined,
+          },
+          {
+            idx: 1,
+            slotId: slotId1,
+            nextSlotId: slotId2,
+            dir: 'OUTBOUND' as const,
+            flt: out2,
+            pairedFlt: in2,
+            orig: def.viaIcao,
+            origCity: def.viaCity,
+            dest: def.farIcao,
+            destCity: def.farCity,
+            dist: cor2.distanceNm,
+            ete: ete2,
+            etdMs: etd1,
+            etaMs: eta1,
+            turnAfter: farTurnAiMin,
+            corZh: cor2.isBypass ? cor2.corridorLabelZh : undefined,
+            corEn: cor2.isBypass ? cor2.corridorLabelEn : undefined,
+          },
+          {
+            idx: 2,
+            slotId: slotId2,
+            nextSlotId: slotId3,
+            dir: 'INBOUND' as const,
+            flt: in2,
+            pairedFlt: out2,
+            orig: def.farIcao,
+            origCity: def.farCity,
+            dest: def.viaIcao,
+            destCity: def.viaCity,
+            dist: cor2.distanceNm,
+            ete: ete2,
+            etdMs: etd2,
+            etaMs: eta2,
+            turnAfter: def.midTurnMin,
+            corZh: cor2.isBypass ? cor2.corridorLabelZh : undefined,
+            corEn: cor2.isBypass ? cor2.corridorLabelEn : undefined,
+          },
+          {
+            idx: 3,
+            slotId: slotId3,
+            nextSlotId: undefined,
+            dir: 'INBOUND' as const,
+            flt: in1,
+            pairedFlt: out1,
+            orig: def.viaIcao,
+            origCity: def.viaCity,
+            dest: homeBase,
+            destCity: homeCity,
+            dist: cor1.distanceNm,
+            ete: ete1,
+            etdMs: etd3,
+            etaMs: eta3,
+            turnAfter: undefined,
+            corZh: cor1.isBypass ? cor1.corridorLabelZh : undefined,
+            corEn: cor1.isBypass ? cor1.corridorLabelEn : undefined,
+          },
+        ];
+
+        const claimedTasks = legSpecs.map(
+          (ls) =>
+            claimedSlotToTask.get(ls.slotId) ||
+            userLockedFlightDays.get(opDayKey(ls.etdMs, ls.flt))
+        );
+        const anyClaimedTask = claimedTasks.find(Boolean);
+
+        // Ensure no unclaimed leg violates per-operating-day exclusivity
+        const legBlockedForAi = legSpecs.map((ls, i) => {
+          if (claimedTasks[i]) return false;
+          const dk = opDayKey(ls.etdMs, ls.flt);
+          return userLoggedFlightDays.has(dk) || aiOccupiedFlightDays.has(dk);
+        });
+        if (legBlockedForAi.every(Boolean)) continue;
+
+        let assignedAc: Aircraft | null = null;
+        if (anyClaimedTask) {
+          const targetReg = (
+            anyClaimedTask.legs?.[0]?.aircraftReg || anyClaimedTask.aircraftReg
+          ).toUpperCase();
+          assignedAc =
+            airlineFleet.find((a) => a.registration.toUpperCase() === targetReg) ||
+            fleet.find((a) => a.registration.toUpperCase() === targetReg) ||
+            null;
+        }
+        if (!assignedAc) {
+          assignedAc = pickChainTail(
+            def,
+            maxSectorEte,
+            etd0 - 60 * 60_000,
+            eta3 + 240 * 60_000,
+            chainId
+          );
+        }
+        if (!assignedAc) continue;
+
+        const regUpper = assignedAc.registration.toUpperCase();
+        if (!anyClaimedTask) {
+          addBusy(regUpper, etd0 - 45 * 60_000, eta3 + 240 * 60_000);
+        }
+
+        const emittedSlots: ScheduledFlightSlot[] = [];
+        for (let i = 0; i < legSpecs.length; i += 1) {
+          const ls = legSpecs[i];
+          if (legBlockedForAi[i]) continue;
+          const cTask = claimedTasks[i];
+          const legStatus: TimetableSlotStatus = cTask
+            ? cTask.status === 'SCHEDULED'
+              ? 'USER_CLAIMED'
+              : 'USER_OPERATING'
+            : simNowMs >= ls.etaMs
+            ? 'COMPLETED'
+            : simNowMs >= ls.etdMs
+            ? 'AI_AIRBORNE'
+            : 'AI_SCHEDULED';
+
+          if (!cTask) {
+            aiOccupiedFlightDays.add(opDayKey(ls.etdMs, ls.flt));
+          }
+
+          // Respect per-leg tail override if user task swapped aircraft at far end
+          const userLegMatch = cTask?.legs?.find(
+            (ul) =>
+              ul.scheduledSlotId === ls.slotId ||
+              normalizeFlightNumber(ul.flightNumber) === normalizeFlightNumber(ls.flt)
+          );
+          const legReg = userLegMatch?.aircraftReg || assignedAc.registration;
+          const legAcType = userLegMatch?.aircraftType || assignedAc.type;
+          const legRegUpper = legReg.toUpperCase();
+
+          const prevSpec = i > 0 ? legSpecs[i - 1] : undefined;
+          const slotObj: ScheduledFlightSlot = {
+            slotId: ls.slotId,
+            rotationId: chainId,
+            pairedSlotId: ls.nextSlotId,
+            legDirection: ls.dir,
+            airlineIcao,
+            callsignPrefix,
+            flightNumber: ls.flt,
+            pairedFlightNumber: ls.pairedFlt,
+            originIcao: ls.orig,
+            originCity: ls.origCity,
+            destIcao: ls.dest,
+            destCity: ls.destCity,
+            region: def.region,
+            distanceNm: ls.dist,
+            durationMin: ls.ete,
+            etdMs: ls.etdMs,
+            etaMs: ls.etaMs,
+            etdUtc: new Date(ls.etdMs).toISOString(),
+            etaUtc: new Date(ls.etaMs).toISOString(),
+            aircraftReg: legReg,
+            aircraftType: legAcType,
+            isCargo: def.isCargo,
+            inRouteBook: false,
+            flightTier: tier,
+            cruiseFl: pickCruiseFl(ls.ete, def.isCargo, ls.dir === 'OUTBOUND', ls.slotId),
+            crewLabel: cTask ? 'PIC / Crew' : pickAiCrewLabel(airlineIcao, ls.slotId),
+            status: legStatus,
+            claimedTaskId: cTask?.id,
+            turnaroundMinAfter: ls.turnAfter,
+            prevLegFlightNo: prevSpec?.flt,
+            prevLegEtaUtc: prevSpec ? new Date(prevSpec.etaMs).toISOString() : undefined,
+            prevLegSummary: prevSpec
+              ? `${prevSpec.flt} (${formatShortUtcHm(prevSpec.etaMs)})`
+              : undefined,
+            corridorLabelZh: ls.corZh,
+            corridorLabelEn: ls.corEn,
+            chainId,
+            chainLegIndex: i,
+            chainTotalLegs: 4,
+            viaIcao: def.viaIcao,
+            viaCity: def.viaCity,
+            farIcao: def.farIcao,
+            farCity: def.farCity,
+            isFifthFreedom: def.isFifthFreedom,
+            nextChainSlotId: ls.nextSlotId,
+          };
+
+          emittedSlots.push(slotObj);
+          if (slotObj.etaMs >= windowStartMs && slotObj.etdMs <= windowEndMs) {
+            slots.push(slotObj);
+            slotsById[slotObj.slotId] = slotObj;
+          }
+          slotsByReg[legRegUpper] = [...(slotsByReg[legRegUpper] || []), slotObj];
+        }
+
+        if (emittedSlots.length >= 2) {
+          const firstSlot = emittedSlots[0];
+          const chainInst: ScheduledChainInstance = {
+            chainId,
+            chainKey: def.key,
+            category: def.category,
+            airlineIcao,
+            homeBaseIcao: homeBase,
+            viaIcao: def.viaIcao,
+            viaCity: def.viaCity,
+            farIcao: def.farIcao,
+            farCity: def.farCity,
+            region: def.region,
+            isCargo: def.isCargo,
+            isFifthFreedom: def.isFifthFreedom,
+            corridorLabelZh: chainCorridorZh,
+            corridorLabelEn: chainCorridorEn,
+            legSlotIds: [slotId0, slotId1, slotId2, slotId3],
+            outboundFlightNos: [out1, out2],
+            inboundFlightNos: [in2, in1],
+            firstEtdMs: etd0,
+            firstEtdUtc: new Date(etd0).toISOString(),
+            totalFlightMin: (ete1 + ete2) * 2,
+            midTurnMin: def.midTurnMin,
+            aircraftReg: firstSlot.aircraftReg,
+            aircraftType: firstSlot.aircraftType,
+            status: firstSlot.status,
+          };
+          chains.push(chainInst);
+          chainsById[chainId] = chainInst;
+        }
+      }
+    }
+    chains.sort((a, b) => a.firstEtdMs - b.firstEtdMs);
   }
 
   // 7. Sort per-tail schedules & attach prevLegSummary (so base departures know which AI inbound arrived before them!)
@@ -1539,6 +2250,8 @@ export function buildAirlineTimetable(
     maintenanceRegs,
     recoveryLegsByReg,
     occupiedFlightDayKeys,
+    chains,
+    chainsById,
     cacheHit: false,
     computeMs,
   };
@@ -1729,13 +2442,107 @@ export function buildFidsRows(
       claimedTaskId: slot.claimedTaskId,
       nextDepartureSlot,
       prevLegSummary: slot.prevLegSummary,
+      viaIcao: slot.viaIcao,
+      viaCity: slot.viaCity,
+      chainId: slot.chainId,
+      chainLegIndex: slot.chainLegIndex,
+      chainTotalLegs: slot.chainTotalLegs,
+      isFifthFreedom: slot.isFifthFreedom,
+      corridorLabelZh: slot.corridorLabelZh,
+      corridorLabelEn: slot.corridorLabelEn,
       slot,
     });
   }
 
-  // Also project any non-timetable manual user dispatches at this airport into FIDS so user's own flights always appear
+  // Also project any non-timetable manual user dispatches (including MULTI_LEG chains) at this airport into FIDS
   for (const d of dispatches) {
     if (d.status === 'COMPLETED') continue;
+    if (d.missionPattern === 'MULTI_LEG' && d.legs && d.legs.length > 0) {
+      for (const leg of d.legs) {
+        if (leg.status === 'COMPLETED') continue;
+        if (leg.scheduledSlotId && seenSlotIds.has(leg.scheduledSlotId)) continue;
+        const dep = leg.originIcao.toUpperCase();
+        const arr = leg.destIcao.toUpperCase();
+        const isMatch = options.direction === 'DEP' ? dep === targetIcao : arr === targetIcao;
+        if (!isMatch) continue;
+        const isCargo = isCargoAircraftType(leg.aircraftType || d.aircraftType);
+        if (options.category === 'PAX' && isCargo) continue;
+        if (options.category === 'CARGO' && !isCargo) continue;
+
+        const etdIso = leg.atdUtc || leg.scheduledEtdUtc;
+        const etaIso = leg.ataUtc || leg.scheduledEtaUtc;
+        const refIso = options.direction === 'DEP' ? etdIso : etaIso;
+        const refMs = new Date(refIso).getTime();
+        if (!Number.isFinite(refMs) || refMs < pastLookbackMs || refMs > futureCutoffMs) continue;
+        if (q) {
+          const hay = `${leg.flightNumber} ${dep} ${arr} ${d.city} ${leg.aircraftReg} ${leg.aircraftType}`.toUpperCase();
+          if (!hay.includes(q)) continue;
+        }
+        const syntheticSlotId = leg.scheduledSlotId || `user-ml-${d.id}-${leg.legIndex}`;
+        const syntheticSlot: ScheduledFlightSlot = {
+          slotId: syntheticSlotId,
+          rotationId: d.chainId || `user-chain-${d.id}`,
+          legDirection: leg.legIndex < d.legs.length / 2 ? 'OUTBOUND' : 'INBOUND',
+          airlineIcao: timetable.airlineIcao,
+          callsignPrefix: leg.flightNumber.replace(/\d+.*$/, '') || 'CX',
+          flightNumber: leg.flightNumber,
+          pairedFlightNumber: leg.flightNumber,
+          originIcao: dep,
+          originCity: resolveAirportMeta(dep).city || dep,
+          destIcao: arr,
+          destCity: resolveAirportMeta(arr).city || arr,
+          region: d.region,
+          distanceNm: 0,
+          durationMin: leg.plannedBlockMin || 240,
+          etdMs: new Date(etdIso).getTime(),
+          etaMs: new Date(etaIso).getTime(),
+          etdUtc: etdIso,
+          etaUtc: etaIso,
+          aircraftReg: leg.aircraftReg,
+          aircraftType: leg.aircraftType,
+          isCargo,
+          inRouteBook: false,
+          cruiseFl: leg.ofpBriefing?.cruiseFl || 'FL370',
+          crewLabel: leg.role === 'DEADHEAD' ? 'DEADHEAD' : 'PIC',
+          status: leg.status === 'IN_FLIGHT' ? 'USER_OPERATING' : 'USER_CLAIMED',
+          claimedTaskId: d.id,
+          chainId: d.chainId,
+          chainLegIndex: leg.legIndex,
+          chainTotalLegs: d.legs.length,
+          isFifthFreedom: leg.isFifthFreedom,
+        };
+        rows.push({
+          slotId: syntheticSlotId,
+          flightNumber: leg.flightNumber,
+          pairedFlightNumber: leg.flightNumber,
+          direction: options.direction,
+          scheduledTimeUtc: refIso,
+          scheduledTimeMs: refMs,
+          otherAirportIcao: options.direction === 'DEP' ? arr : dep,
+          otherAirportCity: options.direction === 'DEP' ? syntheticSlot.destCity : syntheticSlot.originCity,
+          originIcao: dep,
+          destIcao: arr,
+          aircraftReg: leg.aircraftReg,
+          aircraftType: leg.aircraftType,
+          isCargo,
+          inRouteBook: false,
+          region: d.region,
+          distanceNm: 0,
+          durationMin: syntheticSlot.durationMin,
+          status: leg.status === 'IN_FLIGHT' ? 'USER_OPERATING' : 'USER_CLAIMED',
+          operatorType: leg.status === 'IN_FLIGHT' ? 'USER_ACTIVE' : 'USER_CLAIMED',
+          crewLabel: syntheticSlot.crewLabel,
+          canClaim: false,
+          claimedTaskId: d.id,
+          chainId: d.chainId,
+          chainLegIndex: leg.legIndex,
+          chainTotalLegs: d.legs.length,
+          isFifthFreedom: leg.isFifthFreedom,
+          slot: syntheticSlot,
+        });
+      }
+      continue;
+    }
     const legs = [
       d.outbound ? { leg: d.outbound, slotId: d.scheduledSlotId, dir: 'OUTBOUND' as const } : null,
       d.inbound ? { leg: d.inbound, slotId: d.scheduledInboundSlotId, dir: 'INBOUND' as const } : null,

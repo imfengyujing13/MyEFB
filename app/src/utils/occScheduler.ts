@@ -18,6 +18,7 @@ import {
   Region,
   RoutePair,
   SimbriefUnits,
+  TaskLeg,
   TripType,
 } from '../types/efb';
 import {
@@ -44,6 +45,7 @@ import {
 import {
   AirlineTimetableSnapshot,
   resolveOvernightReturnAlignment,
+  ScheduledChainInstance,
   ScheduledFlightSlot,
 } from './scheduleTimetableEngine';
 import { isPolarRoute } from './flightOpsUtils';
@@ -277,6 +279,7 @@ export interface OccFilterOptions {
   source: RouteSourceFilter;
   destinationTier?: DestinationTierFilter;
   category?: OccBiddingCategoryFilter; // P18.2 Timetable Bidding PAX/CARGO filter
+  multiLegOnly?: boolean; // P19 Timetable Bidding Multi-Leg / Fifth-Freedom filter
   dutyMode: DutyModeFilter;
   seedOffset: number;
   /** Temporary override to relax pilotDivision & typeRatings for exploratory flying */
@@ -319,11 +322,34 @@ export function getPilotLocationState(
 ): PilotLocationState {
   const home = (homeBaseIcao || 'VHHH').trim().toUpperCase();
 
-  // Priority 1a: Airborne OUTBOUND or INBOUND (any role: PIC or DEADHEAD)
+  // Priority 1a: Airborne OUTBOUND or INBOUND (any role: PIC or DEADHEAD, including MULTI_LEG)
   const airborneTask = tasks.find(
     (t) => t.status === 'OUTBOUND' || t.status === 'INBOUND'
   );
   if (airborneTask) {
+    if (airborneTask.missionPattern === 'MULTI_LEG' && airborneTask.legs?.length) {
+      const idx = Math.max(
+        0,
+        Math.min(airborneTask.legs.length - 1, airborneTask.currentLegIndex ?? 0)
+      );
+      const curLeg = airborneTask.legs[idx];
+      const targetIcao = (curLeg.destIcao || home).trim().toUpperCase();
+      const isAtOutstation = targetIcao !== home;
+      const etaUtc = curLeg.scheduledEtaUtc;
+      return {
+        currentOrProjectedIcao: targetIcao,
+        homeBaseIcao: home,
+        isAtOutstation,
+        status: isAtOutstation ? 'IN_FLIGHT_TO_OUTSTATION' : 'IN_FLIGHT_TO_HOME',
+        availableAfterUtc: etaUtc,
+        activeFlightNo: curLeg.flightNumber,
+        activeTaskId: airborneTask.id,
+        activeAircraftReg: curLeg.aircraftReg || airborneTask.aircraftReg,
+        lastCrewRole: curLeg.role || 'PIC',
+        lastFlightNo: curLeg.flightNumber,
+        lastArrivalUtc: etaUtc,
+      };
+    }
     const leg = airborneTask.status === 'INBOUND' ? airborneTask.inbound : airborneTask.outbound;
     if (leg) {
       const targetIcao = (leg.arrIcao || home).trim().toUpperCase();
@@ -354,25 +380,56 @@ export function getPilotLocationState(
     }
   }
 
-  // Priority 1b: Outstation TURNAROUND
+  // Priority 1b: Outstation TURNAROUND (including MULTI_LEG intermediate/far-end stop)
   const turnaroundTask = tasks.find((t) => t.status === 'TURNAROUND');
-  if (turnaroundTask && turnaroundTask.outbound) {
-    const parkedIcao = (turnaroundTask.outbound.arrIcao || home).trim().toUpperCase();
-    const isAtOutstation = parkedIcao !== home;
-    const legRole: CrewRole =
-      turnaroundTask.outbound.crewRole || turnaroundTask.outboundCrewRole || 'PIC';
-    return {
-      currentOrProjectedIcao: parkedIcao,
-      homeBaseIcao: home,
-      isAtOutstation,
-      status: isAtOutstation ? 'AT_OUTSTATION_TURNAROUND' : 'AT_HOME',
-      activeFlightNo: turnaroundTask.outbound.flightNo,
-      activeTaskId: turnaroundTask.id,
-      activeAircraftReg: turnaroundTask.outbound.aircraftReg || turnaroundTask.aircraftReg,
-      lastCrewRole: legRole,
-      lastFlightNo: turnaroundTask.outbound.flightNo,
-      lastArrivalUtc: turnaroundTask.outbound.ataUtc,
-    };
+  if (turnaroundTask) {
+    if (turnaroundTask.missionPattern === 'MULTI_LEG' && turnaroundTask.legs?.length) {
+      const idx = Math.max(
+        0,
+        Math.min(turnaroundTask.legs.length - 1, turnaroundTask.currentLegIndex ?? 0)
+      );
+      const nextLeg = turnaroundTask.legs[idx];
+      const prevLeg = idx > 0 ? turnaroundTask.legs[idx - 1] : undefined;
+      const parkedIcao = (
+        turnaroundTask.currentParkedIcao ||
+        nextLeg.originIcao ||
+        prevLeg?.destIcao ||
+        home
+      )
+        .trim()
+        .toUpperCase();
+      const isAtOutstation = parkedIcao !== home;
+      return {
+        currentOrProjectedIcao: parkedIcao,
+        homeBaseIcao: home,
+        isAtOutstation,
+        status: isAtOutstation ? 'AT_OUTSTATION_TURNAROUND' : 'AT_HOME',
+        activeFlightNo: nextLeg.flightNumber,
+        activeTaskId: turnaroundTask.id,
+        activeAircraftReg: nextLeg.aircraftReg || turnaroundTask.aircraftReg,
+        lastCrewRole: prevLeg?.role || nextLeg.role || 'PIC',
+        lastFlightNo: prevLeg?.flightNumber || nextLeg.flightNumber,
+        lastArrivalUtc: prevLeg?.ataUtc,
+      };
+    }
+    if (turnaroundTask.outbound) {
+      const parkedIcao = (turnaroundTask.outbound.arrIcao || home).trim().toUpperCase();
+      const isAtOutstation = parkedIcao !== home;
+      const legRole: CrewRole =
+        turnaroundTask.outbound.crewRole || turnaroundTask.outboundCrewRole || 'PIC';
+      return {
+        currentOrProjectedIcao: parkedIcao,
+        homeBaseIcao: home,
+        isAtOutstation,
+        status: isAtOutstation ? 'AT_OUTSTATION_TURNAROUND' : 'AT_HOME',
+        activeFlightNo: turnaroundTask.outbound.flightNo,
+        activeTaskId: turnaroundTask.id,
+        activeAircraftReg: turnaroundTask.outbound.aircraftReg || turnaroundTask.aircraftReg,
+        lastCrewRole: legRole,
+        lastFlightNo: turnaroundTask.outbound.flightNo,
+        lastArrivalUtc: turnaroundTask.outbound.ataUtc,
+      };
+    }
   }
 
   // Priority 2: Latest Logbook entry at or before simNowMs (Sim Time rewind-safe!)
@@ -464,6 +521,27 @@ export interface PreviousLoggedRouteInfo {
   airacCycle: string;
 }
 
+export interface OccChainLegPreview {
+  legIndex: number;
+  flightNumber: string;
+  originIcao: string;
+  originCity: string;
+  destIcao: string;
+  destCity: string;
+  aircraftReg: string;
+  aircraftType: string;
+  scheduledEtdUtc: string;
+  scheduledEtaUtc: string;
+  durationMin: number;
+  turnaroundMinAfter?: number;
+  isOvernightSwap?: boolean;
+  scheduledSlotId: string;
+  isFifthFreedom: boolean;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  loadsheet: OccLoadsheet;
+}
+
 export interface OccMissionProposal {
   id: string;
   source:
@@ -533,6 +611,14 @@ export interface OccMissionProposal {
   notes: string;
   existingRouteId?: string;
   isNewRoute: boolean;
+  // P19 Multi-Leg Fifth-Freedom / Technical-Stop Chain Metadata
+  isMultiLeg?: boolean;
+  chainId?: string;
+  viaIcao?: string;
+  viaCity?: string;
+  corridorLabelZh?: string;
+  corridorLabelEn?: string;
+  chainLegs?: OccChainLegPreview[];
 }
 
 interface ExpansionDestination {
@@ -3548,9 +3634,286 @@ export function generateTimetableBiddingMissions(
   const earliestWindowMs = simNowMs + 45 * 60_000;
   const latestWindowMs = simNowMs + 36 * 3600_000;
 
-  // Candidate unclaimed timetable slots departing effectiveDepartureIcao within next 48h
+  // P19 Multi-Leg / Fifth-Freedom Dedicated Bidding Pool
+  if (options.multiLegOnly) {
+    const chainWindowEndMs = simNowMs + 72 * 3600_000;
+    const eligibleChains = timetable.chains.filter((ch) => {
+      if (ch.status !== 'AI_SCHEDULED') return false;
+      if (ch.homeBaseIcao.toUpperCase() !== effectiveDepartureIcao) return false;
+      if (ch.firstEtdMs < earliestWindowMs || ch.firstEtdMs > chainWindowEndMs) return false;
+      if (division === 'PAX' && ch.isCargo) return false;
+      if (division === 'CARGO' && !ch.isCargo) return false;
+      if (categoryFilter === 'PAX' && ch.isCargo) return false;
+      if (categoryFilter === 'CARGO' && !ch.isCargo) return false;
+      if (ratings.length > 0 && !ratings.includes(ch.aircraftType.toUpperCase())) return false;
+      const occReg = mapCatalogRegionToOccRegion(ch.region, ch.farIcao);
+      if (options.regions.length > 0 && !options.regions.includes(occReg)) return false;
+      return true;
+    });
+
+    const startOffset =
+      eligibleChains.length > 0 ? (options.seedOffset * 2) % eligibleChains.length : 0;
+    const pickedChains: ScheduledChainInstance[] = [];
+    const seenKeys = new Set<string>();
+    for (let i = 0; i < eligibleChains.length && pickedChains.length < count; i += 1) {
+      const ch = eligibleChains[(startOffset + i) % eligibleChains.length];
+      if (seenKeys.has(ch.chainKey)) continue;
+      seenKeys.add(ch.chainKey);
+      pickedChains.push(ch);
+    }
+    for (let i = 0; i < eligibleChains.length && pickedChains.length < count; i += 1) {
+      const ch = eligibleChains[(startOffset + i) % eligibleChains.length];
+      if (pickedChains.some((x) => x.chainId === ch.chainId)) continue;
+      pickedChains.push(ch);
+    }
+
+    const mlProposals: OccMissionProposal[] = [];
+    for (const ch of pickedChains) {
+      const s0 = timetable.slotsById[ch.legSlotIds[0]];
+      const s1 = timetable.slotsById[ch.legSlotIds[1]];
+      const s2 = timetable.slotsById[ch.legSlotIds[2]];
+      const s3 = timetable.slotsById[ch.legSlotIds[3]];
+      if (!s0 || !s1) continue;
+
+      const demandTag: DemandTag = ch.isCargo ? '货运刚需' : '新航点/第五航权开拓';
+      const flightTier: FlightNumberTier = ch.isCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP';
+      const tierMeta = getTierEconomicMeta(flightTier);
+      const originMeta = resolveAirportMeta(ch.homeBaseIcao, customAirports);
+      const farMeta = resolveAirportMeta(ch.farIcao, customAirports);
+
+      // Far-end overnight crew rest + fresh compatible return tail swap (distinct from outbound tail!)
+      const farOvernight = resolveOvernightReturnAlignment({
+        timetable,
+        outstationIcao: ch.farIcao,
+        homeBaseIcao: ch.viaIcao,
+        outboundEtaUtc: s1.etaUtc,
+        outboundAircraftReg: s0.aircraftReg,
+        outboundAircraftType: s0.aircraftType,
+        eteMinutes: Math.max(s0.durationMin, s1.durationMin),
+        fleet,
+        minRestHours: 16,
+      });
+
+      const retTailReg = farOvernight.recommendedAircraftReg;
+      const retTailType = farOvernight.recommendedAircraftType;
+      const leg2EtdUtc = farOvernight.inboundEtdUtc;
+      const leg2Dur = s2?.durationMin || s1.durationMin;
+      const leg2EtaUtc = addMinutesUtc(leg2EtdUtc, leg2Dur);
+      const leg3EtdUtc = addMinutesUtc(leg2EtaUtc, ch.midTurnMin);
+      const leg3Dur = s3?.durationMin || s0.durationMin;
+      const leg3EtaUtc = addMinutesUtc(leg3EtdUtc, leg3Dur);
+
+      const load0 = computeLoadsheetForMission(
+        s0.aircraftType,
+        s0.durationMin,
+        demandTag,
+        `ml-0-${s0.slotId}`
+      );
+      const load1 = computeLoadsheetForMission(
+        s1.aircraftType,
+        s1.durationMin,
+        demandTag,
+        `ml-1-${s1.slotId}`
+      );
+      const load2 = computeLoadsheetForMission(
+        retTailType,
+        leg2Dur,
+        demandTag,
+        `ml-2-${ch.chainId}`
+      );
+      const load3 = computeLoadsheetForMission(
+        retTailType,
+        leg3Dur,
+        demandTag,
+        `ml-3-${ch.chainId}`
+      );
+
+      const chainLegs: OccChainLegPreview[] = [
+        {
+          legIndex: 0,
+          flightNumber: s0.flightNumber,
+          originIcao: s0.originIcao,
+          originCity: s0.originCity,
+          destIcao: s0.destIcao,
+          destCity: s0.destCity,
+          aircraftReg: s0.aircraftReg,
+          aircraftType: s0.aircraftType,
+          scheduledEtdUtc: s0.etdUtc,
+          scheduledEtaUtc: s0.etaUtc,
+          durationMin: s0.durationMin,
+          turnaroundMinAfter: ch.midTurnMin,
+          isOvernightSwap: false,
+          scheduledSlotId: s0.slotId,
+          isFifthFreedom: ch.isFifthFreedom,
+          corridorLabelZh: s0.corridorLabelZh,
+          corridorLabelEn: s0.corridorLabelEn,
+          loadsheet: load0,
+        },
+        {
+          legIndex: 1,
+          flightNumber: s1.flightNumber,
+          originIcao: s1.originIcao,
+          originCity: s1.originCity,
+          destIcao: s1.destIcao,
+          destCity: s1.destCity,
+          aircraftReg: s0.aircraftReg,
+          aircraftType: s0.aircraftType,
+          scheduledEtdUtc: s1.etdUtc,
+          scheduledEtaUtc: s1.etaUtc,
+          durationMin: s1.durationMin,
+          turnaroundMinAfter: farOvernight.turnaroundMinutes,
+          isOvernightSwap: true,
+          scheduledSlotId: s1.slotId,
+          isFifthFreedom: ch.isFifthFreedom,
+          corridorLabelZh: s1.corridorLabelZh,
+          corridorLabelEn: s1.corridorLabelEn,
+          loadsheet: load1,
+        },
+        {
+          legIndex: 2,
+          flightNumber: s2?.flightNumber || ch.inboundFlightNos[0],
+          originIcao: ch.farIcao,
+          originCity: ch.farCity,
+          destIcao: ch.viaIcao,
+          destCity: ch.viaCity,
+          aircraftReg: retTailReg,
+          aircraftType: retTailType,
+          scheduledEtdUtc: leg2EtdUtc,
+          scheduledEtaUtc: leg2EtaUtc,
+          durationMin: leg2Dur,
+          turnaroundMinAfter: ch.midTurnMin,
+          isOvernightSwap: false,
+          scheduledSlotId: farOvernight.inboundSlot?.slotId || s2?.slotId || ch.legSlotIds[2],
+          isFifthFreedom: ch.isFifthFreedom,
+          corridorLabelZh: s2?.corridorLabelZh || s1.corridorLabelZh,
+          corridorLabelEn: s2?.corridorLabelEn || s1.corridorLabelEn,
+          loadsheet: load2,
+        },
+        {
+          legIndex: 3,
+          flightNumber: s3?.flightNumber || ch.inboundFlightNos[1],
+          originIcao: ch.viaIcao,
+          originCity: ch.viaCity,
+          destIcao: ch.homeBaseIcao,
+          destCity: originMeta.city || ch.homeBaseIcao,
+          aircraftReg: retTailReg,
+          aircraftType: retTailType,
+          scheduledEtdUtc: leg3EtdUtc,
+          scheduledEtaUtc: leg3EtaUtc,
+          durationMin: leg3Dur,
+          isOvernightSwap: false,
+          scheduledSlotId: s3?.slotId || ch.legSlotIds[3],
+          isFifthFreedom: ch.isFifthFreedom,
+          corridorLabelZh: s3?.corridorLabelZh || s0.corridorLabelZh,
+          corridorLabelEn: s3?.corridorLabelEn || s0.corridorLabelEn,
+          loadsheet: load3,
+        },
+      ];
+
+      const hoursUntilEtd = Math.max(
+        0,
+        Math.round(((s0.etdMs - simNowMs) / 3600_000) * 10) / 10
+      );
+      const hrsInt = Math.max(1, Math.round(hoursUntilEtd));
+      const snap = livingFleet.byRegistration[s0.aircraftReg.toUpperCase()];
+      const readinessKind: TimetableReadinessKind =
+        snap?.liveState === 'IDLE_READY' && hoursUntilEtd <= 6
+          ? 'READY_NOW'
+          : hoursUntilEtd <= 18
+          ? 'AI_INBOUND_HANDOVER'
+          : 'FUTURE_SCHEDULED';
+
+      mlProposals.push({
+        id: `ml-${ch.chainId}`,
+        source: 'FIFTH_FREEDOM',
+        originIcao: ch.homeBaseIcao,
+        originIata: originMeta.iata || ch.homeBaseIcao.slice(1),
+        destIcao: ch.farIcao,
+        destIata: farMeta.iata || ch.farIcao.slice(1),
+        cityZh: ch.farCity,
+        cityEn: farMeta.city || ch.farCity,
+        occRegion: mapCatalogRegionToOccRegion(ch.region, ch.farIcao),
+        catalogRegion: ch.region,
+        destinationTier: getDestinationTier(ch.farIcao),
+        destTimezone: farMeta.timezone || 'UTC',
+        distanceNm: s0.distanceNm + s1.distanceNm,
+        eteMinutes: s0.durationMin + s1.durationMin,
+        blockMinutes: s0.durationMin + s1.durationMin + ch.midTurnMin,
+        outboundFlightNo: s0.flightNumber,
+        inboundFlightNo: chainLegs[3].flightNumber,
+        flightTier,
+        tierEconLabelZh: tierMeta.econZh,
+        tierEconLabelEn: tierMeta.econEn,
+        demandTag,
+        isCargo: ch.isCargo,
+        isFifthFreedomExtension: true,
+        dutyMode: 'PIC_PIC',
+        outboundCrewRole: 'PIC',
+        inboundCrewRole: 'PIC',
+        recommendedAircraftReg: s0.aircraftReg,
+        recommendedAircraftType: s0.aircraftType,
+        recommendedInboundAircraftReg: retTailReg,
+        recommendedInboundAircraftType: retTailType,
+        recommendedAircraftLiveState: snap?.liveState,
+        scheduledSlotId: s0.slotId,
+        scheduledInboundSlotId: chainLegs[2].scheduledSlotId,
+        readinessKind,
+        readinessLabelZh:
+          readinessKind === 'READY_NOW'
+            ? '即时可飞'
+            : readinessKind === 'AI_INBOUND_HANDOVER'
+            ? 'AI 抵港接班'
+            : `${hrsInt}h 后起飞`,
+        readinessLabelEn:
+          readinessKind === 'READY_NOW'
+            ? 'Ready Now'
+            : readinessKind === 'AI_INBOUND_HANDOVER'
+            ? 'AI Inbound Handover'
+            : `ETD +${hrsInt}h`,
+        prevLegSummary: s0.prevLegSummary,
+        hoursUntilEtd,
+        reportUtc: addMinutesUtc(s0.etdUtc, -75),
+        outboundEtdUtc: s0.etdUtc,
+        outboundEtaUtc: s1.etaUtc,
+        turnaroundMinutes: farOvernight.turnaroundMinutes,
+        inboundEtdUtc: leg2EtdUtc,
+        inboundEtaUtc: leg3EtaUtc,
+        fdpMinutes: 75 + s0.durationMin + ch.midTurnMin + s1.durationMin,
+        curfewAdjusted: false,
+        fifthFreedomStop: ch.viaIcao,
+        corridorGuidanceZh: ch.corridorLabelZh || `经停 ${ch.viaIcao} 联程`,
+        corridorGuidanceEn: ch.corridorLabelEn || `Via ${ch.viaIcao} Multi-Leg`,
+        loadsheet: load0,
+        notes: `4段联程经停 ${ch.viaIcao} (${ch.viaCity})`,
+        isNewRoute: false,
+        isMultiLeg: true,
+        chainId: ch.chainId,
+        viaIcao: ch.viaIcao,
+        viaCity: ch.viaCity,
+        corridorLabelZh: ch.corridorLabelZh,
+        corridorLabelEn: ch.corridorLabelEn,
+        chainLegs,
+      });
+    }
+
+    return {
+      ftl,
+      pilotLocation,
+      effectiveDepartureIcao,
+      isOutstationMode,
+      proposals: mlProposals,
+      livingFleet,
+      totalMatchingSlots: eligibleChains.length,
+    };
+  }
+
+  // Candidate unclaimed timetable slots departing effectiveDepartureIcao within next 36h
   const matchingSlots = timetable.slots.filter((slot) => {
     if (slot.status !== 'AI_SCHEDULED') return false;
+    // Exclude multi-leg continuation legs from default single-leg bidding (unless outstation return)
+    if (slot.chainId && slot.chainLegIndex && slot.chainLegIndex > 0 && !isOutstationMode) {
+      return false;
+    }
     if (slot.originIcao.toUpperCase() !== effectiveDepartureIcao) return false;
     if (slot.etdMs < earliestWindowMs || slot.etdMs > latestWindowMs) return false;
 
@@ -3949,4 +4312,105 @@ export function buildDispatchFromScheduledSlot(
     customAirports: options.customAirports,
     loadsheet,
   });
+}
+
+/**
+ * P19 Multi-Leg Fifth-Freedom & Technical-Stop Mission Chain Builder.
+ * Supports full 4-leg round-trip OR outbound 2-leg chain, locking all claimed leg slots
+ * and keeping legacy outbound/inbound mirror fields valid for full backward compatibility.
+ */
+export function buildDispatchFromMultiLegProposal(
+  proposal: OccMissionProposal,
+  options: {
+    scope: 'FULL_4' | 'OUTBOUND_2';
+    legRoles?: CrewRole[];
+    profile: PilotProfile;
+    fleet: Aircraft[];
+    customAirports?: Record<string, AirportMeta>;
+  }
+): { task: DispatchTask } {
+  const sourceLegs = proposal.chainLegs || [];
+  const chosenPreviews =
+    options.scope === 'OUTBOUND_2' ? sourceLegs.slice(0, 2) : sourceLegs;
+  const nowIso = new Date().toISOString();
+
+  const legs: TaskLeg[] = chosenPreviews.map((p, idx) => {
+    const nextPrev = chosenPreviews[idx + 1];
+    const role: CrewRole = options.legRoles?.[idx] || 'PIC';
+    return {
+      legIndex: idx,
+      role,
+      flightNumber: p.flightNumber,
+      originIcao: p.originIcao,
+      destIcao: p.destIcao,
+      aircraftReg: p.aircraftReg,
+      aircraftType: p.aircraftType,
+      scheduledEtdUtc: p.scheduledEtdUtc,
+      scheduledEtaUtc: p.scheduledEtaUtc,
+      plannedBlockMin: p.durationMin,
+      status: 'SCHEDULED',
+      turnaroundMinAfter: nextPrev ? p.turnaroundMinAfter : undefined,
+      plannedEtdNextLegUtc: nextPrev?.scheduledEtdUtc,
+      loadsheet: {
+        ...p.loadsheet,
+        corridorHint: p.corridorLabelZh || proposal.corridorLabelZh,
+      },
+      routeString: '',
+      routeTag: '标准航路',
+      notes: p.corridorLabelZh || (p.isFifthFreedom ? '第五航权联程' : ''),
+      scheduledSlotId: p.scheduledSlotId,
+      isFifthFreedom: p.isFifthFreedom,
+      corridorLabel: p.corridorLabelZh,
+    };
+  });
+
+  const first = legs[0];
+  const last = legs[legs.length - 1];
+  const taskId = `dispatch-ml-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const task: DispatchTask = {
+    id: taskId,
+    city: `${proposal.viaCity || proposal.viaIcao} · ${proposal.cityZh}`,
+    region: proposal.catalogRegion,
+    tripType: options.scope === 'FULL_4' ? 'ROUND_TRIP' : 'ONE_WAY_OUT',
+    aircraftReg: first?.aircraftReg || proposal.recommendedAircraftReg,
+    aircraftType: first?.aircraftType || proposal.recommendedAircraftType,
+    outboundCrewRole: first?.role || 'PIC',
+    inboundCrewRole: last?.role || 'PIC',
+    status: 'SCHEDULED',
+    turnaroundMinutes: first?.turnaroundMinAfter || 165,
+    currentParkedIcao: first?.originIcao || proposal.originIcao,
+    // Mirror first leg onto outbound for seamless legacy summary/hero/map fallbacks
+    outbound: first
+      ? {
+          flightNo: first.flightNumber,
+          depIcao: first.originIcao,
+          arrIcao: first.destIcao,
+          aircraftReg: first.aircraftReg,
+          aircraftType: first.aircraftType,
+          crewRole: first.role,
+          routeString: '',
+          routeTag: '标准航路',
+          etdUtc: first.scheduledEtdUtc,
+          etaUtc: first.scheduledEtaUtc,
+          remarks: first.notes,
+        }
+      : undefined,
+    outboundLoadsheet: first?.loadsheet,
+    scheduledSlotId: first?.scheduledSlotId,
+    scheduledInboundSlotId: legs[2]?.scheduledSlotId,
+    plannedHandoverNote: proposal.prevLegSummary
+      ? `前序 ${proposal.prevLegSummary}`
+      : proposal.viaIcao
+      ? `经停 ${proposal.viaIcao} (${legs.length} 段)`
+      : undefined,
+    missionPattern: 'MULTI_LEG',
+    legs,
+    currentLegIndex: 0,
+    chainId: proposal.chainId,
+    createdAtUtc: nowIso,
+    updatedAtUtc: nowIso,
+  };
+
+  return { task };
 }

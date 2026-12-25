@@ -31,6 +31,7 @@ import {
   RoutePair,
 } from '../types/efb';
 import { isCargoAircraftType } from '../utils/aircraftSpecs';
+import { buildCorridorFromCoords } from '../utils/airspaceCorridors';
 import {
   AircraftLiveSnapshot,
   computeLivingFleetSnapshot,
@@ -299,7 +300,7 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       }
     }
 
-    // Active / Turnaround / Scheduled dispatches (Layer 2 & Layer 3)
+    // Active / Turnaround / Scheduled dispatches (Layer 2 & Layer 3, including P19 MULTI_LEG chains)
     const activeList: RouteSegmentDatum[] = [];
     const turnaroundAirports = new Set<string>();
     for (const dsp of dispatches) {
@@ -307,6 +308,68 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       if (dsp.status === 'TURNAROUND' && dsp.currentParkedIcao) {
         turnaroundAirports.add(dsp.currentParkedIcao);
       }
+
+      if (dsp.missionPattern === 'MULTI_LEG' && dsp.legs && dsp.legs.length > 0) {
+        const curIdx = Math.max(0, Math.min(dsp.legs.length - 1, dsp.currentLegIndex ?? 0));
+        for (const mLeg of dsp.legs) {
+          litSet.add(mLeg.originIcao);
+          litSet.add(mLeg.destIcao);
+          if (mLeg.status === 'COMPLETED') {
+            // Render completed chain legs as solid flown path if not already in logs map
+            const dKey = directedKey(mLeg.originIcao, mLeg.destIcao);
+            if (!flownDirectedMap.has(dKey)) {
+              flownDirectedMap.set(dKey, {
+                key: `chain-done-${dsp.id}-${mLeg.legIndex}`,
+                icaoA: mLeg.originIcao,
+                icaoB: mLeg.destIcao,
+                kind: 'flown',
+                flownCount: 1,
+                distanceNm: calculateGreatCircleNm(mLeg.originIcao, mLeg.destIcao, customAirports),
+                label: `${mLeg.flightNumber} · ${mLeg.originIcao} → ${mLeg.destIcao}`,
+                trackPoints:
+                  mLeg.trackPoints && mLeg.trackPoints.length >= 2 ? mLeg.trackPoints : undefined,
+              });
+            }
+            continue;
+          }
+          const isCurLeg = mLeg.legIndex === curIdx;
+          const isAirborne = isCurLeg && mLeg.status === 'IN_FLIGHT';
+          let progress = 0;
+          if (isAirborne) {
+            const atd = mLeg.atdUtc || mLeg.scheduledEtdUtc;
+            const eta = mLeg.scheduledEtaUtc;
+            const atdMs = atd ? new Date(atd).getTime() : NaN;
+            const etaMs = eta ? new Date(eta).getTime() : NaN;
+            const totalPlannedMs =
+              Number.isFinite(atdMs) && Number.isFinite(etaMs) && etaMs > atdMs
+                ? etaMs - atdMs
+                : Math.max(1, mLeg.plannedBlockMin || 360) * 60_000;
+            const elapsedMs = Number.isFinite(atdMs) ? Math.max(0, activeClockMs - atdMs) : 0;
+            progress = Math.min(1, Math.max(0, elapsedMs / totalPlannedMs));
+          }
+          const roleSuffix = mLeg.role === 'DEADHEAD' ? ' [DH]' : '';
+          activeList.push({
+            key: `active-ml-${dsp.id}-${mLeg.legIndex}`,
+            icaoA: mLeg.originIcao,
+            icaoB: mLeg.destIcao,
+            kind: 'active',
+            flownCount: 0,
+            distanceNm: calculateGreatCircleNm(mLeg.originIcao, mLeg.destIcao, customAirports),
+            label: isAirborne
+              ? `${mLeg.flightNumber}${roleSuffix} (${mLeg.aircraftReg}) · ${mLeg.originIcao} → ${mLeg.destIcao} · ${Math.round(progress * 100)}%`
+              : `[${mLeg.legIndex + 1}/${dsp.legs.length}] ${mLeg.flightNumber}${roleSuffix} (${mLeg.aircraftReg}) · ${mLeg.originIcao} → ${mLeg.destIcao}`,
+            trackPoints:
+              mLeg.trackPoints && mLeg.trackPoints.length >= 2 ? mLeg.trackPoints : undefined,
+            isAirborne,
+            progress,
+            flightNo: mLeg.flightNumber,
+            aircraftReg: mLeg.aircraftReg,
+            crewRole: mLeg.role,
+          });
+        }
+        continue;
+      }
+
       const isReturn =
         dsp.status === 'INBOUND' ||
         dsp.status === 'TURNAROUND' ||
@@ -443,10 +506,26 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
     return [meta.lon, meta.lat];
   };
 
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
+
   const getSegmentCoords = (seg: RouteSegmentDatum): [number, number][] | null => {
     const a = getAirportCoord(seg.icaoA);
     const b = getAirportCoord(seg.icaoB);
-    return resolveTrackPolyline(a, b, seg.trackPoints, seg.kind !== 'blueprint');
+    // Preserve user-imported real SimBrief/.fpl/.pln trackPoints verbatim
+    if (seg.trackPoints && seg.trackPoints.length >= 2) {
+      return resolveTrackPolyline(a, b, seg.trackPoints, false);
+    }
+    if (!a || !b) return null;
+    if (avoidRussianAirspace) {
+      const corridor = buildCorridorFromCoords(a, b, {
+        avoidRussianAirspace: true,
+        steps: 52,
+      });
+      if (corridor.isBypass) {
+        return corridor.waypoints;
+      }
+    }
+    return resolveTrackPolyline(a, b, undefined, seg.kind !== 'blueprint');
   };
 
   // Zoom & Pan Handlers (exact SVG translate(x, y) scale(k) bounds so both left & right world edges are always reachable)
@@ -650,7 +729,14 @@ export const GlobalRouteMap: React.FC<GlobalRouteMapProps> = ({
       if (!f) continue;
       const oCoord = getAirportCoord(f.originIcao);
       const dCoord = getAirportCoord(f.destIcao);
-      const poly = resolveTrackPolyline(oCoord, dCoord, undefined, true);
+      if (!oCoord || !dCoord) continue;
+      const aiCorridor = buildCorridorFromCoords(oCoord, dCoord, {
+        avoidRussianAirspace: profile.avoidRussianAirspace !== false,
+        steps: 48,
+      });
+      const poly = aiCorridor.isBypass
+        ? aiCorridor.waypoints
+        : resolveTrackPolyline(oCoord, dCoord, undefined, true);
       if (!poly) continue;
       const split = sampleAndSplitPolyline(poly, f.progress);
       if (!split) continue;

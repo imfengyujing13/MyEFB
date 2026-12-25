@@ -357,6 +357,16 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
                               <span className="font-sans text-slate-400">
                                 {row.otherAirportCity}
                               </span>
+                              {row.viaIcao && row.viaIcao !== row.otherAirportIcao && (
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/35 whitespace-nowrap">
+                                  {isZh ? `经 ${row.viaIcao}` : `Via ${row.viaIcao}`}
+                                </span>
+                              )}
+                              {row.isFifthFreedom && (
+                                <span className="font-sans text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 whitespace-nowrap">
+                                  {isZh ? '联程' : 'Multi'}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="py-2.5 px-3 font-mono whitespace-nowrap">
@@ -456,6 +466,11 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
                             <span className="font-sans text-[11px] text-slate-400">
                               {row.otherAirportCity}
                             </span>
+                            {row.viaIcao && row.viaIcao !== row.otherAirportIcao && (
+                              <span className="ml-1 text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">
+                                {isZh ? `经${row.viaIcao}` : `Via ${row.viaIcao}`}
+                              </span>
+                            )}
                           </span>
                         </div>
                         <span

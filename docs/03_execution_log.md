@@ -4,6 +4,45 @@
 
 ---
 
+## [P19 避开俄罗斯领空真实走廊引擎、12 条多航段第五航权/技术经停任务链与 v19.0 升级完成] 2026-12-25 15:08 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P19_airspace_corridors_and_multileg_fifth_freedom.md`，并在 `docs/04_review_and_decisions.md` 追加 `DEC-018`；核验全部 15 座多航段关键机场（`VHHH/NZAA/YSSY/SCEL/KLAX/KJFK/SBGR/SAEZ/LEMD/LFPG/ZBAA/ZSPD/ZYHB/MMMX/KMIA`）坐标与 IANA 时区 100% 完备。
+  2. **离线真实航路走廊引擎（新建 `app/src/utils/airspaceCorridors.ts`）**：
+     - 在 `PilotProfile` 新增纯可选字段 `avoidRussianAirspace?: boolean`（默认 `true`，老快照迁移自动设为 `true`），并在 `AirlineHubModal` 提供简洁开关 **`避开俄罗斯领空`** / **`Avoid Russian Airspace`**。
+     - 导出带 LRU 缓存的 `buildFlightCorridorPolyline`、`buildCorridorFromCoords` 与 `samplePolylinePosition`，实现双向对称且跨 `±180°` 无割裂的两大绕飞走廊：① 东亚/东南亚 ↔ 欧洲走 **「中亚绕飞走廊」**（中国西部→中亚南缘→里海/巴库→土耳其北岸→欧洲，北欧航点经波罗的海南侧绕开加里宁格勒与白俄）；② 东亚 ↔ 北美走 **「北太平洋绕飞走廊」**（东北枢纽经朝鲜半岛南绕避开海参崴→日本以东→北太平洋/阿留申南侧→阿拉斯加/加拿大）；关闭开关时自动退回标准球面大圆。
+     - **全链路统一消费**：`scheduleTimetableEngine.ts`、`livingFleetEngine.ts`、`GlobalRouteMap.tsx`（绝不篡改用户已导入的真实 SimBrief `trackPoints`）、`localMapProjection.ts`、`RouteDetailModal.tsx` 与 `AircraftDetailModal.tsx` 均已贯通走廊推进与走廊徽标展示。
+  3. **多航段第五航权 / 技术经停任务链数据模型与状态机（`efb.ts` & 新建 `app/src/utils/multiLegOps.ts`）**：
+     - `DispatchTask` 追加纯可选 `missionPattern?: 'ROUND_TRIP' | 'ONE_WAY' | 'MULTI_LEG'`、`legs?: TaskLeg[]`、`currentLegIndex?: number`、`chainId?: string`；`FlightLogEntry` 追加纯可选 `chainMissionId?`、`legSequenceLabel?`、`isFifthFreedom?`（**零 Supabase 表结构变动，每段落地独立归档 1 条扁平日志，SSOT 工时绝不重复计入**）。
+     - `multiLegOps.ts` 封装纯函数 `departMultiLegTask`、`updateMultiLegTaskField`、`landMultiLegTask` 与 `undoMultiLegStep`，保证每段起飞/ETA微调/落地归档/自动推进经停站/回退上一步全链路一致。
+  4. **12 条内置多航段走廊编入固定时刻表与全链运营日排他锁（`scheduleTimetableEngine.ts` & `occScheduler.ts`）**：
+     - 完整覆盖 4 大类共 12 条联程：① 大洋洲↔南美（`NZAA/YSSY → SCEL`）；② 北美↔南美（`KLAX → SBGR`、`KJFK → SAEZ`）；③ 欧洲中亚绕飞↔南美（`LEMD → SBGR`、`LFPG → SAEZ`）；④ 内地经停↔墨西哥城/迈阿密（`ZBAA/ZSPD/ZYHB × MMMX/KMIA` 客货兼顾，`B748F` 与远程宽体严格过最大航程校验与四级号段零冲突）。
+     - 按周频次 2–3 班纳入固定波次与 AI 托管；中间站默认 `150–180m` 同机快停，远端终点默认对齐次日班期隔夜休整并自动推荐兼容新尾号；认领后全链所有航段航班号按各自运营日加入全局排他锁，取消预约原子释放全部 `scheduledSlotId`；未飞联程绝不塞入用户个人 `Route Book`。
+  5. **多航段全端 UI 贯通 & `v19.0` 升级**：
+     - `OccDispatchModal.tsx`：`班表接班` 新增 **`联程 / 第五航权`** 筛选胶囊，折叠态呈现单链摘要 + 走廊微标，展开态支持选 `全程 4 段` / `去程 2 段`、逐段时刻/快停与换机标注、逐段 `PIC/DH` 切换及首段 `SimBrief 配载`。
+     - `DispatchView.tsx` & `App.tsx`：顶部新增横向可滑 **航段步进条**（`#1 VHHH→LEMD ✓` · `#2 LEMD→SBGR 执飞`…），每段独立支持 `SimBrief 配载`（精确该段日期+载荷+子/父 Airframe）、OFP 拉取、`.fpl/.pln` 导入、实时 ETA/ATD 调整、落地自动推进与回退。
+     - `GlobalRouteMap.tsx`（多航段已飞实线/当前分段/待飞虚线均走真实走廊）、`FidsBoardModal.tsx`（`经 LEMD`/`经 ZYHB` 与 `联程` 微标）、`LogbookView.tsx`（`联程 X/Y` 与 `第五航权` 徽章）；`vite.config.ts` 升级 `__APP_VERSION__ = 'v19.0'`，同步双语词典 `zh-CN.ts` / `en.ts`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：多航段任务通过镜像当前活跃航段复用既有 Hero 与双区块面板，步进条紧凑置顶且每段参数实时同步地图与云端。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：OCC 联程卡默认折叠、展开后以点击胶囊切换 `PIC/DH`（零 `<select>` 压图），多航段步进条横向流畅滑动不折行撑屏。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：全部走廊/多航段时刻均基于全局 `Sim Clock`，所有新徽章与步进胶囊均加 `whitespace-nowrap` 且严格中英分离。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：4 段全程落地归档恰好 4 条扁平日志且 SSOT 工时精准无重复；228 条联程时刻表航段 100% 奇偶/货机/航程合规、0 黑名单冲突。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 18 个组件 0 `<select>` 叠图、47 个源码文件 0 旧冗余文案、`UTC+0` 严控；`verify_p18_3.mjs` 复测全站 0 处可见 `AIRAC` UI。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_airspace_corridors_and_multileg_fifth_freedom.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/airspaceCorridors.ts`, `app/src/utils/multiLegOps.ts`
+  - `app/src/types/efb.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`, `app/src/utils/localMapProjection.ts`, `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/livingFleetEngine.ts`, `app/src/utils/occScheduler.ts`
+  - `app/src/components/AirlineHubModal.tsx`, `app/src/components/OccDispatchModal.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/GlobalRouteMap.tsx`, `app/src/components/RouteDetailModal.tsx`, `app/src/components/AircraftDetailModal.tsx`, `app/src/components/FidsBoardModal.tsx`, `app/src/components/LogbookView.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19.mjs` 全部核心证明通过（11 条欧线 + 8 条美线双向 + 6 条内地-美洲线 + 130 个 AI 实时在飞采样点 0 点入俄；12/12 联程 228 班 0 黑名单冲突 100% 合规；`VHHH→LEMD→SBGR→LEMD→VHHH` 4 段全生命周期快停 165m + 终点换机 `B-LQC→B-LQD` + 4 个 SimBrief 日期 URL + 0 AI 撞号 + 4 条扁平日志精确 SSOT 2840m；并发预约与取消原子释放锁；9 条跨日界线/高纬走廊与 2D 投影 0 `NaN`）。
+  - 全部 6 套既有回归（`verify_p18_3` / `verify_p18_2` / `verify_p18_1` / `verify_p17` / `verify_p16_1` / `verify_p16`）100% 通过；`npm --prefix app run build`（`tsc -b && vite build`）零报错通过；`git grep --cached` 确认零凭据泄露，且未触碰本仓库 `git config` 署名与根目录未跟踪文件。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新后确认版本角标为 `v19.0 · <sha>`，可直接实机验收避俄走廊航迹与 OCC `联程 / 第五航权` 4 段任务链。
+
+---
+
 ## [P18.3 部署缓存根治、可见 AIRAC UI 移除、全局运营日排他锁、固定时刻表、隔夜换机与子层 Airframe / SimBrief 日期 / Sim Time 回调保护完成] 2026-12-25 14:12 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：
