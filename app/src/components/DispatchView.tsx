@@ -471,7 +471,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setShowOfpBriefing(false);
     setShowAllReturnSlots(false);
     setShowCustomTurnaround(false);
-  }, [task.status]);
+  }, [task.id, task.status]);
 
   // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround official ETD unless user manually edited ATA
   React.useEffect(() => {

@@ -184,3 +184,11 @@
   3. **个人收录航线 + 公司航网统一 AI 全方位托管（严禁改动用户 `routes`）**：`CAREER` 模式下将用户全部 `routes`（含 `VHHH` 出发与非基地出发的 `SEED / USER / EXPLORE / OCC`）与公司背景航网按无序起降对 + 客货属性合并去重（命中同线时优先保留用户锁定的航班号），全部纳入 182 机周时刻表托管池，兼顾 7 天确定性覆盖、跨机型负载均衡、5%–8% 定检及 `< 80ms` 冷算性能；在 `CompanyNetworkPanel` 体现 `个人收录` 标识，在 `RoutesView` 轻巧标注 `AI 托管` 微标。
   4. **三项历史缺陷根治**：① `livingFleetEnabled` 开启、机长已位于其他外站、或该尾号已被 AI 调离/用户已返港时，彻底抑制滞留飞机误报；② 仅当 `Logbook`/活跃任务均无晚于该去程 `ataUtc` 的同外站离港记录且机长当前仍位于该外站时，才显示 `安排次日续飞返程`；③ 全仓清除备注模板与可见文案中的 `AIRAC` 残留，并在渲染层轻量清洗旧快照历史备注中的 `按当前 AIRAC 与` 片段。
 - **确认人**：决策者（用户）
+
+## DEC-022：时刻表取整就地对齐不变量与全外站同运营日同航班号严格唯一（2026-12-27）
+- **背景**：`v19.3` 实机验收 `HECA → VHHH (CX758)` 过站未来 7 天返程班期选择器时出现 10 张卡片，同日多出两个异常班次：① `26 DEC 14:30Z (B-LXS)` 源于 `buildAirlineTimetable` 为释放外站尾号自动生成的调机回收腿（`recoveryLegsByReg`）复用商业航班号 `CX758` 并未经运营日去重直接进入商业时刻表与 7 天选择器；② `27 DEC 06:45Z (B-LXQ)` 与 `07:00Z (B-LXD)` 源于主时刻表使用静风 `tpl.eteMinutes` 计算 `inEtdMs`（`06:45Z`）而 `getUpcomingReturnFlightOptions` 7 天推演使用带西行风偏的 `estimateFlightMinutes` 计算 `retDepMs`（`07:00Z`），跨过 30 分钟去重桶边界派生出 15 分钟双胞胎班次。
+- **决策**：
+  1. **单一公式就地取整（In-place Rounding）**：抽离共享 `computePublishedReturnEtdMs(outEtdMs, tpl, outTurnMin)` 供 `buildAirlineTimetable` 与 `getUpcomingReturnFlightOptions` 统一调用，`roundUpToScheduleStep(utcMs, 15)` 仅就地对齐该航班自身唯一的标准公布时刻，严禁在不同阶段使用不同公式派生 `06:45Z + 07:00Z` 孪生班次，并确保标准班次 `slotId` 绝对稳定不随锁态漂移。
+  2. **全外站同运营日同航班号严格唯一（Hard Invariant）**：① 回收调机腿明确标记 `isRecoveryFerry: true`，仅用于机身防瞬移调机轨迹，绝不污染商业 `slots` 同日同号排他锁或混入 `getUpcomingReturnFlightOptions`；② 在主时刻表与 `getUpcomingReturnFlightOptions` 中均以 `(originIcao, destIcao, operatingDayKey, flightNumber)` 去重并强制同航班号两班间隔 `>= 6h`；一日 1 班航线 7 天严格仅返回每日 1 班（`7–8` 张卡），一日多班干线保留独立波次与独立航班号。
+  3. **`自定义时刻` 保持默认折叠**：确认 `DispatchView.tsx` 中 `showCustomTurnaround` 初始为 `false`，且 `+15m / +30m` 仅就地调整当前返程任务 ETD，绝不向 7 天班期选择器新增卡片。
+- **确认人**：决策者（用户）

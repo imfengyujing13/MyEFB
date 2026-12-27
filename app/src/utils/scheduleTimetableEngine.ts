@@ -168,6 +168,7 @@ export interface ScheduledFlightSlot {
   farCity?: string;
   isFifthFreedom?: boolean;
   nextChainSlotId?: string;
+  isRecoveryFerry?: boolean; // Outstation positioning recovery ferry (never duplicates commercial timetable/picker)
 }
 
 export interface AircraftUpcomingFlight {
@@ -416,6 +417,22 @@ export function roundUpToScheduleStep(utcMs: number, stepMin: 5 | 15 | 30 = 15):
   if (!Number.isFinite(utcMs)) return utcMs;
   const stepMs = Math.max(1, stepMin) * 60_000;
   return Math.ceil(utcMs / stepMs) * stepMs;
+}
+
+/**
+ * Single-Source-of-Truth published return ETD calculator (P19.3.1 / DEC-022).
+ * Shared by buildAirlineTimetable & getUpcomingReturnFlightOptions so every day across
+ * Days 0..7 shares the EXACT same 15-min rounded ETD & stable slotId — zero 15-min twins!
+ */
+function computePublishedReturnEtdMs(
+  outEtdMs: number,
+  tpl: TimetableRouteTemplate,
+  outTurnMin: number
+): number {
+  return roundUpToScheduleStep(
+    outEtdMs + (tpl.eteMinutes + outTurnMin) * 60_000,
+    15
+  );
 }
 
 /**
@@ -1989,6 +2006,7 @@ export function buildAirlineTimetable(
           cruiseFl: pickCruiseFl(eteMin, isCargoAircraftType(ac.type), false, recSlotId),
           crewLabel: pickAiCrewLabel(airlineIcao, recSlotId),
           status: recStatus,
+          isRecoveryFerry: true,
         };
         recoveryLegsByReg[regUpper] = [recSlot];
       }
@@ -2068,16 +2086,9 @@ export function buildAirlineTimetable(
               actualRefDirection: actualInRef ? 'OPPOSITE' : undefined,
             });
         const outEtaMs = outEtdMs + outDurMin * 60_000;
-        // Anchor published return ETD to deterministic scheduled outbound ETE + turn on 15-min marks
-        // so return slotIds remain 100% stable even after actual-flight duration calibration!
-        const scheduledInEtdMs = roundUpToScheduleStep(
-          outEtdMs + (tpl.eteMinutes + outTurnMin) * 60_000,
-          15
-        );
-        const inEtdMs = Math.max(
-          scheduledInEtdMs,
-          roundUpToScheduleStep(outEtaMs + 60 * 60_000, 15)
-        );
+        // Single-source published return ETD (P19.3.1 / DEC-022): strictly in-place 15-min rounded
+        // from scheduled outbound ETE + turn, NEVER drifted by actual-flight calibration or lock state!
+        const inEtdMs = computePublishedReturnEtdMs(outEtdMs, tpl, outTurnMin);
         const inSlotId = makeTimetableSlotId(
           airlineIcao,
           tplDest,
@@ -2128,14 +2139,25 @@ export function buildAirlineTimetable(
   const slots: ScheduledFlightSlot[] = [];
   const slotsById: Record<string, ScheduledFlightSlot> = {};
   const slotsByReg: Record<string, ScheduledFlightSlot[]> = {};
+  const emittedCommercialRouteDayFlight = new Set<string>();
+  const registerCommercialSlot = (slot: ScheduledFlightSlot): boolean => {
+    const key = `${slot.originIcao.toUpperCase()}::${slot.destIcao.toUpperCase()}::${opDayKey(
+      slot.etdMs,
+      slot.flightNumber
+    )}`;
+    if (emittedCommercialRouteDayFlight.has(key)) return false;
+    emittedCommercialRouteDayFlight.add(key);
+    if (slot.etaMs >= windowStartMs && slot.etdMs <= windowEndMs) {
+      slots.push(slot);
+      slotsById[slot.slotId] = slot;
+    }
+    return true;
+  };
 
-  // Seed recovery legs into slotsByReg (and slots if within window)
+  // Seed recovery ferry legs into slotsByReg ONLY (keeps aircraft continuity without teleporting,
+  // while NEVER polluting commercial timetable.slots or duplicating commercial flight numbers!)
   for (const [regUpper, recList] of Object.entries(recoveryLegsByReg)) {
     for (const rec of recList) {
-      if (rec.etaMs >= windowStartMs && rec.etdMs <= windowEndMs) {
-        slots.push(rec);
-        slotsById[rec.slotId] = rec;
-      }
       slotsByReg[regUpper] = [...(slotsByReg[regUpper] || []), rec];
     }
   }
@@ -2408,18 +2430,10 @@ export function buildAirlineTimetable(
       : null;
 
     const regArr = slotsByReg[regUpper] || [];
-    if (outSlot) {
-      if (outSlot.etaMs >= windowStartMs && outSlot.etdMs <= windowEndMs) {
-        slots.push(outSlot);
-        slotsById[outSlot.slotId] = outSlot;
-      }
+    if (outSlot && registerCommercialSlot(outSlot)) {
       regArr.push(outSlot);
     }
-    if (inSlot) {
-      if (inSlot.etaMs >= windowStartMs && inSlot.etdMs <= windowEndMs) {
-        slots.push(inSlot);
-        slotsById[inSlot.slotId] = inSlot;
-      }
+    if (inSlot && registerCommercialSlot(inSlot)) {
       regArr.push(inSlot);
     }
       slotsByReg[regUpper] = regArr;
@@ -2753,11 +2767,9 @@ export function buildAirlineTimetable(
           };
 
           emittedSlots.push(slotObj);
-          if (slotObj.etaMs >= windowStartMs && slotObj.etdMs <= windowEndMs) {
-            slots.push(slotObj);
-            slotsById[slotObj.slotId] = slotObj;
+          if (registerCommercialSlot(slotObj)) {
+            slotsByReg[legRegUpper] = [...(slotsByReg[legRegUpper] || []), slotObj];
           }
-          slotsByReg[legRegUpper] = [...(slotsByReg[legRegUpper] || []), slotObj];
         }
 
         if (emittedSlots.length >= 2) {
@@ -3374,6 +3386,7 @@ export function resolveOvernightReturnAlignment(params: {
   const allCandidates = params.timetable.slots
     .filter(
       (s) =>
+        !s.isRecoveryFerry &&
         s.originIcao.toUpperCase() === outstation &&
         s.destIcao.toUpperCase() === homeBase &&
         s.etdMs >= outEtaMs + legalMinRestMs &&
@@ -3657,8 +3670,12 @@ export function getUpcomingReturnFlightOptions(
     };
   };
 
+  const hubOffsetMs =
+    airline.timetable?.hubOffsetMs ??
+    getHubUtcOffsetMinutes(dest, afterMs, customAirports) * 60_000;
+
   const results: UpcomingReturnFlightOption[] = [];
-  const seenKeys = new Set<string>();
+  const seenRouteDayFlight = new Set<string>();
 
   const pushOption = (raw: {
     slotId: string;
@@ -3670,11 +3687,25 @@ export function getUpcomingReturnFlightOptions(
     isFromLiveTimetable: boolean;
   }) => {
     if (raw.etdMs < minDepMs || raw.etdMs > maxDepMs) return;
+    // In-place rounding only (P19.3.1 / DEC-022): align this flight's own ETD to official 15-min mark
     const roundedEtdMs = roundUpToScheduleStep(raw.etdMs, 15);
     const fltNorm = normalizeFlightNumber(raw.flightNumber);
-    const dedupeKey = `${fltNorm}::${Math.floor(roundedEtdMs / (30 * 60_000))}`;
-    if (seenKeys.has(dedupeKey)) return;
-    seenKeys.add(dedupeKey);
+    const opDay = getOperatingDayKey(roundedEtdMs, hubOffsetMs);
+    const flightDayKey = `${origin}::${dest}::${opDay}::${fltNorm}`;
+
+    // Hard Invariant 1: Max 1 flight per (originIcao, destIcao, operatingDayKey, flightNumber)
+    if (seenRouteDayFlight.has(flightDayKey)) return;
+    // Hard Invariant 2: Minimum 6-hour separation for the exact same flight number (blocks midnight-edge twins!)
+    if (
+      results.some(
+        (existing) =>
+          existing.flightNumber === fltNorm &&
+          Math.abs(existing.etdMs - roundedEtdMs) < 6 * 3600_000
+      )
+    ) {
+      return;
+    }
+    seenRouteDayFlight.add(flightDayKey);
 
     const turnMin = Math.max(90, Math.round((roundedEtdMs - afterMs) / 60_000));
     const isSameDayQuickTurn = turnMin <= 240;
@@ -3723,10 +3754,11 @@ export function getUpcomingReturnFlightOptions(
     });
   };
 
-  // 2. Harvest live slots from existing timetable snapshot first (covers first ~72h with exact assigned tails!)
+  // 2. Harvest live commercial slots from existing timetable snapshot first (skip recovery ferries!)
   if (airline.timetable?.slots?.length) {
     for (const s of airline.timetable.slots) {
       if (
+        !s.isRecoveryFerry &&
         s.originIcao.toUpperCase() === origin &&
         s.destIcao.toUpperCase() === dest &&
         s.isCargo === wantCargo &&
@@ -3746,7 +3778,7 @@ export function getUpcomingReturnFlightOptions(
     }
   }
 
-  // 3. Project full 7-day fixed schedule from route pool templates (so days 3..7 are always populated!)
+  // 3. Project full 7-day fixed schedule from route pool templates using the EXACT same published ETD formula
   const pool = buildTimetableRoutePool(airline.routes, airlineFleet, profile, customAirports);
   const matchingTemplates = pool.filter(
     (tpl) =>
@@ -3755,8 +3787,6 @@ export function getUpcomingReturnFlightOptions(
         (tpl.hubIcao.toUpperCase() === origin && tpl.destIcao.toUpperCase() === dest))
   );
 
-  const hubOffsetMin = getHubUtcOffsetMinutes(dest, afterMs, customAirports);
-  const hubOffsetMs = hubOffsetMin * 60_000;
   const localAfterMs = afterMs + hubOffsetMs;
   const localStartDayMs = Math.floor(localAfterMs / 86_400_000) * 86_400_000;
 
@@ -3764,26 +3794,21 @@ export function getUpcomingReturnFlightOptions(
     for (const tpl of matchingTemplates) {
       const isReverseOfTemplate = tpl.hubIcao.toUpperCase() === dest;
       const { outTurnMin } = getTurnaroundMinutesForTemplate(tpl);
-      const outEst = estimateFlightMinutes(tpl.hubIcao, tpl.destIcao, tpl.distanceNm, {
-        customAirports,
-      });
 
       for (let d = -1; d <= horizonDays + 1; d += 1) {
         const localDayStart = localStartDayMs + d * 86_400_000;
         const dow = new Date(localDayStart).getUTCDay();
-        // Always project daily for 7-day picker if route runs < 7x/wk only on its scheduled days,
-        // EXCEPT if the user specifically landed on a route that operates 1-3x/wk, show its scheduled days cleanly
         if (tpl.activeDaysMask.length > 0 && !tpl.activeDaysMask.includes(dow) && tpl.weeklyFrequency >= 4) {
           continue;
         }
         tpl.waveHoursLocal.forEach((waveHr, waveIdx) => {
           const outDepMs = roundUpToScheduleStep(
             localDayStart + Math.round(waveHr * 3600_000) - hubOffsetMs,
-            5
+            15
           );
           const retDepMs = isReverseOfTemplate
-            ? roundUpToScheduleStep(outDepMs + (outEst + outTurnMin) * 60_000, 15)
-            : roundUpToScheduleStep(outDepMs, 15);
+            ? computePublishedReturnEtdMs(outDepMs, tpl, outTurnMin)
+            : outDepMs;
           const wp = tpl.wavePairs?.[waveIdx];
           const fltNo = isReverseOfTemplate
             ? wp?.inbound ||

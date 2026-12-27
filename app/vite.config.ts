@@ -19,7 +19,7 @@ async function resolveGitShortSha(): Promise<string> {
   }
 }
 
-const APP_VERSION = 'v19.3';
+const APP_VERSION = 'v19.3.1';
 
 function injectSwBuildVersionPlugin(gitSha: string): Plugin {
   return {

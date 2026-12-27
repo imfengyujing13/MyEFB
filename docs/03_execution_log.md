@@ -4,6 +4,32 @@
 
 ---
 
+## [P19.3.1 全外站同运营日同航班号严格唯一、单一公式就地取整与自定义时刻默认折叠热修 (`v19.3.1`)] 2026-12-27 23:44 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **根因诊断与完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P19_3_1_dedupe_return_schedule_and_single_daily_fix.md`，在 `docs/04_review_and_decisions.md` 追加 `DEC-022`。
+  2. **彻底定位并根治 `HECA`（及全外站）两类重复班次根因（`scheduleTimetableEngine.ts`）**：
+     - **根因 A（`26 DEC 14:30Z` 幽灵班）**：`buildAirlineTimetable` 为释放的外站尾号（如 `B-LXS`）自动生成的调机回收腿（`recoveryLegsByReg`）复用了商业航班号 `CX758` 并直接注入商业 `timetable.slots`，导致 `getUpcomingReturnFlightOptions` 将调机回收腿当作当日第二班 `CX758` 呈现。**修复**：为回收腿新增 `isRecoveryFerry: true`，仅写入 `slotsByReg` 与 `recoveryLegsByReg` 维护单机连续性（绝不瞬移），彻底隔离出商业 `timetable.slots`、`resolveOvernightReturnAlignment` 与 `getUpcomingReturnFlightOptions`。
+     - **根因 B（`27 DEC 06:45Z` vs `07:00Z` 15 分钟双胞胎）**：主时刻表此前使用 `tpl.eteMinutes` + `Math.max(..., outEtaMs + 60m)` 计算回程 ETD，而 `getUpcomingReturnFlightOptions` Step 3 使用含风偏的 `estimateFlightMinutes` 推演回程 ETD，两者差 15–45 分钟跨过 30 分钟去重桶边界，致使每日 1 班航线同时输出 `live=true` 与 `live=false` 两个孪生班次。**修复**：抽离单一共享公式 `computePublishedReturnEtdMs(outEtdMs, tpl, outTurnMin)` 供 `buildAirlineTimetable` 与 `getUpcomingReturnFlightOptions` 统一调用，实现严格的**就地 15 分钟对齐**与 **100% 稳定 `slotId`**；并在主时刻表与 `getUpcomingReturnFlightOptions` 均强制执行两条硬不变量：① `(originIcao, destIcao, operatingDayKey, flightNumber)` 严格唯一（最多 1 班）；② 同一航班号两班最小间隔 `>= 6h`。
+  3. **核验 `自定义时刻` 默认折叠态与升级 `v19.3.1`**：
+     - 确认 `DispatchView.tsx` 中 `showCustomTurnaround` 初始为 `false`（默认收起），并补充 `task.id` 切换时自动收起；确认 `+15m / +30m` 仅就地微调当前返程任务 ETD，绝不向 7 天班期列表新增卡片。
+     - `vite.config.ts`、`App.tsx` 与 `AirlineHubModal.tsx` 升级至 **`v19.3.1`**。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：`HECA` 过站卡严格呈现每日 1 班（共 8 张统一 `07:45Z` 班期卡），无重复双胞胎占位，切换锁定后 `slotId` 100% 稳定。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：`自定义时刻` 默认折叠不占 390px 视口；多班干线（`YSSY`/`EGLL`/`RJTT`/`RCTP`）保持前 4 胶囊 + 折叠展开完整 7 天。
+  - ✅ #8–#16 Sim Clock 一致、无断词单语、SSOT、24h、零冲突航班号与专业微文案：2,329 个商业槽位 + 217 个外站 0 同日重号、0 `<6h` 孪生、0 改动用户 `routes`、0 可见 `AIRAC`、0 `<select>` 压图。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_3_1_dedupe_return_schedule_and_single_daily_fix.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/scheduleTimetableEngine.ts`, `app/src/components/DispatchView.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19_3_1.mjs` 3 项硬断言全部通过：`HECA` 实机场景严格返回 **8 张卡（每日 1 班统一 `07:45Z`）**，0 幽灵 `14:30Z`、0 孪生、锁定后 `slotId` 100% 稳定；全量扫描 **2,329 个主时刻表商业槽位 + 217 个外站**（核心 + 客/货背景 + 140 条个人航线）实现 **0 同日重号、0 `<6h` 孪生**，且多班干线完好保留（`YSSY=22/3号`、`EGLL=29/4号`、`RJTT=29/4号`、`RCTP=36/5号`）；`showCustomTurnaround` 默认折叠且 `dist/sw.js` 含 `v19.3.1`。
+  - 全部 10 套既有回归（`verify_p19_3` 至 `verify_p16`）100% 通过（`verify_p19_3` 中 `HECA` 自动收敛为 `8` 班）；`npm --prefix app run build` 零报错通过（1.36s）；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新确认 `v19.3.1 · <sha>` 后即可在 `HECA` 过站页看到干净的每日 1 班 7 天返程班期卡。
+
+---
+
 ## [P19.3 过站未来 7 天返程班期选择器、官方时刻取整与风偏实飞校准、个人航线全量并网 AI 托管与三项历史缺陷清零 (`v19.3`)] 2026-12-27 23:32 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：
