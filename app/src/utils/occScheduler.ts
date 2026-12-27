@@ -46,6 +46,7 @@ import {
   AirlineTimetableSnapshot,
   OvernightReturnOption,
   resolveOvernightReturnAlignment,
+  roundUpToScheduleStep,
   ScheduledChainInstance,
   ScheduledFlightSlot,
 } from './scheduleTimetableEngine';
@@ -1534,8 +1535,8 @@ export function generateCorridorGuidance(
     };
   }
   return {
-    zh: '跨洋干线走廊 · 推荐由 SimBrief 按当前 AIRAC 与高空风自动计算最优航路',
-    en: 'Long-haul corridor · Let SimBrief compute current-AIRAC wind-optimal route',
+    zh: '跨洋干线走廊 · 推荐由 SimBrief 按实时高空风自动计算最优航路',
+    en: 'Long-haul corridor · Let SimBrief compute wind-optimal route',
   };
 }
 
@@ -1725,12 +1726,35 @@ export function computeFtlSummary(
     if (d.inbound?.aircraftReg) activeRegs.add(d.inbound.aircraftReg.toUpperCase());
   }
 
-  const strandedAircraft = fleet.filter(
-    (ac) =>
-      ac.currentLocation &&
-      ac.currentLocation.toUpperCase() !== homeBase &&
-      !activeRegs.has(ac.registration.toUpperCase())
-  );
+  // P19.3 Ghost Stranded Alert Fix:
+  // 1) When Living Fleet AI is enabled, released outstation aircraft are automatically rotated by AI — never flag as stranded!
+  // 2) Even in static mode, if the pilot is already at another outstation OR a newer flight on another tail has occurred
+  //    (e.g. overnight tail swap B-LRC -> B-LQA returning to VHHH), suppress misleading stranded banners.
+  const livingEnabled = profile.livingFleetEnabled !== false;
+  const pilotLoc = getPilotLocationState(dispatches, logs, homeBase, nowMs);
+  const latestAnyLogMs = logs.reduce((maxMs, l) => {
+    const t = Date.parse(l.ataUtc || l.atdUtc || '');
+    return Number.isFinite(t) && t <= nowMs && t > maxMs ? t : maxMs;
+  }, 0);
+
+  const strandedAircraft =
+    livingEnabled || pilotLoc.isAtOutstation
+      ? []
+      : fleet.filter((ac) => {
+          const loc = (ac.currentLocation || '').toUpperCase();
+          if (!loc || loc === homeBase) return false;
+          const regUpper = ac.registration.toUpperCase();
+          if (activeRegs.has(regUpper)) return false;
+          const latestRegLogMs = logs.reduce((maxMs, l) => {
+            if (l.aircraftReg.toUpperCase() !== regUpper) return maxMs;
+            const t = Date.parse(l.ataUtc || l.atdUtc || '');
+            return Number.isFinite(t) && t <= nowMs && t > maxMs ? t : maxMs;
+          }, 0);
+          if (latestRegLogMs > 0 && latestAnyLogMs > latestRegLogMs) {
+            return false;
+          }
+          return true;
+        });
 
   return {
     nowIso,
@@ -2082,13 +2106,25 @@ function computeScheduleWithCurfewCheck(
       : 27 * 60
     : 105;
 
-  let inboundEtdUtc = addMinutesUtc(outboundEtaUtc, turnaroundMinutes);
+  const rawInEtdMs = new Date(outboundEtaUtc).getTime() + turnaroundMinutes * 60_000;
+  let inboundEtdUtc = new Date(roundUpToScheduleStep(rawInEtdMs, 15)).toISOString();
+  turnaroundMinutes = Math.max(
+    45,
+    Math.round((new Date(inboundEtdUtc).getTime() - new Date(outboundEtaUtc).getTime()) / 60_000)
+  );
   if (hasNightRestriction) {
     const depHour = getLocalHour24(inboundEtdUtc, destIcao, customAirports);
     if (depHour >= 22 || depHour < 6) {
       const hoursToAdd = depHour >= 22 ? 24 - depHour + 6.5 : 6.5 - depHour;
-      turnaroundMinutes += Math.round(hoursToAdd * 60);
-      inboundEtdUtc = addMinutesUtc(outboundEtaUtc, turnaroundMinutes);
+      const adjustedMs = roundUpToScheduleStep(
+        new Date(inboundEtdUtc).getTime() + Math.round(hoursToAdd * 60) * 60_000,
+        15
+      );
+      inboundEtdUtc = new Date(adjustedMs).toISOString();
+      turnaroundMinutes = Math.max(
+        45,
+        Math.round((adjustedMs - new Date(outboundEtaUtc).getTime()) / 60_000)
+      );
       curfewAdjusted = true;
     }
   }
@@ -2110,6 +2146,60 @@ function computeScheduleWithCurfewCheck(
     fdpMinutes,
     curfewAdjusted,
   };
+}
+
+/**
+ * P19.3 Archived One-Way Return Button Guard:
+ * Only show "Schedule Return Leg" on an archived ONE_WAY_OUT task when BOTH hold:
+ * 1) Neither Logbook nor active tasks contain any subsequent departure from that outstation after outbound ATA;
+ * 2) getPilotLocationState confirms the pilot is STILL currently positioned at that outstation.
+ */
+export function shouldShowScheduleReturnLeg(
+  task: DispatchTask,
+  allTasks: DispatchTask[],
+  logs: FlightLogEntry[],
+  profile: PilotProfile,
+  simNowMs?: number
+): boolean {
+  if (task.status !== 'COMPLETED' || task.tripType !== 'ONE_WAY_OUT' || !task.outbound) {
+    return false;
+  }
+  const homeBase = (profile.homeBase || 'VHHH').trim().toUpperCase();
+  const outstation = (task.outbound.arrIcao || '').trim().toUpperCase();
+  if (!outstation || outstation === homeBase) return false;
+
+  const outAtaMs = Date.parse(
+    task.outbound.ataUtc || task.outbound.etaUtc || task.updatedAtUtc || task.createdAtUtc
+  );
+  const thresholdMs = Number.isFinite(outAtaMs) ? outAtaMs - 5 * 60_000 : 0;
+
+  // Check Logbook for any subsequent departure from this outstation
+  const hasLaterLogDeparture = logs.some((l) => {
+    if ((l.depIcao || '').trim().toUpperCase() !== outstation) return false;
+    const depMs = Date.parse(l.atdUtc || l.ataUtc || l.createdAtUtc || '');
+    return Number.isFinite(depMs) && depMs >= thresholdMs;
+  });
+  if (hasLaterLogDeparture) return false;
+
+  // Check active/non-completed tasks for any departure from this outstation
+  const hasLaterActiveDeparture = allTasks.some((t) => {
+    if (t.id === task.id || t.status === 'COMPLETED') return false;
+    if (t.missionPattern === 'MULTI_LEG' && t.legs?.length) {
+      return t.legs.some((leg) => (leg.originIcao || '').trim().toUpperCase() === outstation);
+    }
+    const outDep = (t.outbound?.depIcao || '').trim().toUpperCase();
+    const inDep = (t.inbound?.depIcao || '').trim().toUpperCase();
+    return outDep === outstation || inDep === outstation;
+  });
+  if (hasLaterActiveDeparture) return false;
+
+  // Confirm pilot's current SSOT location is STILL at this outstation
+  const nowMs =
+    typeof simNowMs === 'number' && Number.isFinite(simNowMs)
+      ? simNowMs
+      : getActiveClockDate(profile).getTime();
+  const pilotLoc = getPilotLocationState(allTasks, logs, homeBase, nowMs);
+  return pilotLoc.isAtOutstation && pilotLoc.currentOrProjectedIcao === outstation;
 }
 
 export function resolveDutyRoles(

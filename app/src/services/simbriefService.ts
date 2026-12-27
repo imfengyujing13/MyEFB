@@ -222,7 +222,7 @@ export interface SimbriefDispatchUrlParams {
   extraFuelMin?: number;
   extraFuelLabel?: string;
   etdUtc?: string;
-  /** Omitted by default so SimBrief computes current-AIRAC wind-optimal route; passed only when user opts in */
+  /** Omitted by default so SimBrief computes wind-optimal route; passed only when user opts in */
   routeString?: string;
 }
 

@@ -53,7 +53,9 @@ import {
   CompanyNetworkEntry,
   getOccupiedAircraftRegForTask,
   resolveOvernightReturnAlignment,
+  roundUpToScheduleStep,
   ScheduledFlightSlot,
+  UpcomingReturnFlightOption,
 } from './utils/scheduleTimetableEngine';
 import {
   ensureRouteUnlockedOnLanding,
@@ -1087,15 +1089,18 @@ export const App: React.FC = () => {
             outboundAircraftType: legType,
             eteMinutes: estMin,
             fleet: nextFleet,
+            outboundActualMin: duration,
+            customAirports,
           })
         : null;
 
+    const rawNextInboundEtdMs = overnightSwap
+      ? Date.parse(overnightSwap.inboundEtdUtc)
+      : roundUpToScheduleStep(Date.parse(ataIso) + target.turnaroundMinutes * 60_000, 15);
+    const nextInboundEtd = new Date(rawNextInboundEtdMs).toISOString();
     const effectiveTurnaroundMin = overnightSwap
       ? overnightSwap.turnaroundMinutes
-      : target.turnaroundMinutes;
-    const nextInboundEtd = overnightSwap
-      ? overnightSwap.inboundEtdUtc
-      : addMinutesUtc(ataIso, effectiveTurnaroundMin);
+      : Math.max(45, Math.round((rawNextInboundEtdMs - Date.parse(ataIso)) / 60_000));
     const nextInboundEta = overnightSwap
       ? overnightSwap.inboundEtaUtc
       : addMinutesUtc(nextInboundEtd, estMin);
@@ -1258,12 +1263,19 @@ export const App: React.FC = () => {
       const matchedRoute = routes.find((r) => r.id === t.routeId);
       const estMin = matchedRoute?.estMinutes || 360;
       const baseAta = t.outbound?.ataUtc || new Date().toISOString();
-      const recomputedEtd = addMinutesUtc(baseAta, turnaroundMinutes);
+      const roundedEtdMs = roundUpToScheduleStep(
+        Date.parse(baseAta) + turnaroundMinutes * 60_000,
+        15
+      );
+      const recomputedEtd = new Date(roundedEtdMs).toISOString();
       const recomputedEta = addMinutesUtc(recomputedEtd, estMin);
 
       return {
         ...t,
-        turnaroundMinutes,
+        turnaroundMinutes: Math.max(
+          45,
+          Math.round((roundedEtdMs - Date.parse(baseAta)) / 60_000)
+        ),
         inboundCrewRole: inboundCrewRole || t.inbound?.crewRole || t.inboundCrewRole,
         updatedAtUtc: new Date().toISOString(),
         inbound: t.inbound
@@ -1282,6 +1294,64 @@ export const App: React.FC = () => {
       };
     });
     updateDispatches(next);
+  };
+
+  /**
+   * P19.3 Atomic 7-Day Return Schedule Switcher:
+   * Releases previous scheduledInboundSlotId back to AI, locks newly selected slotId,
+   * and atomically updates inbound flightNo, aircraftReg/Type, ETD/ETA, turnaroundMinutes,
+   * crewRole & inboundLoadsheet (propagating immediately to Hero, Map, SimBrief URL & Supabase).
+   */
+  const handleSelectReturnFlight = (
+    taskId: string,
+    option: UpcomingReturnFlightOption,
+    crewRole: CrewRole
+  ) => {
+    const next = dispatches.map((t) => {
+      if (t.id !== taskId || !t.inbound) return t;
+      const matchedAc = fleet.find(
+        (a) => a.registration.toUpperCase() === option.aircraftReg.toUpperCase()
+      );
+      const nextType =
+        matchedAc?.type || option.aircraftType || t.inbound.aircraftType || t.aircraftType || 'A359';
+      const nextLoadsheet =
+        nextType !== t.inbound.aircraftType || !t.inboundLoadsheet
+          ? {
+              ...computeLoadsheetForMission(
+                nextType,
+                option.durationMin,
+                '日常客运刚需',
+                `ret-pick-${option.slotId}-${nextType}`
+              ),
+              corridorHint: t.inboundLoadsheet?.corridorHint,
+            }
+          : t.inboundLoadsheet;
+
+      return {
+        ...t,
+        turnaroundMinutes: option.turnaroundMinutes,
+        inboundCrewRole: crewRole,
+        scheduledInboundSlotId: option.slotId,
+        inboundLoadsheet: nextLoadsheet,
+        updatedAtUtc: new Date().toISOString(),
+        inbound: {
+          ...t.inbound,
+          flightNo: option.flightNumber,
+          aircraftReg: matchedAc?.registration || option.aircraftReg,
+          aircraftType: nextType,
+          etdUtc: option.etdUtc,
+          etaUtc: option.etaUtc,
+          crewRole,
+        },
+      };
+    });
+    updateDispatches(next);
+    showToast(
+      locale === 'zh-CN'
+        ? `已切换返程 ${option.flightNumber} · ${option.aircraftReg} (${option.dayOffsetLabelZh})`
+        : `Return updated: ${option.flightNumber} · ${option.aircraftReg}`,
+      'info'
+    );
   };
 
   const handleDepartInbound = (
@@ -1700,6 +1770,7 @@ export const App: React.FC = () => {
             dispatches={dispatches}
             logs={logs}
             routes={routes}
+            timetable={livingFleetOverview.timetable}
             customAirports={customAirports}
             onOpenNewDispatch={() => {
               const pilotLoc = getPilotLocationState(
@@ -1759,6 +1830,7 @@ export const App: React.FC = () => {
             onLandOutbound={handleLandOutbound}
             onUpdateActiveLeg={handleUpdateActiveLeg}
             onUpdateTurnaround={handleUpdateTurnaround}
+            onSelectReturnFlight={handleSelectReturnFlight}
             onDepartInbound={handleDepartInbound}
             onLandInbound={handleLandInbound}
             onRevertStep={handleRevertStep}
@@ -1966,7 +2038,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.2'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.3'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -1976,7 +2048,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.2'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.3'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 

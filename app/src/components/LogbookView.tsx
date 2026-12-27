@@ -31,6 +31,7 @@ import {
   RouteTag,
 } from '../types/efb';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
+import { sanitizeLegacyAiracText } from '../utils/flightOpsUtils';
 import {
   getLogArchivedTimeMs,
   getLogSimFlightTimeMs,
@@ -139,7 +140,7 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
     setEditRouteTag(log.routeTag || '标准航路');
     setEditAltnIcao(log.altnIcao || '');
     setEditAirac(log.airacCycle || DEFAULT_AIRAC_CYCLE);
-    setEditRemarks(log.remarks || '');
+    setEditRemarks(sanitizeLegacyAiracText(log.remarks));
   };
 
   const handleSaveEdit = (e: React.FormEvent) => {
@@ -1038,10 +1039,10 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                       />
                     </div>
 
-                    {log.remarks && (
+                    {sanitizeLegacyAiracText(log.remarks) && (
                       <div className="text-xs text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-lg px-3 py-2">
                         <span className="text-slate-500 mr-1.5">{t.logbook.remarksLabel}:</span>
-                        {log.remarks}
+                        {sanitizeLegacyAiracText(log.remarks)}
                       </div>
                     )}
 

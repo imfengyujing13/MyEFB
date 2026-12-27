@@ -7,6 +7,7 @@ const EARTH_RADIUS_NM = 3440.065;
 export type CorridorId =
   | 'CENTRAL_ASIA_BYPASS'
   | 'NORTH_PACIFIC_BYPASS'
+  | 'SOUTH_ASIA_MENA_CORRIDOR'
   | 'GREAT_CIRCLE';
 
 export interface CorridorResult {
@@ -74,6 +75,12 @@ function isEurope([lon, lat]: [number, number]): boolean {
   // Exclude European Russia
   if (lon >= 28 && lat >= 44) return false;
   return true;
+}
+
+function isMiddleEastOrNorthAfrica([lon, lat]: [number, number]): boolean {
+  if (isEurope([lon, lat])) return false;
+  // Covers Gulf (OMDB/OTHH/OERK), Levant, Egypt (HECA), North Africa (GMMN)
+  return lon >= -10 && lon <= 58 && lat >= 12 && lat <= 35.5;
 }
 
 function isHawaii([lon, lat]: [number, number]): boolean {
@@ -206,6 +213,25 @@ function buildAsiaNorthAmericaAnchors(
   return anchors;
 }
 
+function buildAsiaMenaAnchors(
+  asiaCoord: [number, number],
+  menaCoord: [number, number]
+): [number, number][] {
+  const anchors: [number, number][] = [asiaCoord];
+  const [mLon] = menaCoord;
+
+  // Route south of Tibetan Plateau / Himalayas -> Central India -> Arabian Sea -> Gulf/Red Sea corridor
+  anchors.push([96.5, 20.8]); // Myanmar / Bay of Bengal north
+  anchors.push([76.5, 20.2]); // Central India corridor
+  anchors.push([57.0, 22.8]); // Gulf of Oman / Arabian Sea gate
+  if (mLon < 42) {
+    // Egypt (HECA) / North Africa (GMMN): continue across Saudi / Red Sea corridor
+    anchors.push([39.5, 24.5]);
+  }
+  anchors.push(menaCoord);
+  return anchors;
+}
+
 /**
  * Core coordinate-level corridor builder (bidirectional, deterministic, antimeridian-safe).
  */
@@ -232,6 +258,8 @@ export function buildCorridorFromCoords(
     const destEur = isEurope(destCoord);
     const origNa = isNorthAmerica(originCoord);
     const destNa = isNorthAmerica(destCoord);
+    const origMena = isMiddleEastOrNorthAfrica(originCoord);
+    const destMena = isMiddleEastOrNorthAfrica(destCoord);
 
     if (origAsia && destEur) {
       anchors = buildAsiaEuropeAnchors(originCoord, destCoord);
@@ -253,6 +281,16 @@ export function buildCorridorFromCoords(
       corridorId = 'NORTH_PACIFIC_BYPASS';
       corridorLabelZh = '北太平洋绕飞走廊';
       corridorLabelEn = 'North Pacific Bypass';
+    } else if (directDistanceNm >= 2800 && origAsia && destMena) {
+      anchors = buildAsiaMenaAnchors(originCoord, destCoord);
+      corridorId = 'SOUTH_ASIA_MENA_CORRIDOR';
+      corridorLabelZh = '西亚南缘走廊';
+      corridorLabelEn = 'South Asia / MENA Corridor';
+    } else if (directDistanceNm >= 2800 && origMena && destAsia) {
+      anchors = buildAsiaMenaAnchors(destCoord, originCoord).reverse();
+      corridorId = 'SOUTH_ASIA_MENA_CORRIDOR';
+      corridorLabelZh = '西亚南缘走廊';
+      corridorLabelEn = 'South Asia / MENA Corridor';
     }
   }
 

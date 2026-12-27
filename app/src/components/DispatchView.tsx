@@ -51,10 +51,21 @@ import {
   computeTopOfDescentUtc,
   formatUtcHhMmZ,
   isPolarRoute,
+  sanitizeLegacyAiracText,
 } from '../utils/flightOpsUtils';
 import { buildSimbriefDispatchUrl } from '../services/simbriefService';
 import { isMultiLegTask } from '../utils/multiLegOps';
-import { computeFtlSummary, computeLoadsheetForMission } from '../utils/occScheduler';
+import {
+  computeFtlSummary,
+  computeLoadsheetForMission,
+  shouldShowScheduleReturnLeg,
+} from '../utils/occScheduler';
+import {
+  AirlineTimetableSnapshot,
+  getUpcomingReturnFlightOptions,
+  roundUpToScheduleStep,
+  UpcomingReturnFlightOption,
+} from '../utils/scheduleTimetableEngine';
 import {
   addMinutesUtc,
   diffMinutesUtc,
@@ -79,6 +90,7 @@ interface DispatchViewProps {
   dispatches: DispatchTask[];
   logs: FlightLogEntry[];
   routes: RoutePair[];
+  timetable?: AirlineTimetableSnapshot;
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
   onOpenOccModal: () => void;
@@ -124,6 +136,11 @@ interface DispatchViewProps {
     inboundAircraftReg?: string,
     inboundCrewRole?: CrewRole
   ) => void;
+  onSelectReturnFlight?: (
+    taskId: string,
+    option: UpcomingReturnFlightOption,
+    crewRole: CrewRole
+  ) => void;
   onDepartInbound: (
     taskId: string,
     atdIso: string,
@@ -146,14 +163,6 @@ interface DispatchViewProps {
   onTerminateAtOutstation: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
 }
-
-const TURNAROUND_QUICK_CHIPS = [
-  { label: '90m', minutes: 90 },
-  { label: '2.5h', minutes: 150 },
-  { label: '3h', minutes: 180 },
-  { label: '16h', minutes: 960 },
-  { label: '次日班期', minutes: 1620 },
-];
 
 const ETA_NUDGE_OPTIONS = [-15, -5, 5, 15];
 
@@ -227,6 +236,9 @@ const AirportLocalInline: React.FC<{
 
 interface TaskCardProps {
   task: DispatchTask;
+  allTasks: DispatchTask[];
+  logs: FlightLogEntry[];
+  timetable?: AirlineTimetableSnapshot;
   isHero: boolean;
   profile: PilotProfile;
   fleet: Aircraft[];
@@ -239,6 +251,7 @@ interface TaskCardProps {
   onLandOutbound: DispatchViewProps['onLandOutbound'];
   onUpdateActiveLeg: DispatchViewProps['onUpdateActiveLeg'];
   onUpdateTurnaround: DispatchViewProps['onUpdateTurnaround'];
+  onSelectReturnFlight?: DispatchViewProps['onSelectReturnFlight'];
   onDepartInbound: DispatchViewProps['onDepartInbound'];
   onLandInbound: DispatchViewProps['onLandInbound'];
   onRevertStep: DispatchViewProps['onRevertStep'];
@@ -248,6 +261,9 @@ interface TaskCardProps {
 
 const DispatchTaskCard: React.FC<TaskCardProps> = ({
   task,
+  allTasks,
+  logs,
+  timetable,
   isHero,
   profile,
   fleet,
@@ -260,6 +276,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   onLandOutbound,
   onUpdateActiveLeg,
   onUpdateTurnaround,
+  onSelectReturnFlight,
   onDepartInbound,
   onLandInbound,
   onRevertStep,
@@ -344,8 +361,18 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
           addMinutesUtc(task.outbound?.atdUtc || getActiveClockIso(profile), estMinutes)
       );
     }
-    if (task.status === 'TURNAROUND' && task.outbound?.ataUtc) {
-      return isoToUtcInput(addMinutesUtc(task.outbound.ataUtc, task.turnaroundMinutes));
+    if (task.status === 'TURNAROUND') {
+      const targetEtd =
+        task.inbound?.etdUtc ||
+        (task.outbound?.ataUtc
+          ? new Date(
+              roundUpToScheduleStep(
+                Date.parse(task.outbound.ataUtc) + task.turnaroundMinutes * 60_000,
+                15
+              )
+            ).toISOString()
+          : getActiveClockIso(profile));
+      return isoToUtcInput(targetEtd);
     }
     if (task.status === 'INBOUND') {
       return isoToUtcInput(
@@ -359,7 +386,12 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [legFlightNo, setLegFlightNo] = useState<string>(activeLeg?.flightNo || '');
   const [routeStr, setRouteStr] = useState<string>(activeLeg?.routeString || '');
   const [airac, setAirac] = useState<string>(activeLeg?.airacCycle || '2612');
-  const [remarks, setRemarks] = useState<string>(activeLeg?.remarks || '');
+  const [remarks, setRemarks] = useState<string>(sanitizeLegacyAiracText(activeLeg?.remarks));
+  const [showAllReturnSlots, setShowAllReturnSlots] = useState<boolean>(false);
+  const [showCustomTurnaround, setShowCustomTurnaround] = useState<boolean>(false);
+  const [customTurnEtdInput, setCustomTurnEtdInput] = useState<string>(() =>
+    isoToUtcInput(task.inbound?.etdUtc || getActiveClockIso(profile))
+  );
   const [legAircraftReg, setLegAircraftReg] = useState<string>(
     activeLeg?.aircraftReg || task.aircraftReg
   );
@@ -395,7 +427,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setLegFlightNo(leg?.flightNo || '');
     setRouteStr(leg?.routeString || '');
     setAirac(leg?.airacCycle || '2612');
-    setRemarks(leg?.remarks || '');
+    setRemarks(sanitizeLegacyAiracText(leg?.remarks));
     setLegAircraftReg(leg?.aircraftReg || task.aircraftReg);
     setCrewRole(
       leg?.crewRole ||
@@ -437,9 +469,11 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setEditingRoute(false);
     setShowPriorOutbound(false);
     setShowOfpBriefing(false);
+    setShowAllReturnSlots(false);
+    setShowCustomTurnaround(false);
   }, [task.status]);
 
-  // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround ETD unless user manually edited ATA
+  // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround official ETD unless user manually edited ATA
   React.useEffect(() => {
     if (task.status === 'OUTBOUND') {
       if (!ataUserEdited) {
@@ -448,10 +482,22 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
           (task.outbound?.atdUtc ? addMinutesUtc(task.outbound.atdUtc, estMinutes) : undefined);
         if (targetEta) setTimeInputUtc(isoToUtcInput(targetEta));
       }
-    } else if (task.status === 'TURNAROUND' && task.outbound?.ataUtc) {
-      setTimeInputUtc(
-        isoToUtcInput(addMinutesUtc(task.outbound.ataUtc, task.turnaroundMinutes))
-      );
+    } else if (task.status === 'TURNAROUND') {
+      const targetEtd =
+        task.inbound?.etdUtc ||
+        (task.outbound?.ataUtc
+          ? new Date(
+              roundUpToScheduleStep(
+                Date.parse(task.outbound.ataUtc) + task.turnaroundMinutes * 60_000,
+                15
+              )
+            ).toISOString()
+          : undefined);
+      if (targetEtd) {
+        const fmt = isoToUtcInput(targetEtd);
+        setTimeInputUtc(fmt);
+        setCustomTurnEtdInput(fmt);
+      }
     } else if (task.status === 'INBOUND') {
       if (!ataUserEdited) {
         const targetEta =
@@ -661,16 +707,85 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const lockedOutboundAta = isMultiLeg ? prevMultiLeg?.ataUtc : task.outbound?.ataUtc;
   const computedInboundEtd = isMultiLeg
     ? activeLeg?.etdUtc ||
-      (lockedOutboundAta ? addMinutesUtc(lockedOutboundAta, task.turnaroundMinutes) : undefined)
-    : lockedOutboundAta
-    ? addMinutesUtc(lockedOutboundAta, task.turnaroundMinutes)
-    : task.inbound?.etdUtc;
+      (lockedOutboundAta
+        ? new Date(
+            roundUpToScheduleStep(
+              Date.parse(lockedOutboundAta) + task.turnaroundMinutes * 60_000,
+              15
+            )
+          ).toISOString()
+        : undefined)
+    : task.inbound?.etdUtc ||
+      (lockedOutboundAta
+        ? new Date(
+            roundUpToScheduleStep(
+              Date.parse(lockedOutboundAta) + task.turnaroundMinutes * 60_000,
+              15
+            )
+          ).toISOString()
+        : undefined);
   const computedSuggestedBoarding = computedInboundEtd
     ? addMinutesUtc(computedInboundEtd, -45)
     : undefined;
-  const computedInboundEta = computedInboundEtd
-    ? addMinutesUtc(computedInboundEtd, estMinutes)
-    : undefined;
+  const computedInboundEta = isMultiLeg
+    ? activeLeg?.etaUtc || (computedInboundEtd ? addMinutesUtc(computedInboundEtd, estMinutes) : undefined)
+    : task.inbound?.etaUtc ||
+      (computedInboundEtd ? addMinutesUtc(computedInboundEtd, estMinutes) : undefined);
+
+  // On-demand 7-day return schedule options (computed ONLY while in TURNAROUND, zero main-cache cost)
+  const returnFlightOptions = React.useMemo<UpcomingReturnFlightOption[]>(() => {
+    if (task.status !== 'TURNAROUND' || !task.inbound || isMultiLeg) return [];
+    const baseMs = lockedOutboundAta ? Date.parse(lockedOutboundAta) : activeClockMs;
+    const afterMs = Number.isFinite(baseMs) ? baseMs : activeClockMs;
+    return getUpcomingReturnFlightOptions(
+      task.inbound.depIcao,
+      task.inbound.arrIcao,
+      afterMs,
+      7,
+      { profile, fleet, routes, timetable, customAirports },
+      {
+        outboundFlightNo: task.outbound?.flightNo,
+        inboundFlightNo: task.inbound.flightNo,
+        outboundAircraftReg: task.outbound?.aircraftReg || task.aircraftReg,
+        outboundAircraftType: task.outbound?.aircraftType || task.aircraftType,
+        outboundActualMin: task.outbound?.flightMinutes,
+      }
+    );
+  }, [
+    task.status,
+    task.inbound,
+    task.outbound,
+    task.aircraftReg,
+    task.aircraftType,
+    isMultiLeg,
+    lockedOutboundAta,
+    activeClockMs,
+    profile,
+    fleet,
+    routes,
+    timetable,
+    customAirports,
+  ]);
+
+  const matchedReturnOption = React.useMemo(() => {
+    if (returnFlightOptions.length === 0) return undefined;
+    if (task.scheduledInboundSlotId) {
+      const byId = returnFlightOptions.find((o) => o.slotId === task.scheduledInboundSlotId);
+      if (byId) return byId;
+    }
+    if (computedInboundEtd) {
+      const etdMs = Date.parse(computedInboundEtd);
+      if (Number.isFinite(etdMs)) {
+        return returnFlightOptions.find((o) => Math.abs(o.etdMs - etdMs) <= 20 * 60_000);
+      }
+    }
+    return undefined;
+  }, [returnFlightOptions, task.scheduledInboundSlotId, computedInboundEtd]);
+
+  const canShowScheduleReturnLeg = React.useMemo(
+    () => shouldShowScheduleReturnLeg(task, allTasks, logs, profile, activeClockMs),
+    [task, allTasks, logs, profile, activeClockMs]
+  );
 
   // Airborne Sim-Clock Progress Bar calculations (Sim Time rewind-safe: atdUtc > simNowMs clamps to 0% Pre-Departure)
   const airborneAtd = activeLeg?.atdUtc || activeLeg?.etdUtc;
@@ -1175,7 +1290,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 ? `${task.inbound.flightNo} (${task.inbound.depIcao}→${task.inbound.arrIcao})`
                 : ''}
             </div>
-            {task.tripType === 'ONE_WAY_OUT' && (
+            {canShowScheduleReturnLeg && (
               <button
                 type="button"
                 onClick={() => onScheduleReturnLeg(task)}
@@ -1205,58 +1320,239 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 computedInboundEtd &&
                 computedSuggestedBoarding && (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B0F19] border border-amber-500/30 rounded-xl p-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs text-slate-300 mr-1">
-                          {isZh ? '调整过站时长:' : 'Turnaround:'}
-                        </span>
-                        {TURNAROUND_QUICK_CHIPS.map((chip) => (
+                    {/* P19.3 7-Day Fixed Return Schedule Picker + 1-Click PIC/DEADHEAD Switch */}
+                    <div className="bg-[#0B0F19] border border-amber-500/30 rounded-xl p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-amber-200 whitespace-nowrap">
+                            {t.dispatch.returnSchedule7dTitle}
+                          </span>
+                          {matchedReturnOption?.isShortRestForPic && crewRole === 'PIC' && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/18 text-amber-200 border border-amber-500/40 whitespace-nowrap">
+                              {t.dispatch.returnShortRestDhHint}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Compact 1-Click PIC / DEADHEAD Role Toggle */}
+                        <div className="inline-flex rounded-lg bg-[#111827] border border-slate-800 p-0.5 text-[11px]">
                           <button
-                            key={chip.minutes}
                             type="button"
-                            onClick={() =>
-                              onUpdateTurnaround(
-                                task.id,
-                                chip.minutes,
-                                routeStr,
-                                airac,
-                                remarks,
-                                legAircraftReg,
-                                crewRole
-                              )
-                            }
-                            className={`px-2 py-1 rounded text-[11px] font-mono transition ${
-                              task.turnaroundMinutes === chip.minutes
-                                ? 'bg-amber-500 text-slate-950 font-bold'
-                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            onClick={() => handleChangeCrewRole('PIC')}
+                            className={`px-2.5 py-1 rounded-md font-semibold transition whitespace-nowrap ${
+                              crewRole === 'PIC'
+                                ? 'bg-[#006564] text-white'
+                                : 'text-slate-400 hover:text-slate-200'
                             }`}
                           >
-                            {chip.label}
+                            {t.dispatch.rolePicShort}
                           </button>
-                        ))}
+                          <button
+                            type="button"
+                            onClick={() => handleChangeCrewRole('DEADHEAD')}
+                            className={`px-2.5 py-1 rounded-md font-semibold transition whitespace-nowrap ${
+                              crewRole === 'DEADHEAD'
+                                ? 'bg-purple-500/30 text-purple-200 border border-purple-400/45'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {t.dispatch.roleDeadheadShort}
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={30}
-                          max={4320}
-                          step={15}
-                          value={task.turnaroundMinutes}
-                          onChange={(e) =>
-                            onUpdateTurnaround(
-                              task.id,
-                              Math.max(30, Number(e.target.value) || 90),
-                              routeStr,
-                              airac,
-                              remarks,
-                              legAircraftReg,
-                              crewRole
-                            )
-                          }
-                          className="w-20 h-8 rounded bg-slate-900 border border-slate-700 px-2 text-xs font-mono text-amber-300"
-                        />
-                        <span className="text-[11px] text-slate-400">min</span>
-                      </div>
+
+                      {returnFlightOptions.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {(showAllReturnSlots
+                              ? returnFlightOptions
+                              : returnFlightOptions.slice(0, 4)
+                            ).map((opt) => {
+                              const isPicked =
+                                matchedReturnOption?.slotId === opt.slotId ||
+                                (!matchedReturnOption &&
+                                  Math.abs(opt.etdMs - Date.parse(computedInboundEtd)) <= 20 * 60_000);
+                              const dUtc = new Date(opt.etdMs);
+                              const mm = [
+                                'JAN',
+                                'FEB',
+                                'MAR',
+                                'APR',
+                                'MAY',
+                                'JUN',
+                                'JUL',
+                                'AUG',
+                                'SEP',
+                                'OCT',
+                                'NOV',
+                                'DEC',
+                              ][dUtc.getUTCMonth()];
+                              const dd = String(dUtc.getUTCDate()).padStart(2, '0');
+                              const hm = `${String(dUtc.getUTCHours()).padStart(2, '0')}:${String(
+                                dUtc.getUTCMinutes()
+                              ).padStart(2, '0')}Z`;
+                              return (
+                                <button
+                                  key={opt.slotId}
+                                  type="button"
+                                  onClick={() => {
+                                    if (onSelectReturnFlight) {
+                                      onSelectReturnFlight(task.id, opt, crewRole);
+                                    } else {
+                                      onUpdateTurnaround(
+                                        task.id,
+                                        opt.turnaroundMinutes,
+                                        routeStr,
+                                        airac,
+                                        remarks,
+                                        opt.aircraftReg,
+                                        crewRole
+                                      );
+                                    }
+                                    triggerPulse(setRegPulse, regPulseTimerRef);
+                                  }}
+                                  className={`text-left rounded-lg border px-2.5 py-2 transition space-y-0.5 ${
+                                    isPicked
+                                      ? 'bg-[#006564]/35 border-[#38BDF8]/70 shadow-sm'
+                                      : 'bg-[#111827] border-slate-800 hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1 font-mono text-[11px]">
+                                    <span className="font-bold text-white whitespace-nowrap">
+                                      {isZh ? opt.dayOffsetLabelZh : opt.dayOffsetLabelEn} {dd} {mm}
+                                    </span>
+                                    <span className="text-[#38BDF8] font-bold whitespace-nowrap">
+                                      {hm}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-slate-300">
+                                    <span className="whitespace-nowrap">
+                                      {opt.flightNumber} · {opt.aircraftReg}
+                                    </span>
+                                    <span
+                                      className={`whitespace-nowrap ${
+                                        opt.isSameDayQuickTurn
+                                          ? 'text-emerald-300'
+                                          : 'text-amber-300/90'
+                                      }`}
+                                    >
+                                      {opt.isSameDayQuickTurn
+                                        ? t.dispatch.returnSameTailTag
+                                        : t.dispatch.returnSwapTailTag}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between gap-1 text-[10px] font-mono text-slate-400">
+                                    <span className="whitespace-nowrap">
+                                      +{formatDurationMinutes(opt.turnaroundMinutes)}
+                                    </span>
+                                    {opt.isShortRestForPic && (
+                                      <span className="text-amber-300/90 whitespace-nowrap">
+                                        {t.dispatch.returnDhShortTag}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            {returnFlightOptions.length > 4 ? (
+                              <button
+                                type="button"
+                                onClick={() => setShowAllReturnSlots((prev) => !prev)}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#38BDF8] hover:text-sky-200 transition whitespace-nowrap"
+                              >
+                                {showAllReturnSlots ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {showAllReturnSlots
+                                    ? t.dispatch.collapse7dReturnBtn
+                                    : `${t.dispatch.expand7dReturnBtn} (${returnFlightOptions.length})`}
+                                </span>
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomTurnaround((prev) => !prev)}
+                              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200 transition whitespace-nowrap"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" />
+                              <span>{t.dispatch.customReturnTimeBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Emergency Collapsible Custom UTC Time Override (Default Collapsed) */}
+                      {showCustomTurnaround && (
+                        <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+                          <UtcDatetimePicker
+                            value={customTurnEtdInput}
+                            onChange={(val) => {
+                              setCustomTurnEtdInput(val);
+                              const iso = utcInputToIso(val);
+                              const baseMs = lockedOutboundAta
+                                ? Date.parse(lockedOutboundAta)
+                                : activeClockMs;
+                              const nextMs = Date.parse(iso);
+                              if (Number.isFinite(baseMs) && Number.isFinite(nextMs)) {
+                                const turnMin = Math.max(
+                                  45,
+                                  Math.round((nextMs - baseMs) / 60_000)
+                                );
+                                onUpdateTurnaround(
+                                  task.id,
+                                  turnMin,
+                                  routeStr,
+                                  airac,
+                                  remarks,
+                                  legAircraftReg,
+                                  crewRole
+                                );
+                              }
+                            }}
+                            ariaLabel="Custom Return ETD UTC"
+                            accent="amber"
+                          />
+                          {[15, 30].map((step) => (
+                            <button
+                              key={step}
+                              type="button"
+                              onClick={() => {
+                                const curMs = Date.parse(computedInboundEtd);
+                                const baseMs = lockedOutboundAta
+                                  ? Date.parse(lockedOutboundAta)
+                                  : activeClockMs;
+                                if (!Number.isFinite(curMs) || !Number.isFinite(baseMs)) return;
+                                const nextMs = roundUpToScheduleStep(curMs + step * 60_000, 15);
+                                const turnMin = Math.max(
+                                  45,
+                                  Math.round((nextMs - baseMs) / 60_000)
+                                );
+                                onUpdateTurnaround(
+                                  task.id,
+                                  turnMin,
+                                  routeStr,
+                                  airac,
+                                  remarks,
+                                  legAircraftReg,
+                                  crewRole
+                                );
+                              }}
+                              className="h-8 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-amber-200 whitespace-nowrap"
+                            >
+                              +{step}m
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -1294,10 +1590,22 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3">
-                        <div className="text-[11px] text-emerald-400">
-                          {isZh
-                            ? `预计返抵 (${task.inbound.arrIcao})`
-                            : `Return ETA (${task.inbound.arrIcao})`}
+                        <div className="text-[11px] text-emerald-400 flex items-center justify-between gap-1">
+                          <span>
+                            {isZh
+                              ? `预计返抵 (${task.inbound.arrIcao})`
+                              : `Return ETA (${task.inbound.arrIcao})`}
+                          </span>
+                          {(matchedReturnOption?.calibrationNoteZh ||
+                            returnFlightOptions[0]?.calibrationNoteZh) && (
+                            <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
+                              {isZh
+                                ? matchedReturnOption?.calibrationNoteZh ||
+                                  returnFlightOptions[0]?.calibrationNoteZh
+                                : matchedReturnOption?.calibrationNoteEn ||
+                                  returnFlightOptions[0]?.calibrationNoteEn}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1 font-mono text-sm font-bold text-emerald-300">
                           {formatUtcZulu(computedInboundEta)}
@@ -2139,7 +2447,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
               </div>
 
               {/* ----------------------------------------------------------------- */}
-              {/* BLOCK 3: FOLDED PRIOR COMPLETED LEG + QUIET FOOTER (AIRAC / UNDO) */}
+              {/* BLOCK 3: FOLDED PRIOR COMPLETED LEG + QUIET FOOTER (UNDO) */}
               {/* ----------------------------------------------------------------- */}
               {hasCompletedPriorOutbound && task.outbound && (
                 <div className="space-y-2">
@@ -2397,6 +2705,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   dispatches,
   logs,
   routes,
+  timetable,
   customAirports,
   onOpenNewDispatch,
   onOpenOccModal,
@@ -2414,6 +2723,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   onLandOutbound,
   onUpdateActiveLeg,
   onUpdateTurnaround,
+  onSelectReturnFlight,
   onDepartInbound,
   onLandInbound,
   onRevertStep,
@@ -2635,6 +2945,9 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                 <DispatchTaskCard
                   key={task.id}
                   task={task}
+                  allTasks={dispatches}
+                  logs={logs}
+                  timetable={timetable}
                   isHero={idx === 0}
                   profile={profile}
                   fleet={fleet}
@@ -2647,6 +2960,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                   onLandOutbound={onLandOutbound}
                   onUpdateActiveLeg={onUpdateActiveLeg}
                   onUpdateTurnaround={onUpdateTurnaround}
+                  onSelectReturnFlight={onSelectReturnFlight}
                   onDepartInbound={onDepartInbound}
                   onLandInbound={onLandInbound}
                   onRevertStep={onRevertStep}
@@ -2666,6 +2980,9 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                   <DispatchTaskCard
                     key={task.id}
                     task={task}
+                    allTasks={dispatches}
+                    logs={logs}
+                    timetable={timetable}
                     isHero={false}
                     profile={profile}
                     fleet={fleet}
@@ -2678,6 +2995,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                     onLandOutbound={onLandOutbound}
                     onUpdateActiveLeg={onUpdateActiveLeg}
                     onUpdateTurnaround={onUpdateTurnaround}
+                    onSelectReturnFlight={onSelectReturnFlight}
                     onDepartInbound={onDepartInbound}
                     onLandInbound={onLandInbound}
                     onRevertStep={onRevertStep}
@@ -2692,6 +3010,9 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
               <DispatchTaskCard
                 key={task.id}
                 task={task}
+                allTasks={dispatches}
+                logs={logs}
+                timetable={timetable}
                 isHero={idx === 0}
                 profile={profile}
                 fleet={fleet}
@@ -2704,6 +3025,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                 onLandOutbound={onLandOutbound}
                 onUpdateActiveLeg={onUpdateActiveLeg}
                 onUpdateTurnaround={onUpdateTurnaround}
+                onSelectReturnFlight={onSelectReturnFlight}
                 onDepartInbound={onDepartInbound}
                 onLandInbound={onLandInbound}
                 onRevertStep={onRevertStep}

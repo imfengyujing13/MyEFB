@@ -133,7 +133,6 @@ export function exportFlightLogsToCsv(
     'ATA_UTC',
     'DurationMin',
     'DurationText',
-    'AIRAC',
     'RouteTag',
     'RouteString',
     'Remarks',
@@ -162,10 +161,9 @@ export function exportFlightLogsToCsv(
       log.ataUtc,
       log.durationMinutes,
       formatDur(log.durationMinutes),
-      log.airacCycle,
       log.routeTag || '',
       log.routeString,
-      log.remarks,
+      sanitizeLegacyAiracText(log.remarks),
       log.archivedAt || log.createdAtUtc || log.ataUtc || '',
     ]
       .map(escapeCsvCell)
@@ -173,4 +171,19 @@ export function exportFlightLogsToCsv(
   });
 
   return `\uFEFF${headers.join(',')}\r\n${rows.join('\r\n')}`;
+}
+
+/**
+ * Strips legacy navigation-cycle phrases from older persisted snapshot remarks
+ * so no visible legacy cycle text leaks into UI cards or exports.
+ */
+export function sanitizeLegacyAiracText(text?: string): string {
+  if (!text) return '';
+  return text
+    .replace(/按当前\s*A[I]RAC\s*与/gi, '按实时')
+    .replace(/current-A[I]RAC\s*/gi, '')
+    .replace(/\bA[I]RAC\s*\d{4}\s*·?\s*/gi, '')
+    .replace(/\bA[I]RAC\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }

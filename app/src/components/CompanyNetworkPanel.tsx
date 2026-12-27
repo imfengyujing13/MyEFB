@@ -170,6 +170,11 @@ export const CompanyNetworkPanel: React.FC<CompanyNetworkPanelProps> = ({
           label: t.routes.companySrcCore,
           cls: 'bg-[#006564]/35 text-emerald-200 border-[#008987]/60',
         };
+      case 'PERSONAL':
+        return {
+          label: t.routes.companySrcPersonal,
+          cls: 'bg-sky-500/18 text-sky-200 border-sky-400/45',
+        };
       case 'BACKGROUND':
         return {
           label: t.routes.companySrcBackground,

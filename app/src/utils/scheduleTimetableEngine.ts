@@ -49,6 +49,7 @@ export type FidsRowStatus =
 export interface TimetableRouteTemplate {
   key: string;
   hubIcao: string;
+  hubCity?: string;
   destIcao: string;
   destCity: string;
   region: Region;
@@ -62,11 +63,13 @@ export interface TimetableRouteTemplate {
   wavePairs?: Array<{ outbound: string; inbound: string }>;
   isCargo: boolean;
   inRouteBook: boolean;
+  isPersonalRoute?: boolean;
+  isNonHomeBase?: boolean;
   isBackgroundBoost?: boolean;
   routeId?: string;
   flightTier?: FlightNumberTier;
   opsRestriction?: string;
-  weeklyFrequency: number; // 1..14 rotations per week (7 = daily, 14 = 2x daily)
+  weeklyFrequency: number; // 1..35 rotations per week (7 = daily, 14 = 2x daily)
   waveHoursLocal: number[]; // Home base local departure hours (24h, e.g. [8.5, 17.5] or [23.5])
   activeDaysMask: number[]; // Day-of-week indices [0..6] (0=Sun..6=Sat)
   corridorLabelZh?: string;
@@ -401,7 +404,106 @@ function pickCruiseFl(eteMin: number, isCargo: boolean, isOutbound: boolean, see
 }
 
 function estimateMinutesFromNm(nm: number): number {
-  return Math.max(65, Math.min(1050, Math.round((nm / 462) * 60 + 28)));
+  return Math.max(65, Math.min(1060, Math.round((nm / 458) * 60 + 28)));
+}
+
+/**
+ * Official airline schedule step rounding (P19.3 / DEC-021)
+ * Rounds any UTC timestamp UP to the nearest official 5 / 15 / 30 minute timetable mark
+ * (e.g. 02:24Z + 27h = 05:24Z -> 05:30Z, boarding 04:45Z; zero odd :24Z / :39Z ETDs).
+ */
+export function roundUpToScheduleStep(utcMs: number, stepMin: 5 | 15 | 30 = 15): number {
+  if (!Number.isFinite(utcMs)) return utcMs;
+  const stepMs = Math.max(1, stepMin) * 60_000;
+  return Math.ceil(utcMs / stepMs) * stepMs;
+}
+
+/**
+ * Pure offline deterministic East-West mid-latitude prevailing jetstream wind bias (minutes).
+ * Positive = headwind (adds flight time, e.g. mid-latitude Westbound);
+ * Negative = tailwind (reduces flight time, e.g. mid-latitude Eastbound).
+ */
+export function computeDirectionalWindBiasMinutes(
+  originIcao: string,
+  destIcao: string,
+  distanceNm: number,
+  customAirports: Record<string, AirportMeta> = {}
+): number {
+  if (!Number.isFinite(distanceNm) || distanceNm < 1200) return 0;
+  const orig = resolveAirportMeta(originIcao, customAirports);
+  const dest = resolveAirportMeta(destIcao, customAirports);
+  if (
+    orig.lon === undefined ||
+    orig.lat === undefined ||
+    dest.lon === undefined ||
+    dest.lat === undefined
+  ) {
+    return 0;
+  }
+  // Shortest signed longitude delta: > 0 means Eastbound, < 0 means Westbound
+  const dLon = ((dest.lon - orig.lon + 540) % 360) - 180;
+  if (Math.abs(dLon) < 15) return 0;
+
+  const avgAbsLat = (Math.abs(orig.lat) + Math.abs(dest.lat)) / 2;
+  // Mid-latitude jetstream weight (0 in deep tropics <= 12 deg, peak 1.0 across 28..52 deg)
+  let latWeight = 0;
+  if (avgAbsLat > 12) {
+    if (avgAbsLat <= 30) latWeight = (avgAbsLat - 12) / 18;
+    else if (avgAbsLat <= 54) latWeight = 1;
+    else latWeight = Math.max(0.25, 1 - (avgAbsLat - 54) / 28);
+  }
+  if (latWeight <= 0) return 0;
+
+  // Eastbound (dLon > 0) -> tailwind (negative bias); Westbound (dLon < 0) -> headwind (positive bias)
+  const raw = -(dLon / 90) * latWeight * (distanceNm / 4500) * 32;
+  return Math.max(-40, Math.min(42, Math.round(raw)));
+}
+
+/**
+ * Calibrated offline flight duration estimator (P19.3 / DEC-021):
+ * Combines corridor distance, directional prevailing wind bias, and optional recent actual-flight calibration.
+ */
+export function estimateFlightMinutes(
+  originIcao: string,
+  destIcao: string,
+  distanceNm: number,
+  options: {
+    customAirports?: Record<string, AirportMeta>;
+    actualRefMinutes?: number;
+    actualRefDirection?: 'SAME' | 'OPPOSITE';
+    seedKey?: string;
+  } = {}
+): number {
+  const custom = options.customAirports || {};
+  const windBias = computeDirectionalWindBiasMinutes(originIcao, destIcao, distanceNm, custom);
+  const baseMin = estimateMinutesFromNm(distanceNm);
+
+  if (
+    typeof options.actualRefMinutes === 'number' &&
+    Number.isFinite(options.actualRefMinutes) &&
+    options.actualRefMinutes >= 45 &&
+    options.actualRefMinutes <= 1150
+  ) {
+    if (options.actualRefDirection === 'SAME') {
+      // Same-direction next-day AI flight: anchor to recent actual flown duration + small deterministic +/-24m variance
+      const h = options.seedKey ? fnv1a32(`act-var::${options.seedKey}`) : 0;
+      const jitter = options.seedKey ? (h % 49) - 24 : 0; // -24..+24m (strictly within +/-30m band)
+      return Math.max(50, Math.min(1150, Math.round(options.actualRefMinutes + jitter)));
+    }
+    if (options.actualRefDirection === 'OPPOSITE') {
+      // Opposite-direction return leg: adjust outbound actual by net directional wind swing (returnBias - outboundBias)
+      const outboundWindBias = computeDirectionalWindBiasMinutes(
+        destIcao,
+        originIcao,
+        distanceNm,
+        custom
+      );
+      const netWindSwing = Math.max(-70, Math.min(70, windBias - outboundWindBias));
+      return Math.max(50, Math.min(1150, Math.round(options.actualRefMinutes + netWindSwing)));
+    }
+  }
+
+  return Math.max(60, Math.min(1040, Math.round(baseMin + windBias)));
 }
 
 /**
@@ -1003,18 +1105,48 @@ export function buildTimetableRoutePool(
       isCargoAircraftType(ac.type)
   );
   const customKeys = Object.keys(customAirports).length;
+  const routesSig = fnv1a32(
+    routes
+      .map((r) => `${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}-${r.inboundFlightNo}-${r.source || ''}`)
+      .join('|')
+  );
   const poolCacheKey = `${airlineIcao}|${callsignPrefix}|${homeBase}|${pilotMode}|${
     avoidRussianAirspace ? 1 : 0
-  }|${hasFreighters ? 1 : 0}|${customKeys}|${routes.length}:${routes
-    .slice(0, 12)
-    .map((r) => `${r.destIcao}-${r.outboundFlightNo}`)
-    .join(',')}`;
+  }|${hasFreighters ? 1 : 0}|${customKeys}|${routes.length}:${routesSig}`;
   const cachedPool = ROUTE_POOL_CACHE.get(poolCacheKey);
   if (cachedPool) return cachedPool;
 
   const templates: TimetableRouteTemplate[] = [];
-  const seenPaxDest = new Set<string>();
+  const seenUndirectedPairs = new Set<string>();
   const usedFlightNos = new Set<string>();
+
+  const makePairKey = (a: string, b: string, isCargo: boolean) => {
+    const [x, y] = [a.toUpperCase(), b.toUpperCase()].sort();
+    return `${x}--${y}::${isCargo ? 'C' : 'P'}`;
+  };
+
+  const preset = AIRLINE_PRESETS.find(
+    (p) =>
+      p.id === profile.activeAirlineId ||
+      p.airlineIcao.toUpperCase() === airlineIcao
+  );
+  const coreSeedDests = new Set<string>(
+    preset && preset.homeBase.toUpperCase() === homeBase
+      ? preset.routes
+          .filter((sr) => sr.hubIcao.toUpperCase() === homeBase)
+          .map((sr) => sr.destIcao.toUpperCase())
+      : []
+  );
+  const bgHubByIcao = new Map(
+    CPA_BACKGROUND_MAINLINE_HUBS.map((h) => [h.icao.toUpperCase(), h])
+  );
+
+  // Count non-core personal routes to adapt long-tail frequency cleanly for 140+ route books
+  const personalTailCount = routes.filter((r) => {
+    const o = r.hubIcao.toUpperCase();
+    const d = r.destIcao.toUpperCase();
+    return !(o === homeBase && coreSeedDests.has(d));
+  }).length;
 
   const allocWavePairs = (
     count: number,
@@ -1044,21 +1176,29 @@ export function buildTimetableRoutePool(
   };
 
   const registerPaxRoute = (r: RoutePair, inRouteBook: boolean) => {
+    const orig = (r.hubIcao || homeBase).toUpperCase();
     const dest = r.destIcao.toUpperCase();
-    if (!dest || dest === homeBase || seenPaxDest.has(dest)) return;
-    seenPaxDest.add(dest);
+    if (!orig || !dest || orig === dest) return;
+    const isRouteCargo = r.flightTier === 'TIER4_CARGO';
+    const pairKey = makePairKey(orig, dest, isRouteCargo);
+    if (seenUndirectedPairs.has(pairKey)) return;
+    seenUndirectedPairs.add(pairKey);
+
+    const isNonHomeBase = orig !== homeBase;
+    const isBuiltInCore = !isNonHomeBase && coreSeedDests.has(dest);
+    const isPersonalRoute = inRouteBook && !isBuiltInCore;
 
     const occRegion = mapRegionToOccRegion(r.region);
-    const corridor = buildFlightCorridorPolyline(homeBase, dest, {
+    const corridor = buildFlightCorridorPolyline(orig, dest, {
       avoidRussianAirspace,
       customAirports,
     });
     const baseDist =
-      r.distanceNm || calculateGreatCircleNm(homeBase, dest, customAirports) || 1800;
+      r.distanceNm || calculateGreatCircleNm(orig, dest, customAirports) || 1800;
     const dist = corridor.isBypass ? Math.max(baseDist, corridor.distanceNm) : baseDist;
     const baseEte = r.estMinutes || estimateMinutesFromNm(baseDist);
     const ete = corridor.isBypass
-      ? Math.min(1040, Math.round(baseEte * Math.min(1.16, corridor.detourFactor)))
+      ? Math.min(1060, Math.round(baseEte * Math.min(1.16, corridor.detourFactor)))
       : baseEte;
     const pair = ensureSafePair(
       callsignPrefix,
@@ -1066,29 +1206,63 @@ export function buildTimetableRoutePool(
       dest,
       r.outboundFlightNo,
       r.inboundFlightNo,
-      false,
+      isRouteCargo,
       usedFlightNos,
       r.flightTier
     );
-    const baseWave = computePaxWaveConfig(ete, dest, r.flightTier);
+
+    const baseWave = computePaxWaveConfig(ete, `${orig}-${dest}`, r.flightTier);
+    const matchedBgHub =
+      pilotMode === 'CAREER' && !isNonHomeBase && homeBase === 'VHHH' && airlineIcao === 'CPA'
+        ? bgHubByIcao.get(dest)
+        : undefined;
     const boostedHours =
-      pilotMode === 'CAREER' && homeBase === 'VHHH' ? CORE_HUB_EXTRA_WAVES[dest] : undefined;
-    const waveHoursLocal = boostedHours || baseWave.waveHoursLocal;
-    const weeklyFreq = boostedHours ? Math.max(7, boostedHours.length * 7) : baseWave.weeklyFreq;
-    const activeDaysMask = boostedHours ? [0, 1, 2, 3, 4, 5, 6] : baseWave.activeDaysMask;
+      pilotMode === 'CAREER' && !isNonHomeBase && homeBase === 'VHHH'
+        ? CORE_HUB_EXTRA_WAVES[dest] || matchedBgHub?.waveHoursLocal
+        : undefined;
+
+    let waveHoursLocal = boostedHours || baseWave.waveHoursLocal;
+    let weeklyFreq = boostedHours
+      ? Math.max(7, boostedHours.length * (matchedBgHub?.weeklyFreq || 7))
+      : baseWave.weeklyFreq;
+    let activeDaysMask = boostedHours
+      ? matchedBgHub
+        ? buildActiveDaysMask(matchedBgHub.weeklyFreq, fnv1a32(`bg-pax::${dest}`))
+        : [0, 1, 2, 3, 4, 5, 6]
+      : baseWave.activeDaysMask;
+
+    // For long-tail personal routes beyond core/mainline hubs (e.g. 140-route Route Book),
+    // assign balanced 2-4x/wk frequencies so ALL personal routes achieve 100% 7-day coverage within 182 tails
+    if (isPersonalRoute && !boostedHours) {
+      const h = fnv1a32(`personal-freq::${orig}::${dest}`);
+      const targetFreq =
+        personalTailCount > 45
+          ? isNonHomeBase
+            ? 2
+            : ete >= 480
+            ? 2
+            : 3
+          : isNonHomeBase
+          ? 3
+          : Math.min(7, baseWave.weeklyFreq);
+      waveHoursLocal = [waveHoursLocal[0]];
+      weeklyFreq = targetFreq;
+      activeDaysMask = buildActiveDaysMask(targetFreq, h);
+    }
 
     const wavePairs = allocWavePairs(
       waveHoursLocal.length,
       pair,
       occRegion,
       dest,
-      false,
-      'TIER2_EXTRA'
+      isRouteCargo,
+      isRouteCargo ? 'TIER4_CARGO' : 'TIER2_EXTRA'
     );
 
     templates.push({
-      key: `pax-${homeBase}-${dest}`,
-      hubIcao: homeBase,
+      key: `${isRouteCargo ? 'cargo' : 'pax'}-${orig}-${dest}`,
+      hubIcao: orig,
+      hubCity: resolveAirportMeta(orig, customAirports).city || orig,
       destIcao: dest,
       destCity: r.city || resolveAirportMeta(dest, customAirports).city || dest,
       region: r.region,
@@ -1100,11 +1274,13 @@ export function buildTimetableRoutePool(
       extraOutboundFlightNo: wavePairs[1]?.outbound,
       extraInboundFlightNo: wavePairs[1]?.inbound,
       wavePairs,
-      isCargo: false,
+      isCargo: isRouteCargo,
       inRouteBook,
+      isPersonalRoute,
+      isNonHomeBase,
       isBackgroundBoost: false,
       routeId: inRouteBook ? r.id : undefined,
-      flightTier: r.flightTier || 'TIER1_FLAGSHIP',
+      flightTier: r.flightTier || (isRouteCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP'),
       opsRestriction: r.opsRestriction,
       weeklyFrequency: weeklyFreq,
       waveHoursLocal,
@@ -1114,20 +1290,21 @@ export function buildTimetableRoutePool(
     });
   };
 
-  // 1. User's own Route Book routes for this hub / airline (highest priority, inRouteBook = true)
+  // 1. ALL user Route Book routes (homeBase AND non-homeBase; personal routes win flight-number priority & are NEVER modified)
+  // Register homeBase routes first, then non-homeBase routes
   for (const r of routes) {
     if (r.hubIcao.toUpperCase() === homeBase) {
+      registerPaxRoute(r, true);
+    }
+  }
+  for (const r of routes) {
+    if (r.hubIcao.toUpperCase() !== homeBase) {
       registerPaxRoute(r, true);
     }
   }
 
   // 2. Career mode: transparently backfill missing built-in core airline routes (inRouteBook = false, NEVER persisted)
   if (pilotMode === 'CAREER') {
-    const preset = AIRLINE_PRESETS.find(
-      (p) =>
-        p.id === profile.activeAirlineId ||
-        p.airlineIcao.toUpperCase() === airlineIcao
-    );
     if (preset && preset.homeBase.toUpperCase() === homeBase) {
       for (const sr of preset.routes) {
         if (sr.hubIcao.toUpperCase() === homeBase) {
@@ -1139,8 +1316,10 @@ export function buildTimetableRoutePool(
     // 2B. P19.1 Full Mainline High-Utilization Background Hosted Network (CAREER VHHH/CPA only; NEVER persisted to Route Book)
     if (homeBase === 'VHHH' && airlineIcao === 'CPA') {
       for (const hub of CPA_BACKGROUND_MAINLINE_HUBS) {
-        if (hub.icao === homeBase || seenPaxDest.has(hub.icao)) continue;
-        seenPaxDest.add(hub.icao);
+        if (hub.icao === homeBase) continue;
+        const pk = makePairKey(homeBase, hub.icao, false);
+        if (seenUndirectedPairs.has(pk)) continue;
+        seenUndirectedPairs.add(pk);
         const corridor = buildFlightCorridorPolyline(homeBase, hub.icao, {
           avoidRussianAirspace,
           customAirports,
@@ -1175,6 +1354,7 @@ export function buildTimetableRoutePool(
         templates.push({
           key: `pax-bg-${homeBase}-${hub.icao}`,
           hubIcao: homeBase,
+          hubCity: resolveAirportMeta(homeBase, customAirports).city || homeBase,
           destIcao: hub.icao,
           destCity: hub.city || resolveAirportMeta(hub.icao, customAirports).city || hub.icao,
           region: hub.region,
@@ -1188,6 +1368,8 @@ export function buildTimetableRoutePool(
           wavePairs,
           isCargo: false,
           inRouteBook: false,
+          isPersonalRoute: false,
+          isNonHomeBase: false,
           isBackgroundBoost: true,
           flightTier: hub.tier,
           weeklyFrequency: hub.weeklyFreq * hub.waveHoursLocal.length,
@@ -1201,7 +1383,10 @@ export function buildTimetableRoutePool(
   } else if (templates.length < 6) {
     // Freelance mode with empty/small Route Book: generate lightweight dynamic fallback routes around user's hub
     for (const fb of FREELANCE_FALLBACK_HUBS) {
-      if (fb.icao === homeBase || seenPaxDest.has(fb.icao)) continue;
+      if (fb.icao === homeBase) continue;
+      const pk = makePairKey(homeBase, fb.icao, false);
+      if (seenUndirectedPairs.has(pk)) continue;
+      seenUndirectedPairs.add(pk);
       const dist = calculateGreatCircleNm(homeBase, fb.icao, customAirports) || 2200;
       const ete = estimateMinutesFromNm(dist);
       const occRegion = mapRegionToOccRegion(fb.region);
@@ -1212,10 +1397,10 @@ export function buildTimetableRoutePool(
       usedFlightNos.add(normalizeFlightNumber(pair.outboundFlightNo));
       usedFlightNos.add(normalizeFlightNumber(pair.inboundFlightNo));
       const wave = computePaxWaveConfig(ete, fb.icao, ete >= 480 ? 'TIER1_FLAGSHIP' : 'TIER3_REGIONAL');
-      seenPaxDest.add(fb.icao);
       templates.push({
         key: `pax-fl-${homeBase}-${fb.icao}`,
         hubIcao: homeBase,
+        hubCity: resolveAirportMeta(homeBase, customAirports).city || homeBase,
         destIcao: fb.icao,
         destCity: resolveAirportMeta(fb.icao, customAirports).city || fb.city,
         region: fb.region,
@@ -1226,6 +1411,8 @@ export function buildTimetableRoutePool(
         inboundFlightNo: normalizeFlightNumber(pair.inboundFlightNo),
         isCargo: false,
         inRouteBook: false,
+        isPersonalRoute: false,
+        isNonHomeBase: false,
         flightTier: ete >= 480 ? 'TIER1_FLAGSHIP' : 'TIER3_REGIONAL',
         weeklyFrequency: wave.weeklyFreq,
         waveHoursLocal: wave.waveHoursLocal,
@@ -1238,6 +1425,9 @@ export function buildTimetableRoutePool(
   if (hasFreighters) {
     for (const hub of CARGO_BACKBONE_HUBS) {
       if (hub.icao === homeBase) continue;
+      const cpk = makePairKey(homeBase, hub.icao, true);
+      if (seenUndirectedPairs.has(cpk)) continue;
+      seenUndirectedPairs.add(cpk);
       const corridor = buildFlightCorridorPolyline(homeBase, hub.icao, {
         avoidRussianAirspace,
         customAirports,
@@ -1456,10 +1646,11 @@ function buildTimetableCacheKey(
       }:${d.inbound?.etdUtc || ''}:${legsKey}`;
     })
     .join('|');
-  const routeKey = `${routes.length}:${routes
-    .slice(0, 12)
-    .map((r) => `${r.destIcao}-${r.outboundFlightNo}`)
-    .join(',')}`;
+  const routeKey = `${routes.length}:${fnv1a32(
+    routes
+      .map((r) => `${r.hubIcao}-${r.destIcao}-${r.outboundFlightNo}-${r.inboundFlightNo}`)
+      .join('|')
+  )}`;
   const lastLog = logs[0];
   const logKey = `${logs.length}:${lastLog?.id || ''}:${lastLog?.ataUtc || ''}:${
     lastLog?.aircraftReg || ''
@@ -1671,6 +1862,29 @@ export function buildAirlineTimetable(
   // 4. Respect user Logbook intervals, per-day flight locks, 2.5h cooldown & outstation recovery (Sim Time rewind safe)
   const recoveryLegsByReg: Record<string, ScheduledFlightSlot[]> = {};
   const logsByReg = new Map<string, FlightLogEntry[]>();
+  const actualDurationByDir = new Map<string, { minutes: number; ataMs: number }>();
+
+  const recordActualDuration = (dep: string, arr: string, mins: number | undefined, ataMs: number) => {
+    if (!dep || !arr || !Number.isFinite(mins) || !mins || mins < 45 || mins > 1150) return;
+    if (!Number.isFinite(ataMs) || ataMs > simNowMs) return;
+    const key = `${dep.toUpperCase()}->${arr.toUpperCase()}`;
+    const prev = actualDurationByDir.get(key);
+    if (!prev || ataMs >= prev.ataMs) {
+      actualDurationByDir.set(key, { minutes: Math.round(mins), ataMs });
+    }
+  };
+
+  for (const task of activeDispatches) {
+    if (task.outbound?.ataUtc && task.outbound.flightMinutes) {
+      recordActualDuration(
+        task.outbound.depIcao,
+        task.outbound.arrIcao,
+        task.outbound.flightMinutes,
+        Date.parse(task.outbound.ataUtc)
+      );
+    }
+  }
+
   for (const log of logs) {
     const key = log.aircraftReg.toUpperCase();
     const arr = logsByReg.get(key) || [];
@@ -1684,6 +1898,7 @@ export function buildAirlineTimetable(
       userLoggedFlightDays.add(opDayKey(logAtdMs, log.flightNo));
       if (Number.isFinite(logAtaMs) && logAtaMs <= simNowMs) {
         userLoggedFlightDays.add(opDayKey(logAtaMs, log.flightNo));
+        recordActualDuration(log.depIcao, log.arrIcao, log.durationMinutes, logAtaMs);
       }
     }
   }
@@ -1720,7 +1935,7 @@ export function buildAirlineTimetable(
           2500;
         const eteMin = matchingTpl?.eteMinutes || estimateMinutesFromNm(distNm);
         const restMin = eteMin >= 360 ? 12 * 60 : Math.max(150, ops.outTurnMin);
-        const recAtdMs = latestPastLog.ataMs + restMin * 60_000;
+        const recAtdMs = roundUpToScheduleStep(latestPastLog.ataMs + restMin * 60_000, 15);
         const recAtaMs = recAtdMs + eteMin * 60_000;
 
         // Reserve the entire outstation stay + recovery flight + base turn so this tail cannot teleport to homeBase early!
@@ -1791,8 +2006,10 @@ export function buildAirlineTimetable(
     inFlightNo: string;
     outEtdMs: number;
     outEtaMs: number;
+    outDurMin: number;
     inEtdMs: number;
     inEtaMs: number;
+    inDurMin: number;
     outTurnMin: number;
     baseTurnMin: number;
     outSlotId: string;
@@ -1811,17 +2028,14 @@ export function buildAirlineTimetable(
     for (const tpl of routePool) {
       if (!tpl.activeDaysMask.includes(localDow)) continue;
       const { outTurnMin, baseTurnMin } = getTurnaroundMinutesForTemplate(tpl);
+      const tplOrig = tpl.hubIcao.toUpperCase();
+      const tplDest = tpl.destIcao.toUpperCase();
+      const actualOutRef = actualDurationByDir.get(`${tplOrig}->${tplDest}`)?.minutes;
+      const actualInRef = actualDurationByDir.get(`${tplDest}->${tplOrig}`)?.minutes;
 
       tpl.waveHoursLocal.forEach((waveHrLocal, waveIdx) => {
         const depLocalMs = localDayStartMs + Math.round(waveHrLocal * 3600_000);
-        const outEtdMs = depLocalMs - hubOffsetMs;
-        const outEtaMs = outEtdMs + tpl.eteMinutes * 60_000;
-        const inEtdMs = outEtaMs + outTurnMin * 60_000;
-        const inEtaMs = inEtdMs + tpl.eteMinutes * 60_000;
-
-        // Include if either outbound or inbound touches [windowStartMs, windowEndMs]
-        if (inEtaMs < windowStartMs || outEtdMs > windowEndMs) return;
-
+        const outEtdMs = roundUpToScheduleStep(depLocalMs - hubOffsetMs, 15);
         const wp = tpl.wavePairs?.[waveIdx];
         const outFlightNo =
           wp?.outbound ||
@@ -1836,18 +2050,57 @@ export function buildAirlineTimetable(
 
         const outSlotId = makeTimetableSlotId(
           airlineIcao,
-          homeBase,
-          tpl.destIcao,
+          tplOrig,
+          tplDest,
           outFlightNo,
           outEtdMs
         );
+        const outDurMin = actualOutRef
+          ? estimateFlightMinutes(tplOrig, tplDest, tpl.distanceNm, {
+              customAirports,
+              actualRefMinutes: actualOutRef,
+              actualRefDirection: 'SAME',
+              seedKey: outSlotId,
+            })
+          : estimateFlightMinutes(tplOrig, tplDest, tpl.distanceNm, {
+              customAirports,
+              actualRefMinutes: actualInRef,
+              actualRefDirection: actualInRef ? 'OPPOSITE' : undefined,
+            });
+        const outEtaMs = outEtdMs + outDurMin * 60_000;
+        // Anchor published return ETD to deterministic scheduled outbound ETE + turn on 15-min marks
+        // so return slotIds remain 100% stable even after actual-flight duration calibration!
+        const scheduledInEtdMs = roundUpToScheduleStep(
+          outEtdMs + (tpl.eteMinutes + outTurnMin) * 60_000,
+          15
+        );
+        const inEtdMs = Math.max(
+          scheduledInEtdMs,
+          roundUpToScheduleStep(outEtaMs + 60 * 60_000, 15)
+        );
         const inSlotId = makeTimetableSlotId(
           airlineIcao,
-          tpl.destIcao,
-          homeBase,
+          tplDest,
+          tplOrig,
           inFlightNo,
           inEtdMs
         );
+        const inDurMin = actualInRef
+          ? estimateFlightMinutes(tplDest, tplOrig, tpl.distanceNm, {
+              customAirports,
+              actualRefMinutes: actualInRef,
+              actualRefDirection: 'SAME',
+              seedKey: inSlotId,
+            })
+          : estimateFlightMinutes(tplDest, tplOrig, tpl.distanceNm, {
+              customAirports,
+              actualRefMinutes: actualOutRef,
+              actualRefDirection: actualOutRef ? 'OPPOSITE' : undefined,
+            });
+        const inEtaMs = inEtdMs + inDurMin * 60_000;
+
+        // Include if either outbound or inbound touches [windowStartMs, windowEndMs]
+        if (inEtaMs < windowStartMs || outEtdMs > windowEndMs) return;
 
         rawRotations.push({
           tpl,
@@ -1855,8 +2108,10 @@ export function buildAirlineTimetable(
           inFlightNo,
           outEtdMs,
           outEtaMs,
+          outDurMin,
           inEtdMs,
           inEtaMs,
+          inDurMin,
           outTurnMin,
           baseTurnMin,
           outSlotId,
@@ -1915,8 +2170,11 @@ export function buildAirlineTimetable(
   };
 
   const pickTailForRotation = (rot: RawRotationInstance): Aircraft | null => {
-    const needStart = rot.outEtdMs - 60 * 60_000;
-    const needEnd = rot.inEtaMs + rot.baseTurnMin * 60_000;
+    const repositionPadMs = rot.tpl.isNonHomeBase ? 120 * 60_000 : 60 * 60_000;
+    const needStart = rot.outEtdMs - repositionPadMs;
+    const needEnd = rot.inEtaMs + rot.baseTurnMin * 60_000 + (rot.tpl.isNonHomeBase ? 90 * 60_000 : 0);
+    // Aircraft range eligibility is evaluated against still-air route ETE (tpl.eteMinutes)
+    const maxLegEte = rot.tpl.eteMinutes;
     const preferredTypes = getPreferredTypesForTemplate(rot.tpl);
     const seed = fnv1a32(rot.rotationId);
 
@@ -1930,8 +2188,8 @@ export function buildAirlineTimetable(
         const ac = list[i];
         const tp = ac.type.toUpperCase();
         if (isCargoAircraftType(tp) !== rot.tpl.isCargo) continue;
-        if (getAircraftMaxEteMinutes(tp) < rot.tpl.eteMinutes) continue;
-        if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || rot.tpl.eteMinutes > 450)) continue;
+        if (getAircraftMaxEteMinutes(tp) < maxLegEte) continue;
+        if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || maxLegEte > 450)) continue;
         const reg = ac.registration.toUpperCase();
         const busy = tailBusyIntervals.get(reg) || [];
         if (hasIntervalOverlap(busy, needStart, needEnd)) continue;
@@ -1959,8 +2217,8 @@ export function buildAirlineTimetable(
         const list = fleetByType.get(tp);
         if (!list || list.length === 0) return false;
         if (isCargoAircraftType(tp) !== rot.tpl.isCargo) return false;
-        if (getAircraftMaxEteMinutes(tp) < rot.tpl.eteMinutes) return false;
-        if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || rot.tpl.eteMinutes > 450)) return false;
+        if (getAircraftMaxEteMinutes(tp) < maxLegEte) return false;
+        if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || maxLegEte > 450)) return false;
         return true;
       })
       .sort((a, b) => {
@@ -2062,6 +2320,9 @@ export function buildAirlineTimetable(
       aiOccupiedFlightDays.add(inDayKey);
     }
 
+    const tplHubIcao = rot.tpl.hubIcao.toUpperCase();
+    const tplHubCity = rot.tpl.hubCity || resolveAirportMeta(tplHubIcao, customAirports).city || tplHubIcao;
+
     const outSlot: ScheduledFlightSlot | null = emitOut
       ? {
           slotId: rot.outSlotId,
@@ -2072,13 +2333,13 @@ export function buildAirlineTimetable(
           callsignPrefix,
           flightNumber: rot.outFlightNo,
           pairedFlightNumber: rot.inFlightNo,
-          originIcao: homeBase,
-          originCity: homeCity,
+          originIcao: tplHubIcao,
+          originCity: tplHubCity,
           destIcao: rot.tpl.destIcao,
           destCity: rot.tpl.destCity,
           region: rot.tpl.region,
           distanceNm: rot.tpl.distanceNm,
-          durationMin: rot.tpl.eteMinutes,
+          durationMin: rot.outDurMin,
           etdMs: rot.outEtdMs,
           etaMs: rot.outEtaMs,
           etdUtc: new Date(rot.outEtdMs).toISOString(),
@@ -2090,7 +2351,7 @@ export function buildAirlineTimetable(
           routeId: rot.tpl.routeId,
           flightTier: rot.tpl.flightTier,
           opsRestriction: rot.tpl.opsRestriction,
-          cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, true, rot.outSlotId),
+          cruiseFl: pickCruiseFl(rot.outDurMin, rot.tpl.isCargo, true, rot.outSlotId),
           crewLabel: claimedOutTask
             ? 'PIC / Crew'
             : pickAiCrewLabel(airlineIcao, rot.outSlotId),
@@ -2114,11 +2375,11 @@ export function buildAirlineTimetable(
           pairedFlightNumber: rot.outFlightNo,
           originIcao: rot.tpl.destIcao,
           originCity: rot.tpl.destCity,
-          destIcao: homeBase,
-          destCity: homeCity,
+          destIcao: tplHubIcao,
+          destCity: tplHubCity,
           region: rot.tpl.region,
           distanceNm: rot.tpl.distanceNm,
-          durationMin: rot.tpl.eteMinutes,
+          durationMin: rot.inDurMin,
           etdMs: rot.inEtdMs,
           etaMs: rot.inEtaMs,
           etdUtc: new Date(rot.inEtdMs).toISOString(),
@@ -2130,7 +2391,7 @@ export function buildAirlineTimetable(
           routeId: rot.tpl.routeId,
           flightTier: rot.tpl.flightTier,
           opsRestriction: rot.tpl.opsRestriction,
-          cruiseFl: pickCruiseFl(rot.tpl.eteMinutes, rot.tpl.isCargo, false, rot.inSlotId),
+          cruiseFl: pickCruiseFl(rot.inDurMin, rot.tpl.isCargo, false, rot.inSlotId),
           crewLabel: claimedInTask
             ? 'PIC / Crew'
             : pickAiCrewLabel(airlineIcao, rot.inSlotId),
@@ -2167,7 +2428,7 @@ export function buildAirlineTimetable(
 
   // Priority 1: Core passenger routes (guaranteed 36/36 100% weekly coverage)
   assignRotationBatch(
-    rawRotations.filter((r) => !r.tpl.isBackgroundBoost && !r.tpl.isCargo)
+    rawRotations.filter((r) => !r.tpl.isBackgroundBoost && !r.tpl.isPersonalRoute && !r.tpl.isCargo)
   );
 
   // Priority 2 (6B): Built-In 12 Multi-Leg Fifth-Freedom & Technical-Stop Chains (P19 / DEC-018)
@@ -2276,13 +2537,13 @@ export function buildAirlineTimetable(
         if (!activeDaysMask.includes(localDow)) continue;
 
         const depLocalMs = localDayStartMs + Math.round(def.waveHourLocal * 3600_000);
-        const etd0 = depLocalMs - hubOffsetMs;
+        const etd0 = roundUpToScheduleStep(depLocalMs - hubOffsetMs, 5);
         const eta0 = etd0 + ete1 * 60_000;
-        const etd1 = eta0 + def.midTurnMin * 60_000;
+        const etd1 = roundUpToScheduleStep(eta0 + def.midTurnMin * 60_000, 5);
         const eta1 = etd1 + ete2 * 60_000;
-        const etd2 = eta1 + farTurnAiMin * 60_000;
+        const etd2 = roundUpToScheduleStep(eta1 + farTurnAiMin * 60_000, 5);
         const eta2 = etd2 + ete2 * 60_000;
-        const etd3 = eta2 + def.midTurnMin * 60_000;
+        const etd3 = roundUpToScheduleStep(eta2 + def.midTurnMin * 60_000, 5);
         const eta3 = etd3 + ete1 * 60_000;
 
         if (eta3 < windowStartMs || etd0 > windowEndMs) continue;
@@ -2535,9 +2796,16 @@ export function buildAirlineTimetable(
     chains.sort((a, b) => a.firstEtdMs - b.firstEtdMs);
   }
 
-  // Priority 3: High-Frequency Background Mainline PAX & Full Cargo Backbone Waves (load-balanced across all 8 types)
+  // Priority 3: User Personal Routes (homeBase & non-homeBase; ensures 100% 7-day AI coverage for all collected routes!)
   assignRotationBatch(
-    rawRotations.filter((r) => Boolean(r.tpl.isBackgroundBoost) || r.tpl.isCargo)
+    rawRotations.filter((r) => Boolean(r.tpl.isPersonalRoute))
+  );
+
+  // Priority 4: High-Frequency Background Mainline PAX & Full Cargo Backbone Waves (load-balanced across all 8 types)
+  assignRotationBatch(
+    rawRotations.filter(
+      (r) => !r.tpl.isPersonalRoute && (Boolean(r.tpl.isBackgroundBoost) || r.tpl.isCargo)
+    )
   );
 
   // 7. Sort per-tail schedules & attach prevLegSummary (so base departures know which AI inbound arrived before them!)
@@ -3051,6 +3319,8 @@ export function resolveOvernightReturnAlignment(params: {
   fleet: Aircraft[];
   minRestHours?: number;
   preferredMinRestHours?: number;
+  outboundActualMin?: number;
+  customAirports?: Record<string, AirportMeta>;
 }): OvernightReturnMatch {
   const outstation = params.outstationIcao.trim().toUpperCase();
   const homeBase = params.homeBaseIcao.trim().toUpperCase();
@@ -3183,10 +3453,28 @@ export function resolveOvernightReturnAlignment(params: {
     };
   }
 
-  // Fallback: next-day fixed cycle offset = 24h + realistic 3h ground turn = 27h (1620m, always >= 22h)
-  const fallbackTurnMin = Math.max(preferredMinRestHours * 60, 27 * 60);
-  const fallbackEtdMs = outEtaMs + fallbackTurnMin * 60_000;
-  const fallbackEtaMs = fallbackEtdMs + params.eteMinutes * 60_000;
+  // Fallback: next-day fixed cycle offset = 24h + 3h ground turn = 27h, rounded UP to official 15-min UTC schedule mark
+  const rawFallbackEtdMs = outEtaMs + Math.max(preferredMinRestHours * 60, 27 * 60) * 60_000;
+  const fallbackEtdMs = roundUpToScheduleStep(rawFallbackEtdMs, 15);
+  const fallbackTurnMin = Math.max(
+    preferredMinRestHours * 60,
+    Math.round((fallbackEtdMs - outEtaMs) / 60_000)
+  );
+  const customApts = params.customAirports || {};
+  const corr = buildFlightCorridorPolyline(outstation, homeBase, {
+    avoidRussianAirspace: true,
+    customAirports: customApts,
+  });
+  const calibratedReturnMin = params.outboundActualMin
+    ? estimateFlightMinutes(outstation, homeBase, corr.distanceNm, {
+        customAirports: customApts,
+        actualRefMinutes: params.outboundActualMin,
+        actualRefDirection: 'OPPOSITE',
+      })
+    : estimateFlightMinutes(outstation, homeBase, corr.distanceNm, {
+        customAirports: customApts,
+      }) || params.eteMinutes;
+  const fallbackEtaMs = fallbackEtdMs + calibratedReturnMin * 60_000;
   const swapTail = pickFreshCompatibleTail(undefined, 99);
   const recReg = swapTail?.registration || params.outboundAircraftReg;
   const recType = swapTail?.type || params.outboundAircraftType;
@@ -3215,11 +3503,342 @@ export function resolveOvernightReturnAlignment(params: {
 }
 
 // ============================================================================
+// P19.3 On-Demand 7-Day Upcoming Return Schedule Picker (Zero Main Cache Cost)
+// ============================================================================
+
+export interface UpcomingReturnFlightOption {
+  slotId: string;
+  flightNumber: string;
+  originIcao: string;
+  destIcao: string;
+  etdMs: number;
+  etaMs: number;
+  etdUtc: string;
+  etaUtc: string;
+  boardingUtc: string; // ETD - 45m
+  turnaroundMinutes: number;
+  durationMin: number;
+  aircraftReg: string;
+  aircraftType: string;
+  isSameDayQuickTurn: boolean;
+  isOvernightSwap: boolean;
+  isShortRestForPic: boolean;
+  dayOffset: number;
+  dayOffsetLabelZh: string;
+  dayOffsetLabelEn: string;
+  isFromLiveTimetable: boolean;
+  calibrationNoteZh?: string;
+  calibrationNoteEn?: string;
+}
+
+function formatDayOffsetLabel(dayOffset: number): { zh: string; en: string } {
+  if (dayOffset <= 0) return { zh: '当日', en: 'Same Day' };
+  if (dayOffset === 1) return { zh: '次日', en: 'Next Day' };
+  if (dayOffset === 2) return { zh: '后日', en: '+2d' };
+  return { zh: `+${dayOffset}天`, en: `+${dayOffset}d` };
+}
+
+function formatMinCompact(mins: number): string {
+  const safe = Math.max(0, Math.round(mins));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+/**
+ * Lightweight on-demand 7-day return schedule projection for the TURNAROUND panel.
+ * Independently computes fixed return flights for the target city pair across the next `days` (default 7),
+ * rounding all ETDs to official 15-min UTC schedule marks, calibrating return ETE with corridor + wind + outbound actual,
+ * and assigning fresh overnight swap tails vs same-day quick-turn tails without slowing the 182-tail global cache.
+ */
+export function getUpcomingReturnFlightOptions(
+  originIcao: string,
+  destIcao: string,
+  afterMs: number,
+  days = 7,
+  airline: {
+    profile: PilotProfile;
+    fleet: Aircraft[];
+    routes: RoutePair[];
+    timetable?: AirlineTimetableSnapshot;
+    customAirports?: Record<string, AirportMeta>;
+  },
+  options?: {
+    outboundFlightNo?: string;
+    inboundFlightNo?: string;
+    outboundAircraftReg?: string;
+    outboundAircraftType?: string;
+    outboundActualMin?: number;
+    isCargo?: boolean;
+  }
+): UpcomingReturnFlightOption[] {
+  const origin = originIcao.trim().toUpperCase();
+  const dest = destIcao.trim().toUpperCase();
+  if (!origin || !dest || origin === dest || !Number.isFinite(afterMs)) return [];
+
+  const profile = airline.profile;
+  const airlineIcao = (profile.airlineIcao || 'CPA').toUpperCase();
+  const callsignPrefix = (profile.callsignPrefix || 'CX').toUpperCase();
+  const customAirports = airline.customAirports || {};
+  const avoidRussianAirspace = profile.avoidRussianAirspace !== false;
+  const outRegUpper = (options?.outboundAircraftReg || '').trim().toUpperCase();
+  const outTypeUpper = (options?.outboundAircraftType || 'A359').trim().toUpperCase();
+  const wantCargo =
+    options?.isCargo !== undefined ? options.isCargo : isCargoAircraftType(outTypeUpper);
+
+  const horizonDays = Math.max(1, Math.min(14, Math.round(days || 7)));
+  const minDepMs = afterMs + 90 * 60_000; // Earliest realistic return departure is ATA + 90m
+  const maxDepMs = afterMs + horizonDays * 86_400_000 + 6 * 3600_000;
+
+  // 1. Compute calibrated return duration (corridor + opposite wind bias + optional outbound actual reference)
+  const corridor = buildFlightCorridorPolyline(origin, dest, {
+    avoidRussianAirspace,
+    customAirports,
+  });
+  const distNm =
+    corridor.distanceNm || calculateGreatCircleNm(origin, dest, customAirports) || 2500;
+  const hasActualRef =
+    typeof options?.outboundActualMin === 'number' &&
+    Number.isFinite(options.outboundActualMin) &&
+    options.outboundActualMin >= 45;
+  const returnDurMin = estimateFlightMinutes(origin, dest, distNm, {
+    customAirports,
+    actualRefMinutes: hasActualRef ? options?.outboundActualMin : undefined,
+    actualRefDirection: hasActualRef ? 'OPPOSITE' : undefined,
+  });
+  const calibrationNoteZh = hasActualRef
+    ? `参考去程 ${formatMinCompact(options!.outboundActualMin!)}`
+    : undefined;
+  const calibrationNoteEn = hasActualRef
+    ? `Ref. out ${formatMinCompact(options!.outboundActualMin!)}`
+    : undefined;
+
+  const isLongHaulSector =
+    returnDurMin > 360 || (hasActualRef && (options?.outboundActualMin || 0) > 360);
+
+  // Helper to select a distinct compatible tail for overnight/cross-day return flights
+  const airlineFleet = airline.fleet.filter(
+    (ac) => (ac.airlineIcao || airlineIcao).toUpperCase() === airlineIcao
+  );
+  const maintSet =
+    airline.timetable?.maintenanceRegs ||
+    computeMaintenanceRegistrations(airlineFleet, afterMs);
+
+  const pickSwapTail = (salt: string, preferredReg?: string): { reg: string; type: string } => {
+    const pref = preferredReg?.trim().toUpperCase();
+    if (pref && pref !== outRegUpper) {
+      const hit = airline.fleet.find((a) => a.registration.toUpperCase() === pref);
+      if (hit) return { reg: hit.registration, type: hit.type };
+    }
+    const sameType = airlineFleet.filter(
+      (a) =>
+        a.registration.toUpperCase() !== outRegUpper &&
+        a.type.toUpperCase() === outTypeUpper &&
+        !maintSet.has(a.registration.toUpperCase())
+    );
+    if (sameType.length > 0) {
+      const pick = sameType[fnv1a32(`ret7-swap::${salt}`) % sameType.length];
+      return { reg: pick.registration, type: pick.type };
+    }
+    const compat = airlineFleet.filter(
+      (a) =>
+        a.registration.toUpperCase() !== outRegUpper &&
+        isCargoAircraftType(a.type) === wantCargo &&
+        getAircraftMaxEteMinutes(a.type) >= returnDurMin &&
+        !maintSet.has(a.registration.toUpperCase())
+    );
+    if (compat.length > 0) {
+      const pick = compat[fnv1a32(`ret7-compat::${salt}`) % compat.length];
+      return { reg: pick.registration, type: pick.type };
+    }
+    return {
+      reg: options?.outboundAircraftReg || airlineFleet[0]?.registration || 'B-LXA',
+      type: options?.outboundAircraftType || airlineFleet[0]?.type || 'A359',
+    };
+  };
+
+  const results: UpcomingReturnFlightOption[] = [];
+  const seenKeys = new Set<string>();
+
+  const pushOption = (raw: {
+    slotId: string;
+    flightNumber: string;
+    etdMs: number;
+    durationMin?: number;
+    preferredReg?: string;
+    preferredType?: string;
+    isFromLiveTimetable: boolean;
+  }) => {
+    if (raw.etdMs < minDepMs || raw.etdMs > maxDepMs) return;
+    const roundedEtdMs = roundUpToScheduleStep(raw.etdMs, 15);
+    const fltNorm = normalizeFlightNumber(raw.flightNumber);
+    const dedupeKey = `${fltNorm}::${Math.floor(roundedEtdMs / (30 * 60_000))}`;
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+
+    const turnMin = Math.max(90, Math.round((roundedEtdMs - afterMs) / 60_000));
+    const isSameDayQuickTurn = turnMin <= 240;
+    const isOvernightSwap = !isSameDayQuickTurn;
+    const dayOffset = Math.max(0, Math.floor((roundedEtdMs - afterMs) / 86_400_000 + 0.15));
+    const dayLabels = formatDayOffsetLabel(dayOffset);
+
+    let recReg = options?.outboundAircraftReg || raw.preferredReg || 'B-LXA';
+    let recType = options?.outboundAircraftType || raw.preferredType || 'A359';
+    if (isOvernightSwap) {
+      const swapped = pickSwapTail(`${origin}-${dest}-${roundedEtdMs}`, raw.preferredReg);
+      recReg = swapped.reg;
+      recType = swapped.type;
+    }
+
+    const legDur = raw.durationMin || returnDurMin;
+    const etaMs = roundedEtdMs + legDur * 60_000;
+    const boardingMs = roundedEtdMs - 45 * 60_000;
+
+    results.push({
+      slotId:
+        raw.isFromLiveTimetable && raw.slotId
+          ? raw.slotId
+          : makeTimetableSlotId(airlineIcao, origin, dest, fltNorm, roundedEtdMs),
+      flightNumber: fltNorm,
+      originIcao: origin,
+      destIcao: dest,
+      etdMs: roundedEtdMs,
+      etaMs,
+      etdUtc: new Date(roundedEtdMs).toISOString(),
+      etaUtc: new Date(etaMs).toISOString(),
+      boardingUtc: new Date(boardingMs).toISOString(),
+      turnaroundMinutes: turnMin,
+      durationMin: legDur,
+      aircraftReg: recReg,
+      aircraftType: recType,
+      isSameDayQuickTurn,
+      isOvernightSwap,
+      isShortRestForPic: isLongHaulSector && turnMin < 22 * 60,
+      dayOffset,
+      dayOffsetLabelZh: dayLabels.zh,
+      dayOffsetLabelEn: dayLabels.en,
+      isFromLiveTimetable: raw.isFromLiveTimetable,
+      calibrationNoteZh,
+      calibrationNoteEn,
+    });
+  };
+
+  // 2. Harvest live slots from existing timetable snapshot first (covers first ~72h with exact assigned tails!)
+  if (airline.timetable?.slots?.length) {
+    for (const s of airline.timetable.slots) {
+      if (
+        s.originIcao.toUpperCase() === origin &&
+        s.destIcao.toUpperCase() === dest &&
+        s.isCargo === wantCargo &&
+        s.etdMs >= minDepMs &&
+        s.etdMs <= maxDepMs
+      ) {
+        pushOption({
+          slotId: s.slotId,
+          flightNumber: s.flightNumber,
+          etdMs: s.etdMs,
+          durationMin: hasActualRef ? returnDurMin : s.durationMin,
+          preferredReg: s.aircraftReg,
+          preferredType: s.aircraftType,
+          isFromLiveTimetable: true,
+        });
+      }
+    }
+  }
+
+  // 3. Project full 7-day fixed schedule from route pool templates (so days 3..7 are always populated!)
+  const pool = buildTimetableRoutePool(airline.routes, airlineFleet, profile, customAirports);
+  const matchingTemplates = pool.filter(
+    (tpl) =>
+      tpl.isCargo === wantCargo &&
+      ((tpl.hubIcao.toUpperCase() === dest && tpl.destIcao.toUpperCase() === origin) ||
+        (tpl.hubIcao.toUpperCase() === origin && tpl.destIcao.toUpperCase() === dest))
+  );
+
+  const hubOffsetMin = getHubUtcOffsetMinutes(dest, afterMs, customAirports);
+  const hubOffsetMs = hubOffsetMin * 60_000;
+  const localAfterMs = afterMs + hubOffsetMs;
+  const localStartDayMs = Math.floor(localAfterMs / 86_400_000) * 86_400_000;
+
+  if (matchingTemplates.length > 0) {
+    for (const tpl of matchingTemplates) {
+      const isReverseOfTemplate = tpl.hubIcao.toUpperCase() === dest;
+      const { outTurnMin } = getTurnaroundMinutesForTemplate(tpl);
+      const outEst = estimateFlightMinutes(tpl.hubIcao, tpl.destIcao, tpl.distanceNm, {
+        customAirports,
+      });
+
+      for (let d = -1; d <= horizonDays + 1; d += 1) {
+        const localDayStart = localStartDayMs + d * 86_400_000;
+        const dow = new Date(localDayStart).getUTCDay();
+        // Always project daily for 7-day picker if route runs < 7x/wk only on its scheduled days,
+        // EXCEPT if the user specifically landed on a route that operates 1-3x/wk, show its scheduled days cleanly
+        if (tpl.activeDaysMask.length > 0 && !tpl.activeDaysMask.includes(dow) && tpl.weeklyFrequency >= 4) {
+          continue;
+        }
+        tpl.waveHoursLocal.forEach((waveHr, waveIdx) => {
+          const outDepMs = roundUpToScheduleStep(
+            localDayStart + Math.round(waveHr * 3600_000) - hubOffsetMs,
+            5
+          );
+          const retDepMs = isReverseOfTemplate
+            ? roundUpToScheduleStep(outDepMs + (outEst + outTurnMin) * 60_000, 15)
+            : roundUpToScheduleStep(outDepMs, 15);
+          const wp = tpl.wavePairs?.[waveIdx];
+          const fltNo = isReverseOfTemplate
+            ? wp?.inbound ||
+              (waveIdx === 1 && tpl.extraInboundFlightNo
+                ? tpl.extraInboundFlightNo
+                : tpl.inboundFlightNo)
+            : wp?.outbound ||
+              (waveIdx === 1 && tpl.extraOutboundFlightNo
+                ? tpl.extraOutboundFlightNo
+                : tpl.outboundFlightNo);
+          pushOption({
+            slotId: makeTimetableSlotId(airlineIcao, origin, dest, fltNo, retDepMs),
+            flightNumber: options?.inboundFlightNo && waveIdx === 0 ? options.inboundFlightNo : fltNo,
+            etdMs: retDepMs,
+            durationMin: returnDurMin,
+            isFromLiveTimetable: false,
+          });
+        });
+      }
+    }
+  }
+
+  // 4. Fallback if route is ad-hoc / not in pool (or < 3 options found across 7 days): synthesize clean daily fixed schedule on official 15-min UTC mark
+  if (results.length < 3) {
+    const fallbackFlt =
+      options?.inboundFlightNo ||
+      suggestSafeFlightPair(callsignPrefix, '欧洲', [], {
+        tier: wantCargo ? 'TIER4_CARGO' : 'TIER1_FLAGSHIP',
+        destIcao: origin,
+      }).inboundFlightNo;
+    // Anchor first fixed return at ATA + 3h (rounded UP to nearest 15-min mark, e.g. 02:24Z + 3h -> 05:30Z!)
+    const baseTurnMs = isLongHaulSector ? 180 * 60_000 : 105 * 60_000;
+    const anchorEtdMs = roundUpToScheduleStep(afterMs + baseTurnMs, 15);
+    for (let d = 0; d < horizonDays; d += 1) {
+      const dayEtdMs = anchorEtdMs + d * 86_400_000;
+      pushOption({
+        slotId: makeTimetableSlotId(airlineIcao, origin, dest, fallbackFlt, dayEtdMs),
+        flightNumber: fallbackFlt,
+        etdMs: dayEtdMs,
+        durationMin: returnDurMin,
+        isFromLiveTimetable: false,
+      });
+    }
+  }
+
+  results.sort((a, b) => a.etdMs - b.etdMs || a.flightNumber.localeCompare(b.flightNumber));
+  return results;
+}
+
+// ============================================================================
 // P19.2 Read-Only Full Company Network Directory (Zero Route-Book / Cloud Bloat)
 // ============================================================================
 
 export type CompanyNetworkCategory = 'PAX' | 'CARGO' | 'MULTI_LEG';
-export type CompanyNetworkSourceKind = 'CORE' | 'BACKGROUND' | 'CARGO' | 'MULTI_LEG';
+export type CompanyNetworkSourceKind = 'CORE' | 'PERSONAL' | 'BACKGROUND' | 'CARGO' | 'MULTI_LEG';
 
 export interface CompanyNetworkEntry {
   id: string;
@@ -3293,10 +3912,11 @@ export function buildCompanyNetworkDirectory(
   );
   const routePool = buildTimetableRoutePool(routes, airlineFleet, profile, customAirports);
 
-  const userRouteByDest = new Map<string, RoutePair>();
+  const userRouteByPair = new Map<string, RoutePair>();
   for (const r of routes) {
-    if (r.hubIcao.toUpperCase() === homeBase) {
-      userRouteByDest.set(r.destIcao.toUpperCase(), r);
+    const pairKey = [r.hubIcao.toUpperCase(), r.destIcao.toUpperCase()].sort().join('--');
+    if (!userRouteByPair.has(pairKey)) {
+      userRouteByPair.set(pairKey, r);
     }
   }
 
@@ -3307,13 +3927,18 @@ export function buildCompanyNetworkDirectory(
   let totalWeeklySingleFlights = 0;
 
   for (const tpl of routePool) {
+    const origIcao = tpl.hubIcao.toUpperCase();
+    const origMeta = resolveAirportMeta(origIcao, customAirports);
     const destMeta = resolveAirportMeta(tpl.destIcao, customAirports);
-    const existing = userRouteByDest.get(tpl.destIcao.toUpperCase());
+    const pairKey = [origIcao, tpl.destIcao.toUpperCase()].sort().join('--');
+    const existing = userRouteByPair.get(pairKey);
     const preferredTypes = getPreferredTypesForTemplate(tpl);
     const estDisplay =
       existing?.estFlightTimeDisplay || formatCompactEteRange(tpl.eteMinutes);
     const sourceKind: CompanyNetworkSourceKind = tpl.isCargo
       ? 'CARGO'
+      : tpl.isPersonalRoute
+      ? 'PERSONAL'
       : tpl.isBackgroundBoost
       ? 'BACKGROUND'
       : 'CORE';
@@ -3328,8 +3953,8 @@ export function buildCompanyNetworkDirectory(
       airlineIcao,
       region: tpl.region,
       city: tpl.destCity,
-      hubIcao: homeBase,
-      hubIata: hubMeta.iata || homeBase.slice(1),
+      hubIcao: origIcao,
+      hubIata: origMeta.iata || origIcao.slice(1),
       destIcao: tpl.destIcao,
       destIata: destMeta.iata || tpl.destIcao.slice(1),
       destTimezone: destMeta.timezone || 'UTC',
@@ -3343,6 +3968,8 @@ export function buildCompanyNetworkDirectory(
       opsRestriction: tpl.opsRestriction,
       notes: tpl.isCargo
         ? '全货机骨干网络'
+        : tpl.isPersonalRoute
+        ? '个人收录航线（AI 托管）'
         : tpl.isBackgroundBoost
         ? '公司高频托管网络'
         : '公司核心定期正班',
@@ -3353,7 +3980,7 @@ export function buildCompanyNetworkDirectory(
       id: `dir-${tpl.key}`,
       category: tpl.isCargo ? 'CARGO' : 'PAX',
       sourceKind,
-      hubIcao: homeBase,
+      hubIcao: origIcao,
       destIcao: tpl.destIcao,
       destIata: destMeta.iata || tpl.destIcao.slice(1),
       destCity: tpl.destCity,
@@ -3418,7 +4045,7 @@ export function buildCompanyNetworkDirectory(
       usedNums.add(inNo);
 
       const farMeta = resolveAirportMeta(def.farIcao, customAirports);
-      const existing = userRouteByDest.get(def.farIcao.toUpperCase());
+      const existing = userRouteByPair.get([homeBase, def.farIcao.toUpperCase()].sort().join('--'));
       const estDisplay = formatCompactEteRange(totalEte);
       const corridorZh = leg1Corr.isBypass
         ? leg1Corr.corridorLabelZh

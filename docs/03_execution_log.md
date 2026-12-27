@@ -4,6 +4,44 @@
 
 ---
 
+## [P19.3 过站未来 7 天返程班期选择器、官方时刻取整与风偏实飞校准、个人航线全量并网 AI 托管与三项历史缺陷清零 (`v19.3`)] 2026-12-27 23:32 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P19_3_return_schedule_picker_time_rounding_and_full_route_hosting.md`，在 `docs/04_review_and_decisions.md` 追加 `DEC-021`。
+  2. **过站页改版：「未来 7 天返程班期选择器 + 一键 PIC/DEADHEAD」（`scheduleTimetableEngine.ts`、`DispatchView.tsx`、`App.tsx`）**：
+     - 移除 `TURNAROUND` 面板突兀的 `90m / 2.5h / 3h / 16h` 自由过站按钮与常显 `1620 min` 手填框，仅在右下角保留默认折叠的极简 `自定义时刻` 应急入口（含 `UtcDatetimePicker` 与 `+15m / +30m` 刻度微调）。
+     - 新增轻量按需查询 `getUpcomingReturnFlightOptions`（7 天滚动推演，不拖慢 182 机主滚动缓存）：支持每日 1 班（如 `HECA → VHHH`）与每日多班（如 `YSSY`/`EGLL`/`RJTT`/`RCTP`），390px 手机端呈现前 4 张紧凑班期卡 + `展开完整 7 天班期` 切换；紧邻提供 `PIC 主驾` / `DEADHEAD` 一键切换，选到长途未满休早班时温和提示 `未满休 · 推荐 DH`。
+     - 新增 `App.tsx` `handleSelectReturnFlight` 原子切换：释放原 `scheduledInboundSlotId` 回归 AI、锁定新选班次 `scheduledInboundSlotId`，并同步更新 `inbound.flightNo`、`inbound.aircraftReg/Type`（隔夜/跨日自动配接力新尾号，当日 `2.5–4h` 快返保留同机）、`turnaroundMinutes`、`建议登机 (ETD-45m)`、`预计返抵` 及 `SimBrief 配载` 日期时刻。
+  3. **官方整数时刻取整 + 中东/北非绕飞走廊 + 东西向盛行风与去程实飞校准（`scheduleTimetableEngine.ts`、`airspaceCorridors.ts`、`occScheduler.ts`）**：
+     - 新增共享 `roundUpToScheduleStep(utcMs, stepMin = 15)`，全量对齐 `scheduleTimetableEngine` 固定发车与 `resolveOvernightReturnAlignment` / 过站回退计算（实测 `02:24Z + 27h → 05:30Z`、登机 `04:45Z`，全网 0 个 `:24Z` / `:39Z` 零碎班次），并同步 `DispatchView` `TURNAROUND` 的 `ATD (UTC)` 默认值至官方 `ETD`。
+     - 在 `airspaceCorridors.ts` 补齐 `SOUTH_ASIA_MENA_CORRIDOR`（`西亚南缘走廊`，`VHHH ↔ HECA` 绕飞系数 `1.078x`）；在 `scheduleTimetableEngine.ts` 新增 `computeDirectionalWindBiasMinutes` 与 `estimateFlightMinutes`（纯离线中纬度东西向盛行风修正，西行 `VHHH→HECA 670m` vs 东行 `HECA→VHHH 622m`）；接入近期实飞 `Logbook` / 去程 `flightMinutes` 校准（如 `CX757` 实飞 `11h 44m (704m)` 后，次日同向 AI 校准至 `719m` 落在 `±30m` 带内，返程同步按反向风差校正并在卡片柔和标注 `参考去程 11h 44m`）。
+  4. **个人手动收录航线 + 公司航网统一 AI 全方位托管（`scheduleTimetableEngine.ts`、`CompanyNetworkPanel.tsx`、`RoutesView.tsx`）**：
+     - `CAREER` 模式下合并用户 **全部 `routes`**（含 `SEED / USER / EXPLORE / OCC`、`VHHH` 出发与非基地出发航线，**严禁删除/修改/污染用户 `routes` 或云端**）与公司背景航网，按无序起降对 + 客货属性去重且 **个人航线锁定航班号优先**；建立 4 级排班优先级（Core 36 → 12 联程 → 全部个人航线 → 背景客/货高频波次），对长尾个人航线分配均衡周频次（2–4 班/周），实测 140 条个人航线 **140/140 实现 7 天 100% 确定性 AI 覆盖**、8 机型全部活跃、`MAINT = 12/182 (6.6%)`、冷算 **38.2ms**（`< 80ms`）、缓存 **0.036ms**。
+     - `buildCompanyNetworkDirectory` 新增 `'PERSONAL'`（`个人收录`）来源徽标；`RoutesView` 个人航线簿卡片增加克制的 `AI 托管` 微标。
+  5. **三项历史缺陷清零 & `v19.3` 双语同步**：
+     - **幽灵滞留警报清零（`occScheduler.ts`）**：`livingFleetEnabled` 开启、机长位于外站、或换机后已有更新航班执飞时，彻底抑制 `B-LRC@NZAA` 等误报滞留横幅。
+     - **已归档 `CX809` 续飞按钮修复（`occScheduler.ts` & `DispatchView.tsx`）**：抽离 `shouldShowScheduleReturnLeg` 严格校验 `Logbook`/活跃任务无后续同外站离港且机长 SSOT 位置仍在该外站，已返港的 `CX809` 自动隐藏按钮、独立未返港外站单程仍正常显示。
+     - **全仓 `AIRAC` 清除（`occScheduler.ts` & `flightOpsUtils.ts` & `DispatchView.tsx` & `LogbookView.tsx`）**：清除 `occScheduler.ts` 备注模板与 CSV 表头残留的 `AIRAC`，新增 `sanitizeLegacyAiracText` 清洗旧快照历史备注；`vite.config.ts`、`App.tsx`、`AirlineHubModal.tsx` 升级 **`v19.3`** 并同步 `zh-CN.ts` / `en.ts`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：过站展开首屏零滚动直达「未来 7 天返程班期 + PIC/DEADHEAD 切换」，点击班期即时同步 Hero 脉冲、地图、SimBrief 配载 URL 与 Supabase 防抖云同步。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：390px 过站区采用 2×2 紧凑班期卡（首屏 4 班 + 折叠展开完整 7 天），应急 `自定义时刻` 默认收起，零冗余手填框。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：7 天返程推演、官方 15 分钟刻度与已归档续飞按钮守卫全部读取全局 `Sim Clock`，所有日期/时刻/徽章均加 `whitespace-nowrap` 且严格中英分离。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：140 条模拟个人航线合并托管 0 修改 `routes`、0 写入 `Logbook`、0 跨站黑名单冲突、0 奇偶违例、0 俄领空点入界。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 19 组件 0 `<select>` 压图、48 文件 0 旧冗余文案、`UTC+0` 严控；`verify_p19_3.mjs` 全仓扫描 `app/src` 0 处可见 `AIRAC` 字符串残留。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_3_return_schedule_picker_time_rounding_and_full_route_hosting.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/airspaceCorridors.ts`, `app/src/utils/flightOpsUtils.ts`, `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/occScheduler.ts`, `app/src/services/simbriefService.ts`
+  - `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/CompanyNetworkPanel.tsx`, `app/src/components/RoutesView.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19_3.mjs` 6 项铁证全部通过（HECA=11 / YSSY=25 15 分钟刻度班期与原子槽位锁切换+DH；`02:24Z+27h→05:30Z` 登机 `04:45Z`、0 零碎分钟槽位、MENA 绕飞 `1.078x`、东西风偏与 `CX757` 实飞 `704m→719m` 校准；140 条个人航线 0 修改且 140/140 获 7 天 100% 覆盖、ZSPD 个人号优先去重、8 机型全活、`MAINT=12/182`、冷算 `38.2ms` / 缓存 `0.036ms`；幽灵 `B-LRC@NZAA` 滞留清零；已归档 `CX809` 续飞按钮精确守卫；全仓 0 可见 `AIRAC` + 旧备注清洗 + `dist/sw.js` `v19.3`）。
+  - 全部 9 套既有回归（`verify_p19_2` 至 `verify_p16`）100% 通过（仅将 `verify_p19_2.mjs` 对 `dist/sw.js` 的硬编码 `v19.2` 断言改为向前兼容的 `/v19\.\d+/`）；`npm --prefix app run build` 零报错通过（1.48s）；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新确认 `v19.3 · <sha>` 后即可在 `HECA` 过站卡实机验收未来 7 天返程班期选择器、官方 15 分钟刻度时刻、个人航线全量 AI 托管及无幽灵滞留/无残留 AIRAC 的清爽体验。
+
+---
+
 ## [P19.2 只读「公司航网」目录切页、`VGHS` 坐标补齐、长途默认 22h+ 过夜休整与全网总表审计完成 (`v19.2`)] 2026-12-25 16:12 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

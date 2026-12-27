@@ -809,6 +809,11 @@ export const RoutesView: React.FC<RoutesViewProps> = ({
                           EXPLORE
                         </span>
                       )}
+                      {profile.livingFleetEnabled !== false && profile.pilotMode !== 'FREELANCE' && (
+                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300/90 border border-emerald-500/30 whitespace-nowrap">
+                          {t.routes.aiHostedBadge}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="flex items-center gap-1 font-mono text-xs text-slate-400">
