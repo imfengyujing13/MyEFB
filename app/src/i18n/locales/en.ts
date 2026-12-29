@@ -540,6 +540,10 @@ export const en: TranslationDict = {
     claimedLabel: 'Claimed',
     nextLegBtn: 'Bid Next',
     empty: 'No flights in this time window.',
+    clockSim: 'SIM',
+    clockReal: 'REAL',
+    clockPaused: 'PAUSED',
+    baseClockLabel: 'Base',
   },
   onboarding: {
     title: 'Welcome to MyEFB',

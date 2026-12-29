@@ -4,6 +4,46 @@
 
 ---
 
+## [P19.4 FIDS 实时 Sim/LT 同步时钟、客运航线全面提频、按航程分级选机、AI 机组防分身与中文城市简称 (`v19.4`)] 2026-12-29 16:05 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档本轮任务指令至 `docs/prompts/P19_4_fids_clock_route_frequency_boost_and_crew_diversity.md`，在 `docs/04_review_and_decisions.md` 追加 `DEC-023`。
+  2. **任务 1 — `FidsBoardModal.tsx` 顶栏实时 `Sim Time` & `LT` 同步时钟**：
+     - 标题栏复用应用层 `Sim Clock`（传入 `simNowMs` 并在模态框内以 1 秒间隔实时驱动 `getActiveClockDate`）：展示 `SIM` / `REAL`（含暂停/倍速状态）微标 + 严格 24h UTC 日期时间（`DD MMM HH:MM:SSZ`）+ 当前大屏机场 `LT` 与偏移（零时区严格归一化为 `UTC+0`）；切换至外站大屏时附加紧凑基地 `VHHH LT` 对照。
+     - 桌面 `1440px`（`hidden md:flex`）单行置于标题与 `×` 关闭按钮之间；iPhone `390px`（`flex md:hidden`）自动置于标题下方极简一行，使用 `tabular-nums` + `whitespace-nowrap` 确保零叠字零横向溢出。
+  3. **任务 2 — 直飞客运全面提频（淘汰 2 班/周）+「短途小机 / 洲际大机」分级选机（`scheduleTimetableEngine.ts`）**：
+     - 全面升级 `buildTimetableRoutePool` 频次策略（严格零改动用户个人 `routes`）：淘汰原 `personalTailCount > 45` 强制降为 `2–3` 班/周的规则，所有直飞客运模板计划周频次提升至 `5–7+` 班/周（含 `HECA` 7 班/周、`KEWR` 6 班/周、`KLGA` 6 班/周）。
+     - 改造 `getTypeTiersForTemplate` 与 `pickTailForRotation` 为两级选机：短途（`≤ 4.5h`）严格先用 `A21N → B773 → A333`（仅区域池全满才允许宽体溢出）；中程（`4.5–7.5h`）选 `A333 → B773 (≤ 3,750 NM) → A359`；远程/超远程（`> 7.5h`）100% 集中 `A359 / A35K / B77W`；货运严格 `B748F / B744F`。
+     - 同步优化 24 小时远程三波次均衡（含 `EGCC` 调整至午间波次）、紧凑间隙尾号打包（减少时间轴碎片）及 Stage 3A/5A 轮转分批机制；顺手修正 `airspaceCorridors.ts` 中 `isEurope` 经度下限至 `-26°` 使 `VHHH ↔ BIKF`（冰岛）纳入中亚绕飞走廊。
+     - **实测频次分布**：
+       - 标准公司航网（101 客运直飞航点）：实际 7 天排班 **101/101（100%）达到 5–7+ 班/周**（`7+`: 91、`6`: 6、`5`: 4、`<5`: 0）。
+       - 140 条模拟个人航线 + 背景合并压力场景（193 客运直飞航点，严禁改动 `routes`）：计划周频次 `7+`: 157、`6`: 24、`5`: 12、`<5`: 0；7 天实排 `7+`: 132、`6`: 26、`5`: 14、`<5`: 21（`HECA=7x/wk`、`KEWR=6x/wk`、`KLGA=6x/wk`，全部短/中程 100% 达 5–7+ 班/周；仅 21 条低优先级远程/超远程个人或次级背景线因 80 架在役远程宽体物理排班上限落于 2–4 班/周，无任何航线饿死至 0–1 班/周）。
+  4. **任务 3 — 扩充 AI 机组池（240 组/风格）+ 区间防分身校验（新建 `aiCrewRoster.ts`、`scheduleTimetableEngine.ts`、`livingFleetEngine.ts`）**：
+     - 新建共享 `app/src/utils/aiCrewRoster.ts`，为 5 大航司风格（`ASIA_INTL / JAPAN / EUROPE / GULF / OCEANIA`）各生成 **240 组** 互异确定性机长+副驾组合（零个人化硬编码）；实现 `createAiCrewAllocator` 区间重叠检测（分离 `45m` 缓冲区间与严格空中区间）及 `livingFleetEngine.ts` 终态防分身兜底，24h 每 30 分钟全扫描（峰值 124 架同时在飞）实现 **0 组 AI 机组空中分身**。
+  5. **任务 4 & 5 — 轻量中文城市名映射（新建 `airportCityZh.ts`）与 `v19.4` 升级**：
+     - 新建 `app/src/utils/airportCityZh.ts`（`formatLocalizedAirportCity` & `getPreferredZhCity`），补齐 `PGUM`（关岛）、`RCTP`（台北）、`ZMUB`（乌兰巴托）、`HECA`（开罗）、`KEWR`（纽瓦克）、`KLGA`（纽约拉瓜迪亚）等常见全球机场中文简称，在 `FidsBoardModal`、`CompanyNetworkPanel` 与时刻表中文检索一致呈现；升级 `vite.config.ts`、`App.tsx`、`AirlineHubModal.tsx` 至 **`v19.4`** 并同步 `zh-CN.ts` / `en.ts`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：FIDS 实时时钟直接内嵌于标题栏（不新增额外高占用面板），与主顶栏共享同一 `Sim Clock` 源。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：390px 移动端时钟采用 `11px font-mono tabular-nums` 置于标题下方极简一行，`×` 关闭钮固定右上角不拥挤。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：FIDS 时钟、2444 槽位时刻表与 240 组防分身机组严格遵循 `Sim Clock`；全部时钟胶囊与城市名均加 `whitespace-nowrap` 且严格中英分离（`zh-CN` 显示 `关岛/台北/乌兰巴托`，`en` 显示英文城名）。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与四级零冲突航班号：严格 24h（`DD MMM HH:MM:SSZ` + `HH:MM LT · UTC+0`）；0 改动用户 `routes`、0 写入 `Logbook`、240 组 AI 机组零个人硬编码、2444 槽位 0 黑名单冲突 / 0 同日重号 / 0 俄领空点入界。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`verify_p16_1.mjs` 复测全站 19 组件 0 `<select>` 压图、50 文件 0 旧冗余文案、`UTC+0` 严控；全仓 0 可见 `AIRAC` UI。
+- **新增/修改文件列表**：
+  - `docs/prompts/P19_4_fids_clock_route_frequency_boost_and_crew_diversity.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `app/src/utils/aiCrewRoster.ts`（新增）, `app/src/utils/airportCityZh.ts`（新增）
+  - `app/src/utils/scheduleTimetableEngine.ts`, `app/src/utils/livingFleetEngine.ts`, `app/src/utils/airspaceCorridors.ts`
+  - `app/src/components/FidsBoardModal.tsx`, `app/src/components/CompanyNetworkPanel.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`
+  - `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `verify_p19_4.mjs` 5 项硬断言全部通过：短途区域机占比标准网 `97.7%/97.4%/98.2%`（140 个人航线网 `91.7%/92.5%/93.6%`，均远超 `>= 80%`）、洲际宽体 `100%`、8 机型全活、`MAINT = 12/182 (6.6%)`；24h 扫频 0 AI 机组空中分身；140 个人航线 2444 槽位冷算 `38.33ms`（`<100ms`）、热缓存 `0.031ms`（`<1ms`）；0 同日重号 / 0 `<6h` 孪生 / 0 黑名单 / 0 俄领空点；`dist/sw.js` 含 `v19.4`。
+  - 全部 11 套既有回归（`verify_p19_3_1.mjs` 至 `verify_p16.mjs`）100% 通过（透明记录 3 处旧测试适配：① `verify_p19_3_1.mjs` 与 `verify_p19_3.mjs` 的 `dist/sw.js` 版本戳断言改为向前兼容 `/v19\.\d+/`；② `verify_p16.mjs` 的 1 机全忙接管测试改为挑选在单机隔离排班下真实处于 `AI_IN_FLIGHT/AI_TURNAROUND` 的机号，因 P19.4 调整三波次后原 `aiAirborneList[0]` 在单机子集时刻恰为空闲）。
+  - `npm --prefix app run build` 零报错通过（1.41s）；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长刷新确认 `v19.4 · <sha>` 后即可在 FIDS 大屏核验实时 Sim/LT 时钟、无分身 AI 机组、中文城市简称及高密度合理配机效果。
+
+---
+
 ## [P19.3.1 全外站同运营日同航班号严格唯一、单一公式就地取整与自定义时刻默认折叠热修 (`v19.3.1`)] 2026-12-27 23:44 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **根因诊断与完成功能点**：

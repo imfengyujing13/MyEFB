@@ -2038,7 +2038,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.3.1'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.4'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -2048,7 +2048,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.3.1'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.4'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 
@@ -2208,6 +2208,7 @@ export const App: React.FC = () => {
             profile={profile}
             timetable={livingFleetOverview.timetable}
             dispatches={dispatches}
+            simNowMs={getActiveClockDate(profile, livingFleetTickMs).getTime()}
             pilotOutstationIcao={pilotLoc.isAtOutstation ? pilotLoc.currentOrProjectedIcao : null}
             customAirports={customAirports}
             initialSearchQuery={fidsInitialOptions?.searchQuery}

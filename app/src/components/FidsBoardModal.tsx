@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  Clock,
+  Pause,
   PlaneLanding,
   PlaneTakeoff,
   Radio,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { AirportMeta, DispatchTask, PilotProfile } from '../types/efb';
+import { formatLocalizedAirportCity } from '../utils/airportCityZh';
 import { formatUtcHhMmZ } from '../utils/flightOpsUtils';
 import {
   AirlineTimetableSnapshot,
@@ -20,12 +23,39 @@ import {
   FidsRowStatus,
   ScheduledFlightSlot,
 } from '../utils/scheduleTimetableEngine';
-import { getAirportLocalParts, resolveAirportMeta } from '../utils/timeUtils';
+import {
+  getActiveClockDate,
+  getAirportLocalParts,
+  resolveAirportMeta,
+} from '../utils/timeUtils';
+
+const UTC_MONTHS = [
+  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
+  'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC',
+];
+
+function formatFidsUtcClock(date: Date): string {
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  const mon = UTC_MONTHS[date.getUTCMonth()] || 'JAN';
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mm = String(date.getUTCMinutes()).padStart(2, '0');
+  const ss = String(date.getUTCSeconds()).padStart(2, '0');
+  return `${day} ${mon} ${hh}:${mm}:${ss}Z`;
+}
+
+function normalizeUtcOffset(offsetLabel?: string): string {
+  const clean = (offsetLabel || '').trim();
+  if (!clean || clean.toUpperCase() === 'UTC' || clean.toUpperCase() === 'GMT') {
+    return 'UTC+0';
+  }
+  return clean;
+}
 
 interface FidsBoardModalProps {
   profile: PilotProfile;
   timetable: AirlineTimetableSnapshot;
   dispatches: DispatchTask[];
+  simNowMs?: number;
   pilotOutstationIcao?: string | null;
   customAirports: Record<string, AirportMeta>;
   initialSearchQuery?: string;
@@ -40,6 +70,7 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
   profile,
   timetable,
   dispatches,
+  simNowMs,
   pilotOutstationIcao,
   customAirports,
   initialSearchQuery,
@@ -63,10 +94,45 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
   const [windowHours, setWindowHours] = useState<6 | 24>(initialWindowHours ?? 6);
   const [category, setCategory] = useState<'ALL' | 'PAX' | 'CARGO'>(initialCategory ?? 'ALL');
   const [searchQuery, setSearchQuery] = useState<string>(initialSearchQuery ?? '');
+  const [clockTickMs, setClockTickMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockTickMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const liveClockDate = useMemo(() => {
+    if (profile.clockMode === 'REAL' || profile.simAnchorUtc) {
+      return getActiveClockDate(profile, clockTickMs);
+    }
+    return new Date(simNowMs ?? timetable.simNowMs ?? clockTickMs);
+  }, [profile, clockTickMs, simNowMs, timetable.simNowMs]);
+
+  const isSimClock = profile.clockMode !== 'REAL';
+  const liveUtcStr = useMemo(() => formatFidsUtcClock(liveClockDate), [liveClockDate]);
+  const liveStationLocal = useMemo(() => {
+    const parts = getAirportLocalParts(liveClockDate, airportIcao, customAirports);
+    return {
+      timeShort: parts.timeShort,
+      offset: normalizeUtcOffset(parts.offsetLabel),
+    };
+  }, [liveClockDate, airportIcao, customAirports]);
+  const liveBaseLocal = useMemo(() => {
+    if (airportIcao === homeBase) return null;
+    const parts = getAirportLocalParts(liveClockDate, homeBase, customAirports);
+    return {
+      timeShort: parts.timeShort,
+      offset: normalizeUtcOffset(parts.offsetLabel),
+    };
+  }, [liveClockDate, airportIcao, homeBase, customAirports]);
 
   const airportMeta = useMemo(
     () => resolveAirportMeta(airportIcao, customAirports),
     [airportIcao, customAirports]
+  );
+  const localizedStationCity = useMemo(
+    () => formatLocalizedAirportCity(airportIcao, airportMeta.city, isZh, customAirports),
+    [airportIcao, airportMeta.city, isZh, customAirports]
   );
 
   const rows = useMemo(
@@ -137,30 +203,98 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/80 backdrop-blur-sm">
       <div className="w-full max-w-5xl h-[92dvh] sm:h-auto sm:max-h-[90dvh] rounded-t-2xl sm:rounded-2xl bg-[#0B0F19] border border-slate-700/90 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#006564]/40 via-[#111827] to-[#111827] border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-[#006564]/40 border border-[#38BDF8]/35 text-[#38BDF8] shrink-0">
-              <Tv className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm sm:text-base font-bold text-white truncate">
-                  {t.fids.title}
-                </h2>
-                <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-slate-800 text-[#38BDF8] border border-slate-700 whitespace-nowrap shrink-0">
-                  {airportIcao} · {airportMeta.city}
-                </span>
+        <div className="px-4 sm:px-5 py-3 bg-gradient-to-r from-[#006564]/40 via-[#111827] to-[#111827] border-b border-slate-800 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-[#006564]/40 border border-[#38BDF8]/35 text-[#38BDF8] shrink-0">
+                <Tv className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-white truncate">
+                    {t.fids.title}
+                  </h2>
+                  <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-slate-800 text-[#38BDF8] border border-slate-700 whitespace-nowrap shrink-0">
+                    {airportIcao} · {localizedStationCity}
+                  </span>
+                </div>
               </div>
             </div>
+
+            {/* Desktop Live Sim/Real UTC & Station LT Clock (1440px single-line) */}
+            <div className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0B0F19]/90 border border-slate-700/80 font-mono text-[11px] tabular-nums shrink-0">
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
+                  isSimClock
+                    ? 'bg-[#006564]/55 text-emerald-200 border border-[#008987]/70'
+                    : 'bg-slate-800 text-slate-300 border border-slate-700'
+                }`}
+              >
+                {isSimClock && profile.simPaused ? (
+                  <Pause className="w-2.5 h-2.5" />
+                ) : (
+                  <Clock className="w-2.5 h-2.5" />
+                )}
+                <span>
+                  {isSimClock
+                    ? profile.simPaused
+                      ? `${t.fids.clockSim} ${t.fids.clockPaused}`
+                      : profile.simRate && profile.simRate !== 1
+                      ? `${t.fids.clockSim} ${profile.simRate}x`
+                      : t.fids.clockSim
+                    : t.fids.clockReal}
+                </span>
+              </span>
+              <span className="text-white font-bold whitespace-nowrap">{liveUtcStr}</span>
+              <span className="text-slate-700">|</span>
+              <span className="text-emerald-300 font-semibold whitespace-nowrap">
+                {airportIcao} {liveStationLocal.timeShort} LT · {liveStationLocal.offset}
+              </span>
+              {liveBaseLocal && (
+                <>
+                  <span className="text-slate-700">|</span>
+                  <span className="text-slate-400 text-[10px] whitespace-nowrap">
+                    {t.fids.baseClockLabel} {homeBase} {liveBaseLocal.timeShort} LT
+                  </span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {/* Mobile 390px Live Clock Sub-Row (compact, zero overlap, zero horizontal overflow) */}
+          <div className="flex md:hidden flex-wrap items-center gap-x-2 gap-y-1 mt-2 pt-2 border-t border-slate-800/80 font-mono text-[11px] tabular-nums">
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${
+                isSimClock
+                  ? 'bg-[#006564]/55 text-emerald-200 border border-[#008987]/70'
+                  : 'bg-slate-800 text-slate-300 border border-slate-700'
+              }`}
+            >
+              {isSimClock
+                ? profile.simPaused
+                  ? `${t.fids.clockSim} ⏸`
+                  : t.fids.clockSim
+                : t.fids.clockReal}
+            </span>
+            <span className="text-white font-bold whitespace-nowrap">{liveUtcStr}</span>
+            <span className="text-slate-600">·</span>
+            <span className="text-emerald-300 font-semibold whitespace-nowrap">
+              {airportIcao} {liveStationLocal.timeShort} LT ({liveStationLocal.offset})
+            </span>
+            {liveBaseLocal && (
+              <span className="text-slate-400 text-[10px] whitespace-nowrap">
+                {t.fids.baseClockLabel} {homeBase} {liveBaseLocal.timeShort} LT
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Control Bar */}
@@ -361,7 +495,12 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
                               </span>
                               <strong className="text-white">{row.otherAirportIcao}</strong>
                               <span className="font-sans text-slate-400">
-                                {row.otherAirportCity}
+                                {formatLocalizedAirportCity(
+                                  row.otherAirportIcao,
+                                  row.otherAirportCity,
+                                  isZh,
+                                  customAirports
+                                )}
                               </span>
                               {row.viaIcao && row.viaIcao !== row.otherAirportIcao && (
                                 <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/35 whitespace-nowrap">
@@ -470,7 +609,12 @@ export const FidsBoardModal: React.FC<FidsBoardModalProps> = ({
                           <span className="text-xs text-slate-300 truncate">
                             {direction === 'DEP' ? '→' : '←'} {row.otherAirportIcao}{' '}
                             <span className="font-sans text-[11px] text-slate-400">
-                              {row.otherAirportCity}
+                              {formatLocalizedAirportCity(
+                                row.otherAirportIcao,
+                                row.otherAirportCity,
+                                isZh,
+                                customAirports
+                              )}
                             </span>
                             {row.viaIcao && row.viaIcao !== row.otherAirportIcao && (
                               <span className="ml-1 text-[10px] px-1 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30">

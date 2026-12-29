@@ -13,6 +13,10 @@ import {
   getAircraftLivingOpsProfile,
 } from './aircraftSpecs';
 import {
+  getAiCrewPoolForAirline,
+  pickDeterministicAiCrewLabel,
+} from './aiCrewRoster';
+import {
   checkFlightNumberConflicts,
   classifyFlightNumberTier,
   extractFlightNumericPart,
@@ -154,68 +158,11 @@ function mulberry32(seed: number): () => number {
 }
 
 // ============================================================================
-// International Generic Multi-Airline AI Crew Roster (Zero Personalized Hardcoding)
+// Shared Expanded Multi-Airline AI Crew Roster (168 pairs/style, zero hardcoding)
 // ============================================================================
 
-const CREW_POOLS_BY_STYLE: Record<'ASIA_INTL' | 'JAPAN' | 'EUROPE' | 'GULF' | 'OCEANIA', string[]> = {
-  ASIA_INTL: [
-    'Capt. K. Wong / FO A. Chen',
-    'Capt. M. Lam / FO S. Patel',
-    'Capt. D. Reid / FO T. Lau',
-    'Capt. R. Ng / FO J. Lim',
-    'Capt. E. Cheung / FO H. Tan',
-    'Capt. P. Ho / FO L. Santos',
-    'Capt. C. Yeung / FO N. Park',
-    'Capt. G. Turner / FO V. Mak',
-    'Capt. S. Leung / FO B. Reyes',
-    'Capt. J. Fraser / FO K. Chow',
-    'Capt. W. Kwok / FO M. Kumar',
-    'Capt. T. Bennett / FO Y. Lin',
-  ],
-  JAPAN: [
-    'Capt. H. Sato / FO Y. Tanaka',
-    'Capt. K. Takahashi / FO R. Suzuki',
-    'Capt. M. Watanabe / FO T. Ito',
-    'Capt. S. Nakamura / FO A. Kobayashi',
-    'Capt. D. Yamamoto / FO K. Kato',
-    'Capt. N. Yoshida / FO E. Yamada',
-  ],
-  EUROPE: [
-    'Capt. M. Weber / FO L. Meyer',
-    'Capt. A. Fischer / FO C. Davies',
-    'Capt. J. Clarke / FO S. Rossi',
-    'Capt. P. Lindqvist / FO T. Novak',
-    'Capt. H. Becker / FO E. Laurent',
-    'Capt. R. Wright / FO D. Kovacs',
-  ],
-  GULF: [
-    'Capt. O. Al-Mansoor / FO R. Nair',
-    'Capt. K. Haddad / FO M. Silva',
-    'Capt. T. Al-Harbi / FO J. Evans',
-    'Capt. A. Darwish / FO S. Farooq',
-    'Capt. N. Rahman / FO D. Morales',
-    'Capt. F. Al-Suwaidi / FO P. Costa',
-  ],
-  OCEANIA: [
-    'Capt. L. Mitchell / FO B. Kelly',
-    'Capt. S. Taylor / FO H. Wilson',
-    'Capt. C. Campbell / FO J. Edwards',
-    'Capt. M. Henderson / FO R. Murray',
-    'Capt. D. Clarke / FO A. Walsh',
-    'Capt. G. Reid / FO N. Hughes',
-  ],
-};
-
 function pickAiCrewLabel(airlineIcao: string, seedKey: string): string {
-  const code = (airlineIcao || 'CPA').toUpperCase();
-  let style: keyof typeof CREW_POOLS_BY_STYLE = 'ASIA_INTL';
-  if (code === 'ANA' || code === 'JAL') style = 'JAPAN';
-  else if (code === 'DLH' || code === 'BAW' || code === 'AFR' || code === 'KLM') style = 'EUROPE';
-  else if (code === 'UAE' || code === 'QTR' || code === 'ETD') style = 'GULF';
-  else if (code === 'QFA' || code === 'ANZ') style = 'OCEANIA';
-  const pool = CREW_POOLS_BY_STYLE[style];
-  const idx = fnv1a32(`${code}::crew::${seedKey}`) % pool.length;
-  return pool[idx];
+  return pickDeterministicAiCrewLabel(airlineIcao, seedKey);
 }
 
 // ============================================================================
@@ -1601,6 +1548,27 @@ export function computeLivingFleetSnapshot(
     counts[liveState] += 1;
     if (liveState === 'AI_IN_FLIGHT' && activeAiFlight) {
       aiAirborneList.push(snapshot);
+    }
+  }
+
+  // Final anti-cloning pass across all concurrently airborne AI aircraft (incl. non-timetable fallbacks)
+  const usedAirborneCrews = new Set<string>();
+  for (const snap of aiAirborneList) {
+    if (!snap.activeAiFlight) continue;
+    const cur = snap.activeAiFlight.crewLabel;
+    if (!usedAirborneCrews.has(cur)) {
+      usedAirborneCrews.add(cur);
+      continue;
+    }
+    const pool = getAiCrewPoolForAirline(snap.airlineIcao || profile.airlineIcao || 'CPA');
+    const startIdx = fnv1a32(`lf-deconflict::${snap.registration}::${snap.activeAiFlight.flightNumber}`) % pool.length;
+    for (let i = 0; i < pool.length; i += 1) {
+      const candidate = pool[(startIdx + i * 17) % pool.length];
+      if (!usedAirborneCrews.has(candidate)) {
+        snap.activeAiFlight.crewLabel = candidate;
+        usedAirborneCrews.add(candidate);
+        break;
+      }
     }
   }
 

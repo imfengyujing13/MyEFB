@@ -14,6 +14,8 @@ import {
   getAircraftMaxEteMinutes,
   isCargoAircraftType,
 } from './aircraftSpecs';
+import { createAiCrewAllocator } from './aiCrewRoster';
+import { getPreferredZhCity } from './airportCityZh';
 import { buildFlightCorridorPolyline } from './airspaceCorridors';
 import {
   checkFlightNumberConflicts,
@@ -321,7 +323,7 @@ export interface FidsRow {
 }
 
 // ============================================================================
-// Deterministic Hash & Crew Pool
+// Deterministic Hash & Cruise FL Helpers
 // ============================================================================
 
 function fnv1a32(input: string): number {
@@ -333,65 +335,22 @@ function fnv1a32(input: string): number {
   return h >>> 0;
 }
 
-const CREW_POOLS_BY_STYLE: Record<'ASIA_INTL' | 'JAPAN' | 'EUROPE' | 'GULF' | 'OCEANIA', string[]> = {
-  ASIA_INTL: [
-    'Capt. K. Wong / FO A. Chen',
-    'Capt. M. Lam / FO S. Patel',
-    'Capt. D. Reid / FO T. Lau',
-    'Capt. R. Ng / FO J. Lim',
-    'Capt. E. Cheung / FO H. Tan',
-    'Capt. P. Ho / FO L. Santos',
-    'Capt. C. Yeung / FO N. Park',
-    'Capt. G. Turner / FO V. Mak',
-    'Capt. S. Leung / FO B. Reyes',
-    'Capt. J. Fraser / FO K. Chow',
-    'Capt. W. Kwok / FO M. Kumar',
-    'Capt. T. Bennett / FO Y. Lin',
-  ],
-  JAPAN: [
-    'Capt. H. Sato / FO Y. Tanaka',
-    'Capt. K. Takahashi / FO R. Suzuki',
-    'Capt. M. Watanabe / FO T. Ito',
-    'Capt. S. Nakamura / FO A. Kobayashi',
-    'Capt. D. Yamamoto / FO K. Kato',
-    'Capt. N. Yoshida / FO E. Yamada',
-  ],
-  EUROPE: [
-    'Capt. M. Weber / FO L. Meyer',
-    'Capt. A. Fischer / FO C. Davies',
-    'Capt. J. Clarke / FO S. Rossi',
-    'Capt. P. Lindqvist / FO T. Novak',
-    'Capt. H. Becker / FO E. Laurent',
-    'Capt. R. Wright / FO D. Kovacs',
-  ],
-  GULF: [
-    'Capt. O. Al-Mansoor / FO R. Nair',
-    'Capt. K. Haddad / FO M. Silva',
-    'Capt. T. Al-Harbi / FO J. Evans',
-    'Capt. A. Darwish / FO S. Farooq',
-    'Capt. N. Rahman / FO D. Morales',
-    'Capt. F. Al-Suwaidi / FO P. Costa',
-  ],
-  OCEANIA: [
-    'Capt. L. Mitchell / FO B. Kelly',
-    'Capt. S. Taylor / FO H. Wilson',
-    'Capt. C. Campbell / FO J. Edwards',
-    'Capt. M. Henderson / FO R. Murray',
-    'Capt. D. Clarke / FO A. Walsh',
-    'Capt. G. Reid / FO N. Hughes',
-  ],
-};
+const HIGH_VALUE_DIRECT_GATEWAYS = new Set<string>([
+  'HECA', 'KEWR', 'KLGA', 'KDEN', 'KIAD', 'KATL', 'KIAH', 'KMIA', 'CYYC',
+  'MMMX', 'SBGR', 'SCEL', 'SAEZ', 'EGKK', 'EDDB', 'EDDL', 'LSGG', 'LIPZ',
+  'LPPR', 'EPWA', 'LKPR', 'LHBP', 'BIKF', 'OMAA', 'OJAI', 'OEJN', 'LLBG',
+  'HKJK', 'HAAB', 'YPAD', 'NZWN', 'NZQN', 'PGUM', 'ZMUB', 'VMMC', 'RJOO',
+  'RKSS', 'RKPC', 'VOMM', 'VECC', 'VOHS', 'VOCI',
+]);
 
-function pickAiCrewLabel(airlineIcao: string, seedKey: string): string {
-  const code = (airlineIcao || 'CPA').toUpperCase();
-  let style: keyof typeof CREW_POOLS_BY_STYLE = 'ASIA_INTL';
-  if (code === 'ANA' || code === 'JAL') style = 'JAPAN';
-  else if (code === 'DLH' || code === 'BAW' || code === 'AFR' || code === 'KLM') style = 'EUROPE';
-  else if (code === 'UAE' || code === 'QTR' || code === 'ETD') style = 'GULF';
-  else if (code === 'QFA' || code === 'ANZ') style = 'OCEANIA';
-  const pool = CREW_POOLS_BY_STYLE[style];
-  return pool[fnv1a32(`${code}::tt-crew::${seedKey}`) % pool.length];
-}
+// Core global flagship trunks + user key gateways prioritized in Stage 3 ahead of long-tail routes
+const FLAGSHIP_TRUNK_GATEWAYS = new Set<string>([
+  'EGLL', 'LFPG', 'EDDF', 'EHAM', 'LEMD', 'LSZH', 'LIMC', 'LIRF',
+  'KLAX', 'KSFO', 'KJFK', 'KORD', 'CYYZ',
+  'YSSY', 'YMML', 'YBBN', 'YPPH',
+  'OMDB', 'OTHH', 'OERK', 'FAOR', 'VIDP', 'VABB',
+  'HECA', 'KEWR', 'KLGA',
+]);
 
 function pickCruiseFl(eteMin: number, isCargo: boolean, isOutbound: boolean, seedKey: string): string {
   const h = fnv1a32(seedKey);
@@ -899,19 +858,19 @@ const CPA_BACKGROUND_MAINLINE_HUBS: Array<{
   { icao: 'OTHH', city: '多哈', region: '中东', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.75, 18.75] },
   { icao: 'FAOR', city: '约翰内斯堡', region: '非洲', occRegion: '中东/非洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [23.75] },
 
-  // Europe & North America Flagship Trunks (Central Asia / North Pacific Bypass — feeds B77W / A359 / A35K)
-  { icao: 'EGLL', city: '伦敦希思罗', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.5, 8.75, 13.5, 22.75] },
-  { icao: 'EGCC', city: '曼彻斯特', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [1.25] },
-  { icao: 'LFPG', city: '巴黎戴高乐', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.25, 12.25] },
+  // Europe & North America Flagship Trunks (wave 0 balanced across daytime/afternoon/night banks so 80 widebodies turn smoothly 24h)
+  { icao: 'EGLL', city: '伦敦希思罗', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [8.75, 22.75, 13.5, 0.5] },
+  { icao: 'EGCC', city: '曼彻斯特', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [13.25] },
+  { icao: 'LFPG', city: '巴黎戴高乐', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [12.25, 0.25] },
   { icao: 'EDDF', city: '法兰克福', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [10.5, 23.5] },
-  { icao: 'EDDM', city: '慕尼黑', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [1.0] },
-  { icao: 'EHAM', city: '阿姆斯特丹', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.75, 12.75] },
-  { icao: 'LIMC', city: '米兰马尔彭萨', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [1.5] },
+  { icao: 'EDDM', city: '慕尼黑', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [14.0] },
+  { icao: 'EHAM', city: '阿姆斯特丹', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [12.75, 0.75] },
+  { icao: 'LIMC', city: '米兰马尔彭萨', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [15.5] },
   { icao: 'LIRF', city: '罗马菲乌米奇诺', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 6, waveHoursLocal: [11.75] },
   { icao: 'LEMD', city: '马德里', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [0.0] },
-  { icao: 'LEBL', city: '巴塞罗那', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 6, waveHoursLocal: [23.25] },
+  { icao: 'LEBL', city: '巴塞罗那', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 6, waveHoursLocal: [17.25] },
   { icao: 'LSZH', city: '苏黎世', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [23.75] },
-  { icao: 'EBBR', city: '布鲁塞尔', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 6, waveHoursLocal: [0.5] },
+  { icao: 'EBBR', city: '布鲁塞尔', region: '欧洲', occRegion: '欧洲', tier: 'TIER2_EXTRA', weeklyFreq: 6, waveHoursLocal: [16.5] },
   { icao: 'KLAX', city: '洛杉矶', region: '北美', occRegion: '北美', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [11.75, 16.5, 23.25] },
   { icao: 'KSFO', city: '旧金山', region: '北美', occRegion: '北美', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [12.5, 19.5, 23.75] },
   { icao: 'KJFK', city: '纽约肯尼迪', region: '北美', occRegion: '北美', tier: 'TIER2_EXTRA', weeklyFreq: 7, waveHoursLocal: [9.0, 16.0, 22.5] },
@@ -1026,11 +985,20 @@ function computePaxWaveConfig(
     };
   }
 
-  // Long-haul / Ultra-long-haul (> 9h): Classic late-night primary wave (22:30-02:30 LT) + selective daytime wave (10:00-13:30 LT)
-  const isDaytimeWave = h % 4 === 0;
-  const baseHr = isDaytimeWave
-    ? 10.0 + ((h >>> 3) % 7) * 0.5
-    : 22.5 + ((h >>> 3) % 8) * 0.5; // 22.5 .. 26.0 (wraps into 00:00..02:00 LT next day cleanly)
+  // Long-haul / Ultra-long-haul (> 9h): Evenly balanced across 3 HKG banks (Morning, Afternoon/Evening, Late-Night)
+  // so 80 widebodies turn continuously around the 24h clock with minimal midnight congestion.
+  const bankSlot = h % 3;
+  let baseHr: number;
+  if (bankSlot === 0) {
+    // Morning / Midday bank (07:30 - 13:30 LT)
+    baseHr = 7.5 + ((h >>> 3) % 12) * 0.5;
+  } else if (bankSlot === 1) {
+    // Afternoon / Evening bank (14:00 - 20:00 LT)
+    baseHr = 14.0 + ((h >>> 3) % 12) * 0.5;
+  } else {
+    // Late-Night / Red-Eye bank (20:30 - 02:30 LT)
+    baseHr = 20.5 + ((h >>> 3) % 12) * 0.5;
+  }
   const normalizedHr = Math.round(((baseHr + minuteJitter * 0.4) % 24) * 12) / 12;
   const weeklyFreq = h % 3 === 0 ? 7 : h % 3 === 1 ? 6 : 5;
   return {
@@ -1158,11 +1126,15 @@ export function buildTimetableRoutePool(
     CPA_BACKGROUND_MAINLINE_HUBS.map((h) => [h.icao.toUpperCase(), h])
   );
 
-  // Count non-core personal routes to adapt long-tail frequency cleanly for 140+ route books
-  const personalTailCount = routes.filter((r) => {
+  // Count non-core personal routes to adapt long-haul frequency smartly for massive 140+ route books
+  const personalLongHaulCount = routes.filter((r) => {
     const o = r.hubIcao.toUpperCase();
     const d = r.destIcao.toUpperCase();
-    return !(o === homeBase && coreSeedDests.has(d));
+    if (o === homeBase && coreSeedDests.has(d)) return false;
+    const dist =
+      r.distanceNm || calculateGreatCircleNm(o, d, customAirports) || 1800;
+    const estMin = r.estMinutes || estimateMinutesFromNm(dist);
+    return estMin > 450;
   }).length;
 
   const allocWavePairs = (
@@ -1248,20 +1220,24 @@ export function buildTimetableRoutePool(
         : [0, 1, 2, 3, 4, 5, 6]
       : baseWave.activeDaysMask;
 
-    // For long-tail personal routes beyond core/mainline hubs (e.g. 140-route Route Book),
-    // assign balanced 2-4x/wk frequencies so ALL personal routes achieve 100% 7-day coverage within 182 tails
+    // P19.4 / DEC-023: Boost direct passenger personal routes from 2-3x/wk up to 5-7x/wk.
+    // High-value gateways (incl. HECA, KEWR, KLGA) & regional/medium routes always get 6-7x/wk;
+    // long-haul routes get 5-7x/wk (eliminating silent 2-3x/wk downgrades).
     if (isPersonalRoute && !boostedHours) {
       const h = fnv1a32(`personal-freq::${orig}::${dest}`);
-      const targetFreq =
-        personalTailCount > 45
-          ? isNonHomeBase
-            ? 2
-            : ete >= 480
-            ? 2
-            : 3
-          : isNonHomeBase
-          ? 3
-          : Math.min(7, baseWave.weeklyFreq);
+      const isGateway = HIGH_VALUE_DIRECT_GATEWAYS.has(dest);
+      let targetFreq: number;
+      if (isGateway) {
+        targetFreq = isNonHomeBase ? 6 : ete <= 720 ? 7 : 6;
+      } else if (ete <= 270) {
+        targetFreq = isNonHomeBase ? 6 : 7;
+      } else if (ete <= 450) {
+        targetFreq = isNonHomeBase ? 5 : 6 + (h % 2); // 6-7x/wk
+      } else if (ete <= 660) {
+        targetFreq = isNonHomeBase ? 5 : 5 + (h % 2); // 5-6x/wk
+      } else {
+        targetFreq = personalLongHaulCount > 55 && isNonHomeBase ? 5 : 5 + (h % 2); // 5-6x/wk
+      }
       waveHoursLocal = [waveHoursLocal[0]];
       weeklyFreq = targetFreq;
       activeDaysMask = buildActiveDaysMask(targetFreq, h);
@@ -1279,9 +1255,9 @@ export function buildTimetableRoutePool(
     templates.push({
       key: `${isRouteCargo ? 'cargo' : 'pax'}-${orig}-${dest}`,
       hubIcao: orig,
-      hubCity: resolveAirportMeta(orig, customAirports).city || orig,
+      hubCity: getPreferredZhCity(orig, resolveAirportMeta(orig, customAirports).city),
       destIcao: dest,
-      destCity: r.city || resolveAirportMeta(dest, customAirports).city || dest,
+      destCity: getPreferredZhCity(dest, r.city || resolveAirportMeta(dest, customAirports).city),
       region: r.region,
       occRegion,
       distanceNm: dist,
@@ -1371,9 +1347,12 @@ export function buildTimetableRoutePool(
         templates.push({
           key: `pax-bg-${homeBase}-${hub.icao}`,
           hubIcao: homeBase,
-          hubCity: resolveAirportMeta(homeBase, customAirports).city || homeBase,
+          hubCity: getPreferredZhCity(homeBase, resolveAirportMeta(homeBase, customAirports).city),
           destIcao: hub.icao,
-          destCity: hub.city || resolveAirportMeta(hub.icao, customAirports).city || hub.icao,
+          destCity: getPreferredZhCity(
+            hub.icao,
+            hub.city || resolveAirportMeta(hub.icao, customAirports).city
+          ),
           region: hub.region,
           occRegion: hub.occRegion,
           distanceNm: dist,
@@ -1417,9 +1396,12 @@ export function buildTimetableRoutePool(
       templates.push({
         key: `pax-fl-${homeBase}-${fb.icao}`,
         hubIcao: homeBase,
-        hubCity: resolveAirportMeta(homeBase, customAirports).city || homeBase,
+        hubCity: getPreferredZhCity(homeBase, resolveAirportMeta(homeBase, customAirports).city),
         destIcao: fb.icao,
-        destCity: resolveAirportMeta(fb.icao, customAirports).city || fb.city,
+        destCity: getPreferredZhCity(
+          fb.icao,
+          resolveAirportMeta(fb.icao, customAirports).city || fb.city
+        ),
         region: fb.region,
         occRegion,
         distanceNm: dist,
@@ -1480,8 +1462,12 @@ export function buildTimetableRoutePool(
       templates.push({
         key: `cargo-${homeBase}-${hub.icao}`,
         hubIcao: homeBase,
+        hubCity: getPreferredZhCity(homeBase, resolveAirportMeta(homeBase, customAirports).city),
         destIcao: hub.icao,
-        destCity: hub.city || resolveAirportMeta(hub.icao, customAirports).city || hub.icao,
+        destCity: getPreferredZhCity(
+          hub.icao,
+          hub.city || resolveAirportMeta(hub.icao, customAirports).city
+        ),
         region: hub.region,
         occRegion: hub.occRegion,
         distanceNm: dist,
@@ -1577,25 +1563,49 @@ export function makeTimetableSlotId(
   )}:${bucketMin}`;
 }
 
-function getPreferredTypesForTemplate(tpl: TimetableRouteTemplate): string[] {
+/**
+ * Range-Tiered Aircraft Selection Pools (P19.4 / DEC-023):
+ * - Short-haul (<= 4.5h): strictly prefers A21N -> B773 -> A333; widebody A359/B77W/A35K only if regional pool is 100% saturated.
+ * - Medium-haul (4.5-7.5h): prefers A333 -> B773 (<= 3,750 NM) -> A359; overflow B77W/A35K.
+ * - Long / ULH (> 7.5h): strictly A359 / A35K / B77W (100% long-haul widebody).
+ * - Cargo: strictly B748F / B744F (TIER4_CARGO).
+ */
+function getTypeTiersForTemplate(tpl: TimetableRouteTemplate): {
+  primaryTypes: string[];
+  overflowTypes: string[];
+} {
   if (tpl.isCargo) {
-    if (tpl.eteMinutes <= 560) return ['B744F', 'B748F'];
-    if (tpl.eteMinutes <= 840) return ['B748F', 'B744F'];
-    return ['B748F'];
+    if (tpl.eteMinutes <= 560) return { primaryTypes: ['B744F', 'B748F'], overflowTypes: [] };
+    if (tpl.eteMinutes <= 840) return { primaryTypes: ['B748F', 'B744F'], overflowTypes: [] };
+    return { primaryTypes: ['B748F'], overflowTypes: [] };
   }
-  if (tpl.eteMinutes <= 210) {
-    return ['A21N', 'B773', 'A333', 'A359'];
-  }
-  if (tpl.eteMinutes <= 330) {
-    return ['B773', 'A333', 'A21N', 'A359', 'B77W'];
+  if (tpl.eteMinutes <= 270) {
+    return {
+      primaryTypes: ['A21N', 'B773', 'A333'],
+      overflowTypes: ['A359', 'B77W', 'A35K'],
+    };
   }
   if (tpl.eteMinutes <= 450) {
-    return ['A333', 'B773', 'A359', 'B77W'];
+    const canUseB773 = tpl.distanceNm <= 3750;
+    return {
+      primaryTypes: canUseB773 ? ['A333', 'B773', 'A359'] : ['A333', 'A359'],
+      overflowTypes: ['B77W', 'A35K'],
+    };
   }
   if (tpl.eteMinutes <= 660) {
-    return ['A359', 'B77W', 'A35K', 'A333'];
+    return {
+      primaryTypes: ['A359', 'B77W', 'A35K'],
+      overflowTypes: [],
+    };
   }
-  return ['A35K', 'A359', 'B77W'];
+  return {
+    primaryTypes: ['A35K', 'A359', 'B77W'],
+    overflowTypes: [],
+  };
+}
+
+function getPreferredTypesForTemplate(tpl: TimetableRouteTemplate): string[] {
+  return getTypeTiersForTemplate(tpl).primaryTypes;
 }
 
 function getTurnaroundMinutesForTemplate(tpl: TimetableRouteTemplate): {
@@ -1604,16 +1614,17 @@ function getTurnaroundMinutesForTemplate(tpl: TimetableRouteTemplate): {
 } {
   if (tpl.isCargo) {
     return tpl.eteMinutes > 540
-      ? { outTurnMin: 210, baseTurnMin: 240 }
-      : { outTurnMin: 150, baseTurnMin: 180 };
+      ? { outTurnMin: 210, baseTurnMin: 180 }
+      : { outTurnMin: 150, baseTurnMin: 150 };
   }
   if (tpl.eteMinutes <= 240) {
-    return { outTurnMin: 75, baseTurnMin: 105 };
+    return { outTurnMin: 75, baseTurnMin: 90 };
   }
   if (tpl.eteMinutes <= 480) {
-    return { outTurnMin: 110, baseTurnMin: 150 };
+    return { outTurnMin: 110, baseTurnMin: 120 };
   }
-  return { outTurnMin: 180, baseTurnMin: 240 };
+  // Keep outTurnMin = 180 (preserves exact published return ETDs) while tightening AI base turn to 150m
+  return { outTurnMin: 180, baseTurnMin: 150 };
 }
 
 function formatShortUtcHm(ms: number): string {
@@ -1740,8 +1751,9 @@ export function buildAirlineTimetable(
   const airlineIcao = (profile.airlineIcao || 'CPA').toUpperCase();
   const callsignPrefix = (profile.callsignPrefix || 'CX').toUpperCase();
   const homeBase = (profile.homeBase || 'VHHH').toUpperCase();
-  const homeCity = resolveAirportMeta(homeBase, customAirports).city || homeBase;
+  const homeCity = getPreferredZhCity(homeBase, resolveAirportMeta(homeBase, customAirports).city);
   const pilotMode = profile.pilotMode === 'FREELANCE' ? 'FREELANCE' : 'CAREER';
+  const crewAllocator = createAiCrewAllocator(airlineIcao);
 
   const airlineFleet = fleet.filter(
     (ac) => (ac.airlineIcao || airlineIcao).toUpperCase() === airlineIcao
@@ -1987,7 +1999,7 @@ export function buildAirlineTimetable(
           flightNumber: normalizeFlightNumber(recFlightNo),
           pairedFlightNumber: matchingTpl?.outboundFlightNo || latestPastLog.log.flightNo,
           originIcao: arrIcao,
-          originCity: resolveAirportMeta(arrIcao, customAirports).city || arrIcao,
+          originCity: getPreferredZhCity(arrIcao, resolveAirportMeta(arrIcao, customAirports).city),
           destIcao: homeBase,
           destCity: homeCity,
           region: matchingTpl?.region || '自定义',
@@ -2004,7 +2016,7 @@ export function buildAirlineTimetable(
           routeId: matchingTpl?.routeId,
           flightTier: matchingTpl?.flightTier || 'TIER1_FLAGSHIP',
           cruiseFl: pickCruiseFl(eteMin, isCargoAircraftType(ac.type), false, recSlotId),
-          crewLabel: pickAiCrewLabel(airlineIcao, recSlotId),
+          crewLabel: crewAllocator.allocate(recSlotId, recAtdMs, recAtaMs),
           status: recStatus,
           isRecoveryFerry: true,
         };
@@ -2020,6 +2032,8 @@ export function buildAirlineTimetable(
 
   interface RawRotationInstance {
     tpl: TimetableRouteTemplate;
+    waveIdx: number;
+    isHighValueGateway: boolean;
     outFlightNo: string;
     inFlightNo: string;
     outEtdMs: number;
@@ -2115,6 +2129,8 @@ export function buildAirlineTimetable(
 
         rawRotations.push({
           tpl,
+          waveIdx,
+          isHighValueGateway: HIGH_VALUE_DIRECT_GATEWAYS.has(tplDest),
           outFlightNo,
           inFlightNo,
           outEtdMs,
@@ -2192,18 +2208,20 @@ export function buildAirlineTimetable(
   };
 
   const pickTailForRotation = (rot: RawRotationInstance): Aircraft | null => {
-    const repositionPadMs = rot.tpl.isNonHomeBase ? 120 * 60_000 : 60 * 60_000;
+    // baseTurnMin already reserves full hub ground turn after previous rotation; only pad non-homeBase positioning
+    const repositionPadMs = rot.tpl.isNonHomeBase ? 60 * 60_000 : 10 * 60_000;
     const needStart = rot.outEtdMs - repositionPadMs;
-    const needEnd = rot.inEtaMs + rot.baseTurnMin * 60_000 + (rot.tpl.isNonHomeBase ? 90 * 60_000 : 0);
+    const needEnd = rot.inEtaMs + rot.baseTurnMin * 60_000 + (rot.tpl.isNonHomeBase ? 45 * 60_000 : 0);
     // Aircraft range eligibility is evaluated against still-air route ETE (tpl.eteMinutes)
     const maxLegEte = rot.tpl.eteMinutes;
-    const preferredTypes = getPreferredTypesForTemplate(rot.tpl);
+    const { primaryTypes, overflowTypes } = getTypeTiersForTemplate(rot.tpl);
     const seed = fnv1a32(rot.rotationId);
+    const isShortOrMediumPax = !rot.tpl.isCargo && maxLegEte <= 450;
 
     const pickLeastLoadedInType = (list: Aircraft[]): Aircraft | null => {
       let bestAc: Aircraft | null = null;
+      let bestGapMs = Infinity;
       let bestMinutes = Infinity;
-      let bestFreeMs = Infinity;
       let bestTie = Infinity;
 
       for (let i = 0; i < list.length; i += 1) {
@@ -2212,54 +2230,91 @@ export function buildAirlineTimetable(
         if (isCargoAircraftType(tp) !== rot.tpl.isCargo) continue;
         if (getAircraftMaxEteMinutes(tp) < maxLegEte) continue;
         if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || maxLegEte > 450)) continue;
+        if (!rot.tpl.isCargo && maxLegEte > 450 && (tp === 'A21N' || tp === 'B773' || tp === 'A333')) {
+          continue;
+        }
         const reg = ac.registration.toUpperCase();
         const busy = tailBusyIntervals.get(reg) || [];
         if (hasIntervalOverlap(busy, needStart, needEnd)) continue;
 
+        // Best-fit tight turnaround packing: prefer the tail with the smallest idle gap
+        // right before needStart (minimizes Swiss-cheese timeline fragmentation so 80 widebodies
+        // can sustain maximum weekly long-haul frequency without starving routes!).
+        let prevEndMs = -Infinity;
+        for (let b = 0; b < busy.length; b += 1) {
+          const ivEnd = busy[b].endMs;
+          if (ivEnd <= needStart && ivEnd > prevEndMs) {
+            prevEndMs = ivEnd;
+          }
+        }
+        // Cap unused tails at a clean 12h bucket so brand-new tails still get drafted fairly
+        const gapMs = prevEndMs > -Infinity ? needStart - prevEndMs : 12 * 3600_000;
         const mins = tailAssignedMinutes.get(reg) || 0;
-        const lastFree = tailLastFreeMs.get(reg) || 0;
         const tie = (i + seed) % list.length;
+
+        // Bucket gap into 2-hour bands so tightly-packed tails win, with least-loaded breaking ties
+        const gapBand = Math.floor(gapMs / (2 * 3600_000));
+        const bestGapBand = Number.isFinite(bestGapMs) ? Math.floor(bestGapMs / (2 * 3600_000)) : Infinity;
+
         if (
-          mins < bestMinutes ||
-          (mins === bestMinutes && lastFree < bestFreeMs) ||
-          (mins === bestMinutes && lastFree === bestFreeMs && tie < bestTie)
+          gapBand < bestGapBand ||
+          (gapBand === bestGapBand && mins < bestMinutes) ||
+          (gapBand === bestGapBand && mins === bestMinutes && tie < bestTie)
         ) {
           bestAc = ac;
+          bestGapMs = gapMs;
           bestMinutes = mins;
-          bestFreeMs = lastFree;
           bestTie = tie;
         }
       }
       return bestAc;
     };
 
-    // Sort all eligible preferred types by LOWEST current utilization ratio (assignedRotations / fleetTypeCount)
-    const rankedTypes = preferredTypes
-      .filter((tp) => {
-        const list = fleetByType.get(tp);
-        if (!list || list.length === 0) return false;
-        if (isCargoAircraftType(tp) !== rot.tpl.isCargo) return false;
-        if (getAircraftMaxEteMinutes(tp) < maxLegEte) return false;
-        if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || maxLegEte > 450)) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const sizeA = Math.max(1, (fleetByType.get(a) || []).length);
-        const sizeB = Math.max(1, (fleetByType.get(b) || []).length);
-        const utilA = (typeAssignedRotations.get(a) || 0) / sizeA;
-        const utilB = (typeAssignedRotations.get(b) || 0) / sizeB;
-        if (Math.abs(utilA - utilB) > 0.0001) return utilA - utilB;
-        return ((seed + a.charCodeAt(0)) % 7) - ((seed + b.charCodeAt(0)) % 7);
-      });
+    const rankTypeTier = (types: string[], orderBiasStep: number): string[] => {
+      const eligible = types
+        .map((tp, idx) => ({ tp, idx }))
+        .filter(({ tp }) => {
+          const list = fleetByType.get(tp);
+          if (!list || list.length === 0) return false;
+          if (isCargoAircraftType(tp) !== rot.tpl.isCargo) return false;
+          if (getAircraftMaxEteMinutes(tp) < maxLegEte) return false;
+          if (tp === 'B773' && (rot.tpl.distanceNm > 3750 || maxLegEte > 450)) return false;
+          return true;
+        });
 
-    // Pass 1: Least-utilized compatible preferred type first
-    for (const tp of rankedTypes) {
+      eligible.sort((a, b) => {
+        const sizeA = Math.max(1, (fleetByType.get(a.tp) || []).length);
+        const sizeB = Math.max(1, (fleetByType.get(b.tp) || []).length);
+        const scoreA = (typeAssignedRotations.get(a.tp) || 0) / sizeA + a.idx * orderBiasStep;
+        const scoreB = (typeAssignedRotations.get(b.tp) || 0) / sizeB + b.idx * orderBiasStep;
+        if (Math.abs(scoreA - scoreB) > 0.0001) return scoreA - scoreB;
+        return ((seed + a.tp.charCodeAt(0)) % 7) - ((seed + b.tp.charCodeAt(0)) % 7);
+      });
+      return eligible.map((x) => x.tp);
+    };
+
+    // Pass 1: Strictly exhaust PRIMARY range-matched tier first (e.g. A21N -> B773 -> A333 for <= 4.5h)
+    const rankedPrimary = rankTypeTier(primaryTypes, isShortOrMediumPax ? 0.05 : 0.01);
+    for (const tp of rankedPrimary) {
       const found = pickLeastLoadedInType(fleetByType.get(tp) || []);
       if (found) return found;
     }
 
-    // Pass 2: Any remaining compatible aircraft in airline fleet
-    return pickLeastLoadedInType(assignableFleet);
+    // Pass 2: Overflow tier ONLY when primary tier has 0 free aircraft (keeps widebodies off short-haul!)
+    if (overflowTypes.length > 0) {
+      const rankedOverflow = rankTypeTier(overflowTypes, 0.02);
+      for (const tp of rankedOverflow) {
+        const found = pickLeastLoadedInType(fleetByType.get(tp) || []);
+        if (found) return found;
+      }
+    }
+
+    // Pass 3: Fallback for non-CPA / custom airline presets whose fleet uses non-CPA type codes (e.g. B789, A388)
+    const hasAnyStandardMatch = rankedPrimary.length > 0 || overflowTypes.some((tp) => (fleetByType.get(tp)?.length || 0) > 0);
+    if (!hasAnyStandardMatch) {
+      return pickLeastLoadedInType(assignableFleet);
+    }
+    return null;
   };
 
   const assignRotationBatch = (batch: RawRotationInstance[]) => {
@@ -2305,7 +2360,7 @@ export function buildAirlineTimetable(
     // Reserve tail interval & update load-balancing counters (only if not already reserved by claimedTask)
     if (!claimedTask) {
       const freeAtMs = rot.inEtaMs + rot.baseTurnMin * 60_000;
-      addBusy(regUpper, rot.outEtdMs - 45 * 60_000, freeAtMs);
+      addBusy(regUpper, rot.outEtdMs, freeAtMs);
       recordTailLoad(assignedAc, rot.tpl.eteMinutes * 2, freeAtMs);
     }
 
@@ -2343,7 +2398,28 @@ export function buildAirlineTimetable(
     }
 
     const tplHubIcao = rot.tpl.hubIcao.toUpperCase();
-    const tplHubCity = rot.tpl.hubCity || resolveAirportMeta(tplHubIcao, customAirports).city || tplHubIcao;
+    const tplHubCity =
+      rot.tpl.hubCity ||
+      getPreferredZhCity(tplHubIcao, resolveAirportMeta(tplHubIcao, customAirports).city);
+
+    // P19.4 Anti-Cloning Crew Allocation: short quick-turn rotations share one crew across [outEtd..inEta];
+    // longer sectors allocate independent non-overlapping crews per leg.
+    const sameCrewRoundTrip = emitOut && emitIn && !claimedOutTask && !claimedInTask && rot.outTurnMin <= 120;
+    const sharedCrew = sameCrewRoundTrip
+      ? crewAllocator.allocate(rot.outSlotId, rot.outEtdMs, rot.inEtaMs)
+      : undefined;
+    const outCrewLabel = claimedOutTask
+      ? 'PIC / Crew'
+      : sharedCrew ||
+        (emitOut
+          ? crewAllocator.allocate(rot.outSlotId, rot.outEtdMs, rot.outEtaMs)
+          : '');
+    const inCrewLabel = claimedInTask
+      ? 'PIC / Crew'
+      : sharedCrew ||
+        (emitIn
+          ? crewAllocator.allocate(rot.inSlotId, rot.inEtdMs, rot.inEtaMs)
+          : '');
 
     const outSlot: ScheduledFlightSlot | null = emitOut
       ? {
@@ -2374,9 +2450,7 @@ export function buildAirlineTimetable(
           flightTier: rot.tpl.flightTier,
           opsRestriction: rot.tpl.opsRestriction,
           cruiseFl: pickCruiseFl(rot.outDurMin, rot.tpl.isCargo, true, rot.outSlotId),
-          crewLabel: claimedOutTask
-            ? 'PIC / Crew'
-            : pickAiCrewLabel(airlineIcao, rot.outSlotId),
+          crewLabel: outCrewLabel,
           status: outStatus,
           claimedTaskId: claimedOutTask?.id,
           turnaroundMinAfter: rot.outTurnMin,
@@ -2414,9 +2488,7 @@ export function buildAirlineTimetable(
           flightTier: rot.tpl.flightTier,
           opsRestriction: rot.tpl.opsRestriction,
           cruiseFl: pickCruiseFl(rot.inDurMin, rot.tpl.isCargo, false, rot.inSlotId),
-          crewLabel: claimedInTask
-            ? 'PIC / Crew'
-            : pickAiCrewLabel(airlineIcao, rot.inSlotId),
+          crewLabel: inCrewLabel,
           status: inStatus,
           claimedTaskId: claimedInTask?.id,
           prevLegFlightNo: outSlot?.flightNumber,
@@ -2440,9 +2512,11 @@ export function buildAirlineTimetable(
     }
   };
 
-  // Priority 1: Core passenger routes (guaranteed 36/36 100% weekly coverage)
+  // Priority 1: Core passenger routes primary wave (guaranteed 36/36 100% weekly coverage)
   assignRotationBatch(
-    rawRotations.filter((r) => !r.tpl.isBackgroundBoost && !r.tpl.isPersonalRoute && !r.tpl.isCargo)
+    rawRotations.filter(
+      (r) => !r.tpl.isBackgroundBoost && !r.tpl.isPersonalRoute && !r.tpl.isCargo && r.waveIdx === 0
+    )
   );
 
   // Priority 2 (6B): Built-In 12 Multi-Leg Fifth-Freedom & Technical-Stop Chains (P19 / DEC-018)
@@ -2744,7 +2818,9 @@ export function buildAirlineTimetable(
             inRouteBook: false,
             flightTier: tier,
             cruiseFl: pickCruiseFl(ls.ete, def.isCargo, ls.dir === 'OUTBOUND', ls.slotId),
-            crewLabel: cTask ? 'PIC / Crew' : pickAiCrewLabel(airlineIcao, ls.slotId),
+            crewLabel: cTask
+              ? 'PIC / Crew'
+              : crewAllocator.allocate(ls.slotId, ls.etdMs, ls.etaMs),
             status: legStatus,
             claimedTaskId: cTask?.id,
             turnaroundMinAfter: ls.turnAfter,
@@ -2808,17 +2884,106 @@ export function buildAirlineTimetable(
     chains.sort((a, b) => a.firstEtdMs - b.firstEtdMs);
   }
 
-  // Priority 3: User Personal Routes (homeBase & non-homeBase; ensures 100% 7-day AI coverage for all collected routes!)
-  assignRotationBatch(
-    rawRotations.filter((r) => Boolean(r.tpl.isPersonalRoute))
+  // Helper: partition a batch of single-wave rotations into staggered round-robin frequency passes
+  // (pass 0..N), chronologically sorted within each pass to minimize timeline fragmentation.
+  const buildStaggeredRoundRobinPasses = (
+    list: RawRotationInstance[],
+    prioritizeHomeBaseFirst = true
+  ): RawRotationInstance[][] => {
+    const byRoute = new Map<string, RawRotationInstance[]>();
+    for (const r of list) {
+      const arr = byRoute.get(r.tpl.key) || [];
+      arr.push(r);
+      byRoute.set(r.tpl.key, arr);
+    }
+    const routeEntries = Array.from(byRoute.entries()).map(([key, rots]) => {
+      rots.sort((a, b) => a.outEtdMs - b.outEtdMs);
+      const offset = fnv1a32(`rr::${key}`) % Math.max(1, rots.length);
+      const staggered = rots.map((_, i) => rots[(i + offset) % rots.length]);
+      return {
+        key,
+        isNonHomeBase: Boolean(rots[0]?.tpl.isNonHomeBase),
+        isGateway: Boolean(rots[0]?.isHighValueGateway),
+        staggered,
+      };
+    });
+    routeEntries.sort((a, b) => {
+      if (prioritizeHomeBaseFirst && a.isNonHomeBase !== b.isNonHomeBase) {
+        return a.isNonHomeBase ? 1 : -1;
+      }
+      if (a.isGateway !== b.isGateway) return a.isGateway ? -1 : 1;
+      return a.key.localeCompare(b.key);
+    });
+    const maxLen = routeEntries.reduce((m, e) => Math.max(m, e.staggered.length), 0);
+    const passes: RawRotationInstance[][] = [];
+    for (let pass = 0; pass < maxLen; pass += 1) {
+      const passBatch: RawRotationInstance[] = [];
+      for (const entry of routeEntries) {
+        if (pass < entry.staggered.length) {
+          passBatch.push(entry.staggered[pass]);
+        }
+      }
+      passBatch.sort((a, b) => a.outEtdMs - b.outEtdMs || a.outSlotId.localeCompare(b.outSlotId));
+      passes.push(passBatch);
+    }
+    return passes;
+  };
+
+  // Stage 3 & 5 Split-Pass Fairness:
+  // First guarantee Flagships/Key Gateways (EGLL/KJFK/YSSY/HECA/KEWR/KLGA) passes 0..4 (5x/wk),
+  // then advance ALL remaining Personal & Background direct PAX routes through passes 0..4
+  // (preventing ANY route from starving to 0x/wk even at 193 simultaneous routes!),
+  // then top up Flagships & Remaining routes through passes 5..7 (6-7x/wk).
+  const isFlagshipStage3 = (r: RawRotationInstance) =>
+    !r.tpl.isCargo &&
+    r.waveIdx === 0 &&
+    (Boolean(r.tpl.isPersonalRoute) || Boolean(r.tpl.isBackgroundBoost)) &&
+    !r.tpl.isNonHomeBase &&
+    FLAGSHIP_TRUNK_GATEWAYS.has(r.tpl.destIcao.toUpperCase());
+
+  const flagshipPasses = buildStaggeredRoundRobinPasses(
+    rawRotations.filter(isFlagshipStage3),
+    true
+  );
+  const remainingPasses = buildStaggeredRoundRobinPasses(
+    rawRotations.filter(
+      (r) =>
+        !r.tpl.isCargo &&
+        r.waveIdx === 0 &&
+        (Boolean(r.tpl.isPersonalRoute) || Boolean(r.tpl.isBackgroundBoost)) &&
+        !isFlagshipStage3(r)
+    ),
+    true
   );
 
-  // Priority 4: High-Frequency Background Mainline PAX & Full Cargo Backbone Waves (load-balanced across all 8 types)
-  assignRotationBatch(
-    rawRotations.filter(
-      (r) => !r.tpl.isPersonalRoute && (Boolean(r.tpl.isBackgroundBoost) || r.tpl.isCargo)
-    )
-  );
+  // Stage 3A: Flagship Trunks & Key Gateways base 5 passes
+  for (let p = 0; p < Math.min(5, flagshipPasses.length); p += 1) {
+    assignRotationBatch(flagshipPasses[p]);
+  }
+
+  // Stage 4: Full Cargo Backbone (dedicated B748F / B744F fleet, independent of passenger widebodies)
+  assignRotationBatch(rawRotations.filter((r) => r.tpl.isCargo));
+
+  // Stage 5A: Remaining Personal & Background Direct PAX base 5 passes (guarantees 100% 7-day coverage!)
+  for (let p = 0; p < Math.min(5, remainingPasses.length); p += 1) {
+    assignRotationBatch(remainingPasses[p]);
+  }
+
+  // Stage 3B: Top up Flagship Trunks & Key Gateways to 6-7x/wk
+  for (let p = 5; p < flagshipPasses.length; p += 1) {
+    assignRotationBatch(flagshipPasses[p]);
+  }
+
+  // Stage 5B: Top up Remaining Personal & Background Direct PAX to 6-7x/wk
+  for (let p = 5; p < remainingPasses.length; p += 1) {
+    assignRotationBatch(remainingPasses[p]);
+  }
+
+  // Stage 6: Multi-Daily Extra Waves (waveIdx >= 1 across Core, Personal & Background PAX, wave 1 before wave 2..4)
+  const extraPaxWaves = rawRotations
+    .filter((r) => !r.tpl.isCargo && r.waveIdx >= 1)
+    .sort((a, b) => a.waveIdx - b.waveIdx || a.outEtdMs - b.outEtdMs);
+  assignRotationBatch(extraPaxWaves);
 
   // 7. Sort per-tail schedules & attach prevLegSummary (so base departures know which AI inbound arrived before them!)
   const upcomingByReg: Record<string, AircraftUpcomingFlight[]> = {};
@@ -3010,7 +3175,9 @@ export function buildFidsRows(
     if (refTimeMs < pastLookbackMs || refTimeMs > futureCutoffMs) continue;
 
     if (q) {
-      const hay = `${slot.flightNumber} ${slot.originIcao} ${slot.destIcao} ${slot.originCity} ${slot.destCity} ${slot.aircraftReg} ${slot.aircraftType}`.toUpperCase();
+      const origZh = getPreferredZhCity(slot.originIcao, slot.originCity);
+      const destZh = getPreferredZhCity(slot.destIcao, slot.destCity);
+      const hay = `${slot.flightNumber} ${slot.originIcao} ${slot.destIcao} ${slot.originCity} ${slot.destCity} ${origZh} ${destZh} ${slot.aircraftReg} ${slot.aircraftType}`.toUpperCase();
       if (!hay.includes(q)) continue;
     }
 

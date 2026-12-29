@@ -25,6 +25,7 @@ import {
   CompanyNetworkCategory,
   CompanyNetworkEntry,
 } from '../utils/scheduleTimetableEngine';
+import { formatLocalizedAirportCity } from '../utils/airportCityZh';
 import { resolveAirportMeta } from '../utils/timeUtils';
 
 interface CompanyNetworkPanelProps {
@@ -116,12 +117,23 @@ export const CompanyNetworkPanel: React.FC<CompanyNetworkPanelProps> = ({
         return false;
       }
       if (!q) return true;
+      const localizedDest = formatLocalizedAirportCity(
+        e.destIcao,
+        e.destCity,
+        isZh,
+        customAirports
+      );
+      const localizedVia = e.viaIcao
+        ? formatLocalizedAirportCity(e.viaIcao, e.viaCity, isZh, customAirports)
+        : '';
       return (
         e.destIcao.toUpperCase().includes(q) ||
         e.destIata.toUpperCase().includes(q) ||
         e.destCity.toUpperCase().includes(q) ||
+        localizedDest.toUpperCase().includes(q) ||
         (e.viaIcao && e.viaIcao.toUpperCase().includes(q)) ||
         (e.viaCity && e.viaCity.toUpperCase().includes(q)) ||
+        (localizedVia && localizedVia.toUpperCase().includes(q)) ||
         e.outboundFlightNo.toUpperCase().includes(q) ||
         e.inboundFlightNo.toUpperCase().includes(q) ||
         e.preferredTypes.some((tp) => tp.toUpperCase().includes(q))
@@ -202,7 +214,7 @@ export const CompanyNetworkPanel: React.FC<CompanyNetworkPanelProps> = ({
             <Radio className="w-3.5 h-3.5" />
             <span>
               {isZh
-                ? `${directory.hubCity} (${directory.hubIcao}) 出发`
+                ? `${formatLocalizedAirportCity(directory.hubIcao, directory.hubCity, true, customAirports)} (${directory.hubIcao}) 出发`
                 : `${directory.hubIcao} Hub`}
             </span>
           </span>
@@ -382,9 +394,24 @@ export const CompanyNetworkPanel: React.FC<CompanyNetworkPanelProps> = ({
                     {/* Line 2: City + Distance/Time + Badges (flex-wrap safe at 390px) */}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <span className="font-medium text-slate-100 whitespace-nowrap">
-                        {entry.isMultiLeg && entry.viaCity
-                          ? `${isZh ? '经' : 'Via'} ${entry.viaCity} · ${entry.destCity}`
-                          : `${entry.destCity} (${entry.destIata})`}
+                        {entry.isMultiLeg && entry.viaIcao
+                          ? `${isZh ? '经' : 'Via'} ${formatLocalizedAirportCity(
+                              entry.viaIcao,
+                              entry.viaCity,
+                              isZh,
+                              customAirports
+                            )} · ${formatLocalizedAirportCity(
+                              entry.destIcao,
+                              entry.destCity,
+                              isZh,
+                              customAirports
+                            )}`
+                          : `${formatLocalizedAirportCity(
+                              entry.destIcao,
+                              entry.destCity,
+                              isZh,
+                              customAirports
+                            )} (${entry.destIata})`}
                       </span>
                       <span
                         className={`text-[10px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${srcBadge.cls}`}

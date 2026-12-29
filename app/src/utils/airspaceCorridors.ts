@@ -71,7 +71,8 @@ function isEastOrSeAsia([lon, lat]: [number, number]): boolean {
 }
 
 function isEurope([lon, lat]: [number, number]): boolean {
-  if (lon < -12 || lon > 33 || lat < 34 || lat > 72) return false;
+  // Include Iceland (BIKF at -22.6°E, 64°N) down to Iberia/Mediterranean/Turkey
+  if (lon < -26 || lon > 33 || lat < 34 || lat > 72) return false;
   // Exclude European Russia
   if (lon >= 28 && lat >= 44) return false;
   return true;

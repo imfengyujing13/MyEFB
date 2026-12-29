@@ -538,6 +538,10 @@ export const zhCN = {
     claimedLabel: '已预约',
     nextLegBtn: '约下程',
     empty: '当前时间窗内无匹配航班。',
+    clockSim: 'SIM',
+    clockReal: 'REAL',
+    clockPaused: '暂停',
+    baseClockLabel: '基地',
   },
   onboarding: {
     title: '欢迎进入 MyEFB',
