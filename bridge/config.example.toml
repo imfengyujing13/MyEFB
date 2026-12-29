@@ -1,0 +1,20 @@
+# MyEFB MSFS Light Bridge — Example Config
+# Copy this file to `config.local.toml` (already ignored by .gitignore) before filling real values.
+# NEVER commit `config.local.toml` or any real credentials to Git!
+
+callsign = ""
+
+[local]
+port = 18765
+poll_interval_sec = 1.0
+output_json = "./telemetry_latest.json"
+
+[supabase]
+# Optional: set enabled = true only if you ran `bridge/supabase_telemetry_optional.sql`
+enabled = false
+url = "https://<YOUR_SUPABASE_PROJECT>.supabase.co"
+# ONLY use your public `anon` / `publishable` key — NEVER use `service_role`!
+anon_key = "<YOUR_SUPABASE_ANON_KEY>"
+email = "<YOUR_MYEFB_LOGIN_EMAIL>"
+password = "<YOUR_MYEFB_LOGIN_PASSWORD>"
+cruise_interval_sec = 45

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -39,9 +39,16 @@ import {
   DispatchStatus,
   DispatchTask,
   FlightLogEntry,
+  FlightTelemetryEventLog,
+  LiveSimTelemetrySnapshot,
   PilotProfile,
   RoutePair,
 } from '../types/efb';
+import {
+  hasAnyOoooIData,
+  mergeOoooIEvents,
+  recomputeOoooIDurations,
+} from '../services/telemetryService';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import {
   checkFlightNumberConflicts,
@@ -91,6 +98,7 @@ interface DispatchViewProps {
   logs: FlightLogEntry[];
   routes: RoutePair[];
   timetable?: AirlineTimetableSnapshot;
+  liveTelemetry?: LiveSimTelemetrySnapshot | null;
   customAirports: Record<string, AirportMeta>;
   onOpenNewDispatch: () => void;
   onOpenOccModal: () => void;
@@ -239,6 +247,7 @@ interface TaskCardProps {
   allTasks: DispatchTask[];
   logs: FlightLogEntry[];
   timetable?: AirlineTimetableSnapshot;
+  liveTelemetry?: LiveSimTelemetrySnapshot | null;
   isHero: boolean;
   profile: PilotProfile;
   fleet: Aircraft[];
@@ -264,6 +273,7 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   allTasks,
   logs,
   timetable,
+  liveTelemetry,
   isHero,
   profile,
   fleet,
@@ -301,6 +311,13 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
   const [editingRoute, setEditingRoute] = useState<boolean>(false);
   const [showPriorOutbound, setShowPriorOutbound] = useState<boolean>(false);
   const [showOfpBriefing, setShowOfpBriefing] = useState<boolean>(false);
+  const [showOoooIDrawer, setShowOoooIDrawer] = useState<boolean>(false);
+  const [editingOoooI, setEditingOoooI] = useState<boolean>(false);
+  const [oooiBackfilledTip, setOoooIBackfilledTip] = useState<boolean>(false);
+  const [manualOutUtc, setManualOutUtc] = useState<string>('');
+  const [manualOffUtc, setManualOffUtc] = useState<string>('');
+  const [manualOnUtc, setManualOnUtc] = useState<string>('');
+  const [manualInUtc, setManualInUtc] = useState<string>('');
   const [copiedMetarKey, setCopiedMetarKey] = useState<string | null>(null);
   const [copiedFlight, setCopiedFlight] = useState<boolean>(false);
   const [copiedRoute, setCopiedRoute] = useState<boolean>(false);
@@ -469,9 +486,58 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
     setEditingRoute(false);
     setShowPriorOutbound(false);
     setShowOfpBriefing(false);
+    setShowOoooIDrawer(false);
+    setEditingOoooI(false);
     setShowAllReturnSlots(false);
     setShowCustomTurnaround(false);
   }, [task.id, task.status]);
+
+  const effectiveOoooI: FlightTelemetryEventLog = useMemo(() => {
+    const saved = activeLeg?.oooi || task.oooi;
+    const incoming = isHero && liveTelemetry ? liveTelemetry.events : undefined;
+    return recomputeOoooIDurations(mergeOoooIEvents(saved, incoming, false));
+  }, [activeLeg?.oooi, task.oooi, isHero, liveTelemetry]);
+
+  const hasOoooIData = useMemo(() => hasAnyOoooIData(effectiveOoooI), [effectiveOoooI]);
+
+  const handleOpenManualOoooI = () => {
+    setManualOutUtc(effectiveOoooI.outUtc ? isoToUtcInput(effectiveOoooI.outUtc) : '');
+    setManualOffUtc(effectiveOoooI.offUtc ? isoToUtcInput(effectiveOoooI.offUtc) : '');
+    setManualOnUtc(effectiveOoooI.onUtc ? isoToUtcInput(effectiveOoooI.onUtc) : '');
+    setManualInUtc(effectiveOoooI.inUtc ? isoToUtcInput(effectiveOoooI.inUtc) : '');
+    setEditingOoooI(true);
+  };
+
+  const handleSaveManualOoooI = () => {
+    const nextOoooI = recomputeOoooIDurations({
+      ...effectiveOoooI,
+      outUtc: manualOutUtc ? utcInputToIso(manualOutUtc) : undefined,
+      offUtc: manualOffUtc ? utcInputToIso(manualOffUtc) : undefined,
+      onUtc: manualOnUtc ? utcInputToIso(manualOnUtc) : undefined,
+      inUtc: manualInUtc ? utcInputToIso(manualInUtc) : undefined,
+    });
+    onUpdateActiveLeg(task.id, activeLegSide, { oooi: nextOoooI });
+    setEditingOoooI(false);
+  };
+
+  const handleBackfillFromOoooI = () => {
+    const merged = recomputeOoooIDurations(effectiveOoooI);
+    const patch: Partial<DispatchLegPlan> = { oooi: merged };
+    const startUtc = merged.offUtc || merged.outUtc;
+    const endUtc = merged.onUtc || merged.inUtc;
+    if (startUtc) {
+      patch.atdUtc = startUtc;
+      setAtdInputUtc(isoToUtcInput(startUtc));
+      triggerPulse(setAtdPulse, atdPulseTimerRef);
+    }
+    if (endUtc) {
+      setAtaUserEdited(true);
+      setTimeInputUtc(isoToUtcInput(endUtc));
+    }
+    onUpdateActiveLeg(task.id, activeLegSide, patch);
+    setOoooIBackfilledTip(true);
+    window.setTimeout(() => setOoooIBackfilledTip(false), 1800);
+  };
 
   // Keep Block 2 timestamp prefill strictly consistent with live ETA / Turnaround official ETD unless user manually edited ATA
   React.useEffect(() => {
@@ -1276,6 +1342,258 @@ const DispatchTaskCard: React.FC<TaskCardProps> = ({
                 <span>{isZh ? '按当前时钟推出起飞' : 'Depart Now'}</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* P20 Live MSFS Telemetry Strip, Warning Banner & Collapsible OOOI Drawer (Active Tasks) */}
+        {task.status !== 'COMPLETED' && (
+          <div className="space-y-2">
+            {/* High-Contrast Warning Banner (CRASHED / DISCONNECTED / STALE_HEARTBEAT / PAUSED) */}
+            {isHero && liveTelemetry && liveTelemetry.warnings.length > 0 && (
+              <div
+                className={`rounded-xl px-3.5 py-2 border text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
+                  liveTelemetry.warnings.includes('CRASHED') ||
+                  liveTelemetry.warnings.includes('DISCONNECTED') ||
+                  liveTelemetry.warnings.includes('STALE_HEARTBEAT')
+                    ? 'bg-rose-500/20 border-rose-500/60 text-rose-100'
+                    : 'bg-amber-500/20 border-amber-500/55 text-amber-100'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>
+                    {liveTelemetry.warnings.includes('CRASHED')
+                      ? t.telemetry.warnCrashed
+                      : liveTelemetry.warnings.includes('DISCONNECTED')
+                      ? t.telemetry.warnDisconnected
+                      : liveTelemetry.warnings.includes('STALE_HEARTBEAT')
+                      ? t.telemetry.warnStale
+                      : t.telemetry.warnPaused}
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] opacity-90 whitespace-nowrap">
+                  {liveTelemetry.warnings.join(' · ')}
+                </span>
+              </div>
+            )}
+
+            {/* Compact Single-Line Live Telemetry Metrics Strip */}
+            {((isHero && liveTelemetry) || hasOoooIData) && (
+              <div className="rounded-xl bg-[#0B0F19]/90 border border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-mono">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-slate-300">
+                  {isHero && liveTelemetry && (
+                    <>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${
+                          liveTelemetry.source === 'MOCK_REPLAY'
+                            ? 'bg-sky-500/15 text-sky-300 border-sky-400/40'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        }`}
+                      >
+                        {liveTelemetry.phase}
+                      </span>
+                      <span className="whitespace-nowrap">
+                        <strong className="text-white">
+                          {liveTelemetry.altitudeFt >= 10000
+                            ? `FL${Math.round(liveTelemetry.altitudeFt / 100)}`
+                            : `${liveTelemetry.altitudeFt}ft`}
+                        </strong>
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="whitespace-nowrap">
+                        <strong className="text-white">{liveTelemetry.groundSpeedKt} kt</strong>
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="whitespace-nowrap text-[#38BDF8]">
+                        FOB {(liveTelemetry.fuelRemKg / 1000).toFixed(1)}T
+                      </span>
+                    </>
+                  )}
+                  {effectiveOoooI.blockTimeMin !== undefined && (
+                    <span className="whitespace-nowrap text-slate-200">
+                      BLK <strong>{formatDurationMinutes(effectiveOoooI.blockTimeMin)}</strong>
+                    </span>
+                  )}
+                  {effectiveOoooI.flightTimeMin !== undefined && (
+                    <span className="whitespace-nowrap text-emerald-300">
+                      FLT <strong>{formatDurationMinutes(effectiveOoooI.flightTimeMin)}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOoooIDrawer((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-sans font-medium text-[#38BDF8] hover:text-sky-200 transition whitespace-nowrap"
+                >
+                  {showOoooIDrawer ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t.telemetry.oooiDrawerTitle}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Subtle OOOI Manual Entry Trigger when no telemetry yet */}
+            {!(isHero && liveTelemetry) && !hasOoooIData && expandedDetails && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowOoooIDrawer((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400 hover:text-[#38BDF8] transition"
+                >
+                  {showOoooIDrawer ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                  <span>{t.telemetry.oooiDrawerTitle}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Collapsible OOOI / TOC / S/C / TOD Drawer (Default Collapsed) */}
+            {showOoooIDrawer && (
+              <div className="rounded-xl bg-[#0B0F19] border border-slate-800 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] font-semibold text-[#38BDF8]">
+                    {t.telemetry.oooiDrawerTitle}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {hasOoooIData && (
+                      <button
+                        type="button"
+                        onClick={handleBackfillFromOoooI}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#006564]/50 hover:bg-[#006564]/75 border border-[#38BDF8]/40 text-[11px] font-medium text-white transition whitespace-nowrap"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>
+                          {oooiBackfilledTip
+                            ? t.telemetry.backfilledDone
+                            : t.telemetry.backfillAtdAtaBtn}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editingOoooI ? setEditingOoooI(false) : handleOpenManualOoooI()
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 transition whitespace-nowrap"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>
+                        {editingOoooI ? t.telemetry.cancelEditBtn : t.telemetry.manualEditBtn}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {!editingOoooI ? (
+                  hasOoooIData ? (
+                    <div className="space-y-1.5 font-mono text-[11px]">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-200">
+                        {effectiveOoooI.outUtc && (
+                          <span className="whitespace-nowrap">
+                            <span className="text-slate-500">OUT</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.outUtc)}
+                          </span>
+                        )}
+                        {effectiveOoooI.offUtc && (
+                          <span className="whitespace-nowrap">
+                            <span className="text-slate-500">OFF</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.offUtc)}
+                          </span>
+                        )}
+                        {effectiveOoooI.tocUtc && (
+                          <span className="whitespace-nowrap text-sky-300">
+                            <span className="text-slate-500">TOC</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.tocUtc)}
+                            {effectiveOoooI.tocFl ? ` FL${effectiveOoooI.tocFl}` : ''}
+                          </span>
+                        )}
+                        {effectiveOoooI.stepClimbs?.map((sc, i) => (
+                          <span
+                            key={`${sc.startUtc}-${i}`}
+                            className="whitespace-nowrap text-violet-300"
+                          >
+                            <span className="text-slate-500">S/C</span> FL{sc.fromFl}→FL{sc.toFl}{' '}
+                            ({formatUtcZulu(sc.reachedUtc)})
+                          </span>
+                        ))}
+                        {effectiveOoooI.todUtc && (
+                          <span className="whitespace-nowrap text-amber-300">
+                            <span className="text-slate-500">TOD</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.todUtc)}
+                            {effectiveOoooI.todFl ? ` FL${effectiveOoooI.todFl}` : ''}
+                          </span>
+                        )}
+                        {effectiveOoooI.onUtc && (
+                          <span className="whitespace-nowrap">
+                            <span className="text-slate-500">ON</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.onUtc)}
+                          </span>
+                        )}
+                        {effectiveOoooI.inUtc && (
+                          <span className="whitespace-nowrap">
+                            <span className="text-slate-500">IN</span>{' '}
+                            {formatUtcZulu(effectiveOoooI.inUtc)}
+                          </span>
+                        )}
+                        {effectiveOoooI.touchdownFpm !== undefined && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35 whitespace-nowrap">
+                            TD {effectiveOoooI.touchdownFpm} fpm
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-500">{t.telemetry.oooiEmptyHint}</div>
+                  )
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[10px] font-mono text-slate-400 block mb-1">
+                          OUT (UTC)
+                        </label>
+                        <UtcDatetimePicker value={manualOutUtc} onChange={setManualOutUtc} />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-mono text-slate-400 block mb-1">
+                          OFF (UTC)
+                        </label>
+                        <UtcDatetimePicker value={manualOffUtc} onChange={setManualOffUtc} />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-mono text-slate-400 block mb-1">
+                          ON (UTC)
+                        </label>
+                        <UtcDatetimePicker value={manualOnUtc} onChange={setManualOnUtc} />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-mono text-slate-400 block mb-1">
+                          IN (UTC)
+                        </label>
+                        <UtcDatetimePicker value={manualInUtc} onChange={setManualInUtc} />
+                      </div>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleSaveManualOoooI}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#006564] hover:bg-[#008987] text-xs font-semibold text-white transition"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{t.telemetry.saveOoooIBtn}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -2706,6 +3024,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
   logs,
   routes,
   timetable,
+  liveTelemetry,
   customAirports,
   onOpenNewDispatch,
   onOpenOccModal,
@@ -2948,6 +3267,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                   allTasks={dispatches}
                   logs={logs}
                   timetable={timetable}
+                  liveTelemetry={liveTelemetry}
                   isHero={idx === 0}
                   profile={profile}
                   fleet={fleet}
@@ -2983,6 +3303,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                     allTasks={dispatches}
                     logs={logs}
                     timetable={timetable}
+                    liveTelemetry={null}
                     isHero={false}
                     profile={profile}
                     fleet={fleet}
@@ -3013,6 +3334,7 @@ export const DispatchView: React.FC<DispatchViewProps> = ({
                 allTasks={dispatches}
                 logs={logs}
                 timetable={timetable}
+                liveTelemetry={idx === 0 ? liveTelemetry : null}
                 isHero={idx === 0}
                 profile={profile}
                 fleet={fleet}

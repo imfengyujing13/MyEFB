@@ -1,0 +1,11 @@
+config.local.toml
+.env
+.env.local
+*.log
+telemetry_latest.json
+*.tmp
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec

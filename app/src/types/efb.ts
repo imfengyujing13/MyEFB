@@ -41,6 +41,70 @@ export type DestinationTier =
   | 'REGIONAL_CITY'
   | 'HIDDEN_GEM';
 
+// ============================================================================
+// P20 MSFS SimConnect Light Bridge Telemetry Types (Purely Optional / Zero-Breaking)
+// ============================================================================
+
+export type TelemetrySourceMode = 'OFF' | 'LOCAL_POLL' | 'SUPABASE' | 'REPLAY';
+
+export type LiveSimTelemetryPhase =
+  | 'PREFLIGHT'
+  | 'TAXI_OUT'
+  | 'CLIMB'
+  | 'CRUISE'
+  | 'DESCENT'
+  | 'TAXI_IN'
+  | 'SHUTDOWN';
+
+export type LiveSimTelemetryWarning =
+  | 'PAUSED'
+  | 'CRASHED'
+  | 'DISCONNECTED'
+  | 'STALE_HEARTBEAT';
+
+export interface StepClimbEvent {
+  fromFl: number;
+  toFl: number;
+  startUtc: string;
+  reachedUtc: string;
+}
+
+export interface FlightTelemetryEventLog {
+  outUtc?: string;
+  offUtc?: string;
+  tocUtc?: string;
+  tocFl?: number;
+  stepClimbs?: StepClimbEvent[];
+  todUtc?: string;
+  todFl?: number;
+  onUtc?: string;
+  inUtc?: string;
+  blockTimeMin?: number;
+  flightTimeMin?: number;
+  touchdownFpm?: number;
+}
+
+export interface LiveSimTelemetrySnapshot {
+  source: 'SIMCONNECT' | 'MOCK_REPLAY';
+  sessionId: string;
+  updatedAtRealMs: number;
+  simTimeUtc: string;
+  altitudeFt: number;
+  groundSpeedKt: number;
+  verticalSpeedFpm: number;
+  headingDeg: number;
+  fuelRemKg: number;
+  onGround: boolean;
+  enginesRunning: boolean;
+  parkingBrakeSet: boolean;
+  phase: LiveSimTelemetryPhase;
+  warnings: LiveSimTelemetryWarning[];
+  events: FlightTelemetryEventLog;
+  callsign?: string;
+  lat?: number;
+  lon?: number;
+}
+
 export interface PilotProfile {
   homeBase: string;        // e.g., 'VHHH'
   clockAirportIcao: string; // Top-right local clock airport ICAO (defaults to homeBase)
@@ -69,6 +133,11 @@ export interface PilotProfile {
   onboardingCompleted?: boolean; // Legacy snapshots auto-migrate to true; fresh installs start false
   // Airspace Corridor Policy (P19)
   avoidRussianAirspace?: boolean; // Default true: route Asia<->Europe via Central Asia & Asia<->NA via North Pacific
+  // MSFS SimConnect Light Bridge Telemetry (P20 — purely optional, default OFF)
+  telemetryEnabled?: boolean; // Default false
+  telemetryAutoSyncSimTime?: boolean; // Default false
+  telemetryMode?: TelemetrySourceMode; // 'OFF' | 'LOCAL_POLL' | 'SUPABASE' | 'REPLAY'
+  telemetryLocalPort?: number; // Default 18765
 }
 
 export interface Aircraft {
@@ -153,6 +222,7 @@ export interface TaskLeg {
   isFifthFreedom?: boolean;
   corridorLabel?: string;
   loggedId?: string;
+  oooi?: FlightTelemetryEventLog;
 }
 
 export type RouteTag = '标准航路' | '延长绕飞' | '备降/改航' | '测试';
@@ -205,6 +275,7 @@ export interface DispatchLegPlan {
   trackPoints?: [number, number][]; // Lightweight decimated [lon, lat] sequence from SimBrief/.fpl/.pln
   ofpBriefing?: OfpBriefing; // Optional SimBrief OFP briefing snapshot
   loggedId?: string;
+  oooi?: FlightTelemetryEventLog;
 }
 
 export interface DispatchTask {
@@ -234,6 +305,8 @@ export interface DispatchTask {
   legs?: TaskLeg[];
   currentLegIndex?: number;
   chainId?: string;
+  // P20 Optional OOOI / TOC / S/C / TOD telemetry event log (mirrored with active leg)
+  oooi?: FlightTelemetryEventLog;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -263,6 +336,8 @@ export interface FlightLogEntry {
   chainMissionId?: string;
   legSequenceLabel?: string; // e.g. '2/4'
   isFifthFreedom?: boolean;
+  // P20 Optional OOOI / TOC / S/C / TOD flight event log (purely optional, preserves durationMinutes SSOT)
+  oooi?: FlightTelemetryEventLog;
   createdAtUtc: string;
 }
 

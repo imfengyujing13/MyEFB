@@ -4,6 +4,44 @@
 
 ---
 
+## [P20 MSFS SimConnect 轻桥接 Phase 1、OOOI/TOC/S/C/TOD 状态机与 Mac 端回放联调 (`v20.0`)] 2026-12-29 16:45 (+08:00)
+- **操作者**：执行者（Antigravity）
+- **完成功能点**：
+  1. **归档与架构决策**：
+     - 归档指令至 `docs/prompts/P20_msfs_simconnect_light_bridge_phase1.md`，在 `docs/04_review_and_decisions.md` 追加 `DEC-024`。
+  2. **任务 1 — 扩展前端纯可选数据模型（`app/src/types/efb.ts`、`storageService.ts`、`airlinePresets.ts`）**：
+     - 新增 `StepClimbEvent`、`FlightTelemetryEventLog`、`LiveSimTelemetrySnapshot`、`TelemetrySourceMode`、`LiveSimTelemetryPhase`、`LiveSimTelemetryWarning`。
+     - 在 `DispatchTask`、`DispatchLegPlan`、`TaskLeg`、`FlightLogEntry` 新增纯可选 `oooi?: FlightTelemetryEventLog`，并在 `PilotProfile` 新增 `telemetryEnabled`（默认 `false`）、`telemetryAutoSyncSimTime`（默认 `false`）、`telemetryMode`（默认 `'OFF'`）、`telemetryLocalPort`（默认 `18765`）；旧快照与历史 `Logbook` 工时 SSOT（`durationMinutes`）100% 无损兼容。
+  3. **任务 2 — 独立 Python 轻桥接包 `bridge/msfs_bridge/`（Mac 免安装可运行 + Windows 可直连）**：
+     - `state_machine.py`（纯标准库）：实现 `compose_sim_utc` 跨 `00:00Z` 午夜与跨年安全进位，及防抖 `OUT / OFF / TOC / S/C（多段阶梯爬升）/ TOD（-400 ft 候选、-1,500 ft 确认）/ ON（保留首次触地 UTC 与 touchdown_fpm）/ IN` 状态机与 `BLK / FLT` 核算，自动输出 `PAUSED / CRASHED / DISCONNECTED` 告警。
+     - `simconnect_adapter.py`：延迟导入 `SimConnect`（Mac 导入不崩溃、运行给友好提示），完整映射 MSFS 常用 SimVar 与断线重连。
+     - `publisher.py`：`LocalJsonPublisher`（原子 JSON + 标准库 `ThreadingHTTPServer` CORS `http://127.0.0.1:18765/telemetry`）与 `SupabaseTelemetryPublisher`（仅走 `anon key` + 用户登录 JWT / RLS，巡航 45s 节流、阶段跳变与告警即时推送，严禁 `service_role`）。
+     - `mock_replay.py` & `main.py`：内置确定性 `VHHH → HECA` 全航程剧本（含跑道颠簸、600 ft 巡航掉高防误报、`FL360→FL380` 阶梯爬升、10s 暂停、跨午夜进位、`-145 fpm` 接地）与 `--crash` 坠机/CTD 剧本，支持 `--speed` 与 `--export` 导出 Web UI 回放 JSON；补齐 `config.example.toml`、`requirements.txt`、`bridge/.gitignore`、`bridge/supabase_telemetry_optional.sql`（RLS `auth.uid() = user_id`）及中文 `bridge/README.md`（含宿舍 Windows 3 步运行法与 PyInstaller 命令）。
+  4. **任务 3 & 4 — 前端遥测服务与全端克制集成 + `v20.0` 双语同步**：
+     - 新建 `app/src/services/telemetryService.ts`：支持 `OFF / LOCAL_POLL / SUPABASE / REPLAY` 四态、`STALE_HEARTBEAT`（活跃飞行阶段 `>180s` 自动追加告警）、Supabase 缺表（404/42P01/PGRST205）静默优雅降级、`parseTelemetryReplayJson` 回放解析与 `mergeOoooIEvents` 非破坏性合并。
+     - `HeaderBar.tsx`：仅在 `telemetryEnabled` 且收到新鲜帧时展示极简联机微标（绿 `MSFS` / 琥珀 `PAUSED` / 红 `CRASH` 或 `失联` / 青 `REPLAY`），点击弹出精简状态卡；`App.tsx` 支持 `telemetryAutoSyncSimTime` 自动对齐（仅偏差 `>=20s` 或暂停态变化时写入，防循环重绘）且在去程/回程/多航段落地时无损归档 `FlightLogEntry.oooi`。
+     - `DispatchView.tsx`：活跃任务卡新增单行实时指标条（`FL380 · 482 kt · FOB 42.5T · BLK / FLT`）、高对比异常告警条及默认折叠的 `节点时间 (OOOI / TOC / S/C / TOD)` 抽屉（支持一键回填 `ATD / ATA` 与 24h 手动微调）。
+     - `LogbookView.tsx`：仅在存在 `oooi` 数据时于展开态整洁展示 `BLK / FLT`、`OUT / OFF / ON / IN`、`TOC / S/C / TOD` 与接地率 `fpm`，不改动旧记录外观与 `durationMinutes` SSOT。
+     - `AirlineHubModal.tsx`：新增默认折叠的 `MSFS 轻桥接 (可选)` 配置区（总开关、三模式切换、本地端口、自动同步 `Sim Time`、`导入模拟回放 JSON` 与 `测试连接`，零 `service_role`）；版本升级至 **`v20.0`** 并同步 `zh-CN.ts` / `en.ts`。
+- **16 条 UX 铁律自检结论（对照 `docs/06_ux_design_principles.md` 1440px & 390px 逐项核验）**：
+  - ✅ #1–#4 行动优先、无重复占位、三端同步与 ETA/ATA 边界：遥测默认关闭零噪音；开启后仅占 1 行紧凑指标条，OOOI 抽屉与设置抽屉均默认折叠，一键回填 `ATD/ATA` 仍保留落地确认边界。
+  - ✅ #5–#7 手机字号克制、只读按需编辑、防误触隔离：手动 OOOI 编辑复用 `UtcDatetimePicker`（严格 24h 且防 iOS 放大），仅点「手动微调」后展开。
+  - ✅ #8–#10 Sim Clock 一致、无断词单语、安全区防遮挡：`HeaderBar` 联机微标与 `DispatchView` 节点时间全部加 `whitespace-nowrap` 与 `flex-wrap`，390px 竖屏零叠字零溢出。
+  - ✅ #11–#15 SSOT 单源真相、可逆预设、严格 24h、通用化与零冲突航班号：`LogbookView` 历史 `durationMinutes` SSOT 与 0 `oooi` 旧记录 100% 不受影响，所有节点时间采用严格 24h `DD MMM HH:MMZ`。
+  - ✅ #16 零重叠、渐进折叠与专业航空微文案：`AirlineHubModal` 模式切换使用 3 枚分段按钮（零 `<select>` 压图），全仓 0 可见 `AIRAC`、0 `service_role`。
+- **新增/修改文件列表**：
+  - `docs/prompts/P20_msfs_simconnect_light_bridge_phase1.md`, `docs/04_review_and_decisions.md`, `docs/02_schedule.md`, `docs/03_execution_log.md`, `docs/prompts/HANDOFF.md`
+  - `bridge/msfs_bridge/__init__.py`, `bridge/msfs_bridge/state_machine.py`, `bridge/msfs_bridge/simconnect_adapter.py`, `bridge/msfs_bridge/publisher.py`, `bridge/msfs_bridge/mock_replay.py`, `bridge/msfs_bridge/main.py`, `bridge/tests/test_state_machine.py`, `bridge/config.example.toml`, `bridge/requirements.txt`, `bridge/.gitignore`, `bridge/supabase_telemetry_optional.sql`, `bridge/README.md`
+  - `app/src/services/telemetryService.ts`（新增）, `app/src/types/efb.ts`, `app/src/data/airlinePresets.ts`, `app/src/services/storageService.ts`, `app/src/utils/multiLegOps.ts`, `app/src/components/HeaderBar.tsx`, `app/src/components/DispatchView.tsx`, `app/src/components/LogbookView.tsx`, `app/src/components/AirlineHubModal.tsx`, `app/src/App.tsx`, `app/src/i18n/locales/zh-CN.ts`, `app/src/i18n/locales/en.ts`, `app/vite.config.ts`
+- **校验与安全检查结果**：
+  - `python3 -m unittest discover -s bridge/tests -v`：4 项单测全部通过（0.001s，覆盖 `VHHH→HECA` 全节点、跑道颠簸/巡航 `<1500ft` 掉高防抖、跨午夜/跨年进位、`PAUSED/CRASHED/DISCONNECTED`）。
+  - `verify_p20.mjs` 4 项硬证明全部通过（Python 回放包导出→前端解析 47 帧端到端贯通、零 `oooi` 旧快照向后兼容与 SSOT 保真、离线/缺表降级与 `>180s STALE_HEARTBEAT` 检测、OOOI 归档至 `FlightLogEntry.oooi`、零 `service_role` / 零 `AIRAC` / 零 `<select>` 压图 / `dist/sw.js` 含 `v20.0`）。
+  - 全部 12 套既有回归（`verify_p19_4.mjs` 至 `verify_p16.mjs`）100% 通过（仅将 `verify_p19_2`–`verify_p19_4` 的 `dist/sw.js` 版本戳正则放宽至向前兼容 `/v(19|20)\.\d+/`）；`npm --prefix app run build` 零报错（1.40s）；`git grep --cached` 零凭据泄露，未修改 `git config`。
+- **遗留问题与后续计划**：
+  - 推送 GitHub 触发 Vercel 更新 `my-efb.vercel.app`，机长可在 Mac 直接导入 `mock_replay.py --export` 生成的回放 JSON 预览全套联机体验，回宿舍 Windows PC 后按 `bridge/README.md` 3 步直连 MSFS。
+
+---
+
 ## [P19.4 FIDS 实时 Sim/LT 同步时钟、客运航线全面提频、按航程分级选机、AI 机组防分身与中文城市简称 (`v19.4`)] 2026-12-29 16:05 (+08:00)
 - **操作者**：执行者（Antigravity）
 - **完成功能点**：

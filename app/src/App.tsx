@@ -22,12 +22,21 @@ import {
 import { storageService } from './services/storageService';
 import { isSupabaseConfigured, supabase } from './services/supabaseClient';
 import {
+  applyStaleHeartbeatCheck,
+  hasAnyOoooIData,
+  mergeOoooIEvents,
+  parseTelemetryReplayJson,
+  pollTelemetrySnapshot,
+  recomputeOoooIDurations,
+} from './services/telemetryService';
+import {
   Aircraft,
   AirportMeta,
   CrewRole,
   DispatchLegPlan,
   DispatchTask,
   FlightLogEntry,
+  LiveSimTelemetrySnapshot,
   LogbookFilterPreset,
   NavTab,
   PilotProfile,
@@ -115,6 +124,8 @@ export const App: React.FC = () => {
   const [onboardingIsReopen, setOnboardingIsReopen] = useState<boolean>(false);
   const [inspectedAircraftReg, setInspectedAircraftReg] = useState<string | null>(null);
   const [livingFleetTickMs, setLivingFleetTickMs] = useState<number>(() => Date.now());
+  const [liveTelemetry, setLiveTelemetry] = useState<LiveSimTelemetrySnapshot | null>(null);
+  const telemetryTableMissingRef = useRef<boolean>(false);
   const [logbookMapFilter, setLogbookMapFilter] = useState<LogbookFilterPreset | null>(null);
   const [routesMapFilterIcao, setRoutesMapFilterIcao] = useState<string | null>(null);
 
@@ -155,6 +166,114 @@ export const App: React.FC = () => {
     const timer = window.setInterval(() => setLivingFleetTickMs(Date.now()), 20_000);
     return () => window.clearInterval(timer);
   }, [activeTab, inspectedAircraftReg, fidsModalOpen]);
+
+  // P20 Optional MSFS Telemetry Polling (OFF by default; zero re-renders on unchanged frames; graceful missing-table fallback)
+  useEffect(() => {
+    const mode = profile.telemetryMode || 'OFF';
+    if (!profile.telemetryEnabled || mode === 'OFF' || mode === 'REPLAY') {
+      if (!profile.telemetryEnabled) setLiveTelemetry(null);
+      return;
+    }
+    telemetryTableMissingRef.current = false;
+    let cancelled = false;
+
+    const runPoll = async () => {
+      if (cancelled) return;
+      if (mode === 'SUPABASE' && telemetryTableMissingRef.current) return;
+      const res = await pollTelemetrySnapshot(mode, {
+        localPort: profile.telemetryLocalPort || 18765,
+      });
+      if (cancelled) return;
+      if (res.tableMissing) {
+        telemetryTableMissingRef.current = true;
+        return;
+      }
+      if (res.snapshot) {
+        setLiveTelemetry((prev) => {
+          if (
+            prev &&
+            prev.sessionId === res.snapshot!.sessionId &&
+            prev.updatedAtRealMs === res.snapshot!.updatedAtRealMs &&
+            prev.simTimeUtc === res.snapshot!.simTimeUtc &&
+            prev.phase === res.snapshot!.phase &&
+            prev.warnings.join(',') === res.snapshot!.warnings.join(',')
+          ) {
+            return prev;
+          }
+          return res.snapshot;
+        });
+      }
+    };
+
+    runPoll();
+    const intervalMs = mode === 'LOCAL_POLL' ? 4000 : 25_000;
+    const timer = window.setInterval(runPoll, intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [profile.telemetryEnabled, profile.telemetryMode, profile.telemetryLocalPort]);
+
+  // Stale heartbeat watcher (>180s without fresh frame in active flight phase)
+  useEffect(() => {
+    if (!liveTelemetry || liveTelemetry.source === 'MOCK_REPLAY') return;
+    const timer = window.setInterval(() => {
+      setLiveTelemetry((prev) => applyStaleHeartbeatCheck(prev, Date.now()));
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [liveTelemetry?.sessionId, liveTelemetry?.source]);
+
+  // Optional Auto-Sync Sim Clock from live telemetry frame (only when drift >= 20s or pause changes)
+  useEffect(() => {
+    if (!profile.telemetryEnabled || !profile.telemetryAutoSyncSimTime || !liveTelemetry?.simTimeUtc) {
+      return;
+    }
+    const incomingMs = Date.parse(liveTelemetry.simTimeUtc);
+    if (!Number.isFinite(incomingMs)) return;
+    const currentSimMs = getActiveClockDate(profile, Date.now()).getTime();
+    const isPausedFrame = liveTelemetry.warnings.includes('PAUSED');
+    const driftMs = Math.abs(incomingMs - currentSimMs);
+    if (driftMs < 20_000 && Boolean(profile.simPaused) === isPausedFrame && profile.clockMode === 'SIM') {
+      return;
+    }
+    updateProfile({
+      ...profile,
+      clockMode: 'SIM',
+      simAnchorUtc: liveTelemetry.simTimeUtc,
+      realAnchorMs: Date.now(),
+      simPaused: isPausedFrame,
+    });
+  }, [
+    liveTelemetry?.simTimeUtc,
+    liveTelemetry?.warnings,
+    profile.telemetryEnabled,
+    profile.telemetryAutoSyncSimTime,
+  ]);
+
+  const handleImportTelemetryReplay = (rawJson: string): { ok: boolean; message: string } => {
+    try {
+      const bundle = parseTelemetryReplayJson(rawJson);
+      setLiveTelemetry(bundle.latest);
+      updateProfile({
+        ...profile,
+        telemetryEnabled: true,
+        telemetryMode: 'REPLAY',
+      });
+      const msg =
+        locale === 'zh-CN'
+          ? `已加载模拟回放 (${bundle.scenario || 'REPLAY'} · ${bundle.snapshots.length} 帧)`
+          : `Loaded replay (${bundle.scenario || 'REPLAY'} · ${bundle.snapshots.length} frames)`;
+      showToast(msg, 'info');
+      return { ok: true, message: msg };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid replay JSON';
+      return { ok: false, message: msg };
+    }
+  };
+
+  const handleClearLiveTelemetry = () => {
+    setLiveTelemetry(null);
+  };
 
   const livingFleetOverview = useMemo(
     () =>
@@ -1023,6 +1142,14 @@ export const App: React.FC = () => {
 
     // 1. Archive Outbound Leg to Flight Logbook
     const nowArchiveIso = new Date().toISOString();
+    const outboundMergedOoooI = recomputeOoooIDurations(
+      mergeOoooIEvents(
+        target.outbound.oooi || target.oooi,
+        profile.telemetryEnabled && liveTelemetry ? liveTelemetry.events : undefined,
+        false
+      )
+    );
+    const archivedOutOoooI = hasAnyOoooIData(outboundMergedOoooI) ? outboundMergedOoooI : undefined;
     const logEntry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
@@ -1043,6 +1170,7 @@ export const App: React.FC = () => {
       durationMinutes: duration,
       remarks: remarks.trim(),
       trackPoints: target.outbound.trackPoints,
+      oooi: archivedOutOoooI,
       archivedAt: nowArchiveIso,
       createdAtUtc: nowArchiveIso,
     };
@@ -1202,6 +1330,7 @@ export const App: React.FC = () => {
           ...(patch.trackPoints !== undefined ? { trackPoints: patch.trackPoints } : {}),
           ...(patch.ofpBriefing !== undefined ? { ofpBriefing: patch.ofpBriefing } : {}),
           ...(patch.altnIcao !== undefined ? { altnIcao: patch.altnIcao } : {}),
+          ...(patch.oooi !== undefined ? { oooi: patch.oooi } : {}),
         });
       }
       const existingLeg = legSide === 'inbound' ? t.inbound : t.outbound;
@@ -1213,6 +1342,7 @@ export const App: React.FC = () => {
       };
       return {
         ...t,
+        ...(patch.oooi !== undefined ? { oooi: patch.oooi } : {}),
         updatedAtUtc: new Date().toISOString(),
         ...(legSide === 'inbound'
           ? {
@@ -1443,6 +1573,14 @@ export const App: React.FC = () => {
 
     // 1. Archive Inbound Leg to Flight Logbook
     const nowArchiveIso = new Date().toISOString();
+    const inboundMergedOoooI = recomputeOoooIDurations(
+      mergeOoooIEvents(
+        target.inbound.oooi || target.oooi,
+        profile.telemetryEnabled && liveTelemetry ? liveTelemetry.events : undefined,
+        false
+      )
+    );
+    const archivedInOoooI = hasAnyOoooIData(inboundMergedOoooI) ? inboundMergedOoooI : undefined;
     const logEntry: FlightLogEntry = {
       id: `log-${Date.now()}`,
       dispatchId: target.id,
@@ -1463,6 +1601,7 @@ export const App: React.FC = () => {
       durationMinutes: duration,
       remarks: remarks.trim(),
       trackPoints: target.inbound.trackPoints,
+      oooi: archivedInOoooI,
       archivedAt: nowArchiveIso,
       createdAtUtc: nowArchiveIso,
     };
@@ -1759,6 +1898,7 @@ export const App: React.FC = () => {
         onExportLogsCsv={handleExportLogsCsv}
         onImportBackup={handleImportBackup}
         onResetSeed={handleResetSeed}
+        liveTelemetry={liveTelemetry}
       />
 
       {/* Main Content Container */}
@@ -1771,6 +1911,7 @@ export const App: React.FC = () => {
             logs={logs}
             routes={routes}
             timetable={livingFleetOverview.timetable}
+            liveTelemetry={liveTelemetry}
             customAirports={customAirports}
             onOpenNewDispatch={() => {
               const pilotLoc = getPilotLocationState(
@@ -2038,7 +2179,7 @@ export const App: React.FC = () => {
           <span>
             {t.app.footerLeft} · {profile.airlineIcao} ({profile.homeBase}) ·{' '}
             <span className="text-slate-400">
-              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.4'} ·{' '}
+              {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v20.0'} ·{' '}
               {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'}
             </span>
           </span>
@@ -2048,7 +2189,7 @@ export const App: React.FC = () => {
         </div>
       </footer>
       <div className="md:hidden text-center pb-20 -mt-3 text-[10px] font-mono text-slate-600 select-none">
-        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v19.4'} ·{' '}
+        MyEFB {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v20.0'} ·{' '}
         {typeof __GIT_SHA__ !== 'undefined' ? __GIT_SHA__ : 'dev'} · {fleet.length} ACFT
       </div>
 
@@ -2083,6 +2224,9 @@ export const App: React.FC = () => {
           onImportPreset={handleImportPreset}
           onRemovePreset={handleRemovePreset}
           onResetFleetAndRoutes={handleResetFleetAndRoutes}
+          liveTelemetry={liveTelemetry}
+          onImportTelemetryReplay={handleImportTelemetryReplay}
+          onClearLiveTelemetry={handleClearLiveTelemetry}
           onOpenOnboarding={() => {
             setOnboardingIsReopen(true);
             setOnboardingModalOpen(true);

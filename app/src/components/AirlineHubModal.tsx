@@ -7,9 +7,11 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  FileUp,
   Globe2,
   Plane,
   Plus,
+  Radio,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -18,13 +20,16 @@ import {
 import { AIRLINE_PRESETS, AirlinePreset } from '../data/airlinePresets';
 import { useI18n } from '../i18n/I18nContext';
 import { parseBulkAirframeBindings } from '../services/simbriefService';
+import { pollTelemetrySnapshot } from '../services/telemetryService';
 import {
   Aircraft,
   AirportMeta,
+  LiveSimTelemetrySnapshot,
   PilotDivision,
   PilotProfile,
   RoutePair,
   SimbriefUnits,
+  TelemetrySourceMode,
 } from '../types/efb';
 import { resolveAirportMeta } from '../utils/timeUtils';
 
@@ -40,6 +45,9 @@ interface AirlineHubModalProps {
   onRemovePreset: (preset: AirlinePreset) => void;
   onResetFleetAndRoutes: () => void;
   onOpenOnboarding?: () => void;
+  liveTelemetry?: LiveSimTelemetrySnapshot | null;
+  onImportTelemetryReplay?: (rawJson: string) => { ok: boolean; message: string };
+  onClearLiveTelemetry?: () => void;
 }
 
 export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
@@ -54,6 +62,9 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   onRemovePreset,
   onResetFleetAndRoutes,
   onOpenOnboarding,
+  liveTelemetry,
+  onImportTelemetryReplay,
+  onClearLiveTelemetry,
 }) => {
   const { locale, t } = useI18n();
   const isZh = locale === 'zh-CN';
@@ -83,6 +94,22 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const [avoidRussianAirspace, setAvoidRussianAirspace] = useState<boolean>(
     profile.avoidRussianAirspace !== false
   );
+  const [telemetryEnabled, setTelemetryEnabled] = useState<boolean>(
+    Boolean(profile.telemetryEnabled)
+  );
+  const [telemetryAutoSyncSimTime, setTelemetryAutoSyncSimTime] = useState<boolean>(
+    Boolean(profile.telemetryAutoSyncSimTime)
+  );
+  const [telemetryMode, setTelemetryMode] = useState<TelemetrySourceMode>(
+    profile.telemetryMode || (profile.telemetryEnabled ? 'LOCAL_POLL' : 'OFF')
+  );
+  const [telemetryLocalPort, setTelemetryLocalPort] = useState<number>(
+    profile.telemetryLocalPort || 18765
+  );
+  const [showTelemetryDrawer, setShowTelemetryDrawer] = useState<boolean>(false);
+  const [telemetryTestMsg, setTelemetryTestMsg] = useState<string | null>(null);
+  const [telemetryTesting, setTelemetryTesting] = useState<boolean>(false);
+  const replayFileInputRef = React.useRef<HTMLInputElement>(null);
   const [airframesByType, setAirframesByType] = useState<Record<string, string>>(
     profile.simbriefAirframesByType || {}
   );
@@ -109,7 +136,7 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
   const buildVersionTag =
     typeof __APP_VERSION__ !== 'undefined' && typeof __GIT_SHA__ !== 'undefined'
       ? `${__APP_VERSION__} · ${__GIT_SHA__}`
-      : 'v19.4 · dev';
+      : 'v20.0 · dev';
 
   const toggleTypeRating = (code: string) => {
     setTypeRatings((prev) =>
@@ -156,12 +183,84 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
       pilotDivision,
       typeRatings,
       avoidRussianAirspace,
+      telemetryEnabled,
+      telemetryAutoSyncSimTime,
+      telemetryMode: telemetryEnabled
+        ? telemetryMode === 'OFF'
+          ? 'LOCAL_POLL'
+          : telemetryMode
+        : 'OFF',
+      telemetryLocalPort:
+        Number.isFinite(telemetryLocalPort) &&
+        telemetryLocalPort >= 1024 &&
+        telemetryLocalPort <= 65535
+          ? Math.round(telemetryLocalPort)
+          : 18765,
       activeAirlineId:
         airlineIcao.trim().toUpperCase() === profile.airlineIcao
           ? profile.activeAirlineId
           : 'custom',
     });
     onClose();
+  };
+
+  const handleTestTelemetryConnection = async () => {
+    const modeToTest: TelemetrySourceMode =
+      telemetryMode === 'OFF' ? 'LOCAL_POLL' : telemetryMode;
+    if (modeToTest === 'REPLAY') {
+      setTelemetryTestMsg(
+        liveTelemetry
+          ? isZh
+            ? `回放就绪 · ${liveTelemetry.phase} · ${liveTelemetry.simTimeUtc.slice(11, 16)}Z`
+            : `Replay loaded · ${liveTelemetry.phase} · ${liveTelemetry.simTimeUtc.slice(11, 16)}Z`
+          : isZh
+          ? '请先导入模拟回放 JSON 文件'
+          : 'Import a replay JSON file first'
+      );
+      return;
+    }
+    setTelemetryTesting(true);
+    setTelemetryTestMsg(null);
+    const res = await pollTelemetrySnapshot(modeToTest, {
+      localPort: telemetryLocalPort,
+    });
+    setTelemetryTesting(false);
+    if (res.tableMissing) {
+      setTelemetryTestMsg(
+        isZh
+          ? '未检测到可选 sim_telemetry 表（不影响既有功能；如需云端遥测请执行 bridge/supabase_telemetry_optional.sql）'
+          : 'Optional sim_telemetry table not installed (run bridge/supabase_telemetry_optional.sql if needed)'
+      );
+    } else if (res.snapshot) {
+      setTelemetryTestMsg(
+        isZh
+          ? `连接成功 · ${res.snapshot.phase} · FL${Math.round(res.snapshot.altitudeFt / 100)} · ${res.snapshot.simTimeUtc.slice(11, 16)}Z`
+          : `Connected · ${res.snapshot.phase} · FL${Math.round(res.snapshot.altitudeFt / 100)} · ${res.snapshot.simTimeUtc.slice(11, 16)}Z`
+      );
+    } else {
+      setTelemetryTestMsg(
+        isZh
+          ? `未收到遥测帧（${res.error || '暂无实时数据'}）`
+          : `No live frame (${res.error || 'idle'})`
+      );
+    }
+  };
+
+  const handleReplayFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportTelemetryReplay) return;
+    try {
+      const text = await file.text();
+      const res = onImportTelemetryReplay(text);
+      if (res.ok) {
+        setTelemetryEnabled(true);
+        setTelemetryMode('REPLAY');
+      }
+      setTelemetryTestMsg(res.message);
+    } catch {
+      setTelemetryTestMsg(isZh ? '读取回放 JSON 失败' : 'Failed to read replay JSON');
+    }
   };
 
   return (
@@ -630,6 +729,188 @@ export const AirlineHubModal: React.FC<AirlineHubModalProps> = ({
                       ))}
                     </div>
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Optional MSFS Light Bridge Telemetry (P20) */}
+            <div className="rounded-xl bg-[#111827]/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowTelemetryDrawer((v) => !v)}
+                className="w-full px-3 py-2 flex items-center justify-between text-xs text-slate-300 hover:bg-slate-800/40 transition"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  {showTelemetryDrawer ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <Radio className="w-3.5 h-3.5 text-[#38BDF8]" />
+                  <span>{t.telemetry.settingsTitle}</span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400 whitespace-nowrap">
+                  {telemetryEnabled
+                    ? telemetryMode === 'LOCAL_POLL'
+                      ? `LOCAL :${telemetryLocalPort}`
+                      : telemetryMode
+                    : 'OFF'}
+                </span>
+              </button>
+
+              {showTelemetryDrawer && (
+                <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 space-y-3 text-xs">
+                  {/* Master Switch */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-200">{t.telemetry.enableLabel}</div>
+                      <div className="text-[11px] text-slate-400">{t.telemetry.enableHint}</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={telemetryEnabled}
+                      onClick={() => {
+                        setTelemetryEnabled((prev) => {
+                          const next = !prev;
+                          if (next && telemetryMode === 'OFF') setTelemetryMode('LOCAL_POLL');
+                          return next;
+                        });
+                      }}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                        telemetryEnabled
+                          ? 'bg-[#006564] border-[#38BDF8]/60'
+                          : 'bg-slate-800 border-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                          telemetryEnabled ? 'translate-x-5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Source Mode Buttons */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] text-slate-400">{t.telemetry.modeLabel}</div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'LOCAL_POLL' as const, label: t.telemetry.modeLocal },
+                          { id: 'SUPABASE' as const, label: t.telemetry.modeSupabase },
+                          { id: 'REPLAY' as const, label: t.telemetry.modeReplay },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setTelemetryMode(m.id);
+                            setTelemetryEnabled(true);
+                          }}
+                          className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition whitespace-nowrap ${
+                            telemetryMode === m.id && telemetryEnabled
+                              ? 'bg-[#006564] text-white border-[#38BDF8]/50'
+                              : 'bg-[#0B0F19] text-slate-400 border-slate-700/80 hover:text-slate-200'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Local Port + Auto-Sync Sim Time */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {telemetryMode === 'LOCAL_POLL' && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-400 block">
+                          {t.telemetry.localPortLabel}
+                        </label>
+                        <input
+                          type="number"
+                          min={1024}
+                          max={65535}
+                          value={telemetryLocalPort}
+                          onChange={(e) => setTelemetryLocalPort(Number(e.target.value) || 18765)}
+                          className="w-full h-8 rounded-lg bg-[#0B0F19] border border-slate-700 px-2.5 text-xs font-mono text-[#38BDF8] focus:outline-none focus:border-[#38BDF8]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0F19] border border-slate-800 px-2.5 py-1.5">
+                      <span className="text-[11px] text-slate-200">
+                        {t.telemetry.autoSyncSimTimeLabel}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={telemetryAutoSyncSimTime}
+                        onClick={() => setTelemetryAutoSyncSimTime((v) => !v)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
+                          telemetryAutoSyncSimTime
+                            ? 'bg-[#006564] border-[#38BDF8]/60'
+                            : 'bg-slate-800 border-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+                            telemetryAutoSyncSimTime ? 'translate-x-4' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Replay Import & Connection Test */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={replayFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleReplayFileChange}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => replayFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-sky-300 transition whitespace-nowrap"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>{t.telemetry.importReplayBtn}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={telemetryTesting}
+                      onClick={handleTestTelemetryConnection}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#006564]/50 hover:bg-[#006564]/75 border border-[#38BDF8]/40 text-[11px] font-medium text-white transition whitespace-nowrap disabled:opacity-50"
+                    >
+                      <Radio className="w-3.5 h-3.5" />
+                      <span>
+                        {telemetryTesting ? t.telemetry.testingBtn : t.telemetry.testConnBtn}
+                      </span>
+                    </button>
+                    {liveTelemetry && onClearLiveTelemetry && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClearLiveTelemetry();
+                          setTelemetryTestMsg(isZh ? '已清除当前遥测预览' : 'Cleared telemetry preview');
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[11px] text-slate-300 transition whitespace-nowrap"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>{t.telemetry.clearPreviewBtn}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {telemetryTestMsg && (
+                    <div className="rounded-lg bg-[#0B0F19] border border-slate-700/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-300">
+                      {telemetryTestMsg}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

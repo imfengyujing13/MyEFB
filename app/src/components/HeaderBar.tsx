@@ -27,7 +27,13 @@ import { UtcDatetimePicker } from './UtcDatetimePicker';
 import { searchGlobalAirports } from '../data/airportDb';
 import { useI18n } from '../i18n/I18nContext';
 import { supabaseEnvConfig } from '../services/storageService';
-import { AirportMeta, DispatchTask, NavTab, PilotProfile } from '../types/efb';
+import {
+  AirportMeta,
+  DispatchTask,
+  LiveSimTelemetrySnapshot,
+  NavTab,
+  PilotProfile,
+} from '../types/efb';
 import {
   getActiveClockDate,
   getAirportLocalParts,
@@ -54,6 +60,7 @@ interface HeaderBarProps {
   onExportLogsCsv: () => void;
   onImportBackup: (file: File) => void;
   onResetSeed: () => void;
+  liveTelemetry?: LiveSimTelemetrySnapshot | null;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -75,6 +82,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onExportLogsCsv,
   onImportBackup,
   onResetSeed,
+  liveTelemetry,
 }) => {
   const { locale, t, toggleZhEn } = useI18n();
   const [now, setNow] = useState<Date>(() => new Date());
@@ -82,6 +90,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showClockSearch, setShowClockSearch] = useState(false);
   const [showSimClockMenu, setShowSimClockMenu] = useState(false);
+  const [showTelemetryPopover, setShowTelemetryPopover] = useState(false);
   const [clockQuery, setClockQuery] = useState('');
   const [simCalibrateInput, setSimCalibrateInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -145,6 +154,45 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   const activeDispatches = dispatches.filter((d) => d.status !== 'COMPLETED');
   const turnaroundTasks = activeDispatches.filter((d) => d.status === 'TURNAROUND');
+  const isZh = locale === 'zh-CN';
+
+  const telemetryBadge = useMemo(() => {
+    if (!profile.telemetryEnabled || !liveTelemetry) return null;
+    const warns = liveTelemetry.warnings || [];
+    if (warns.includes('CRASHED')) {
+      return {
+        label: 'CRASH',
+        cls: 'bg-rose-500/20 text-rose-200 border-rose-500/60',
+        dot: 'bg-rose-400 animate-ping',
+      };
+    }
+    if (warns.includes('DISCONNECTED') || warns.includes('STALE_HEARTBEAT')) {
+      return {
+        label: isZh ? '失联' : 'LOST',
+        cls: 'bg-rose-500/20 text-rose-200 border-rose-500/55',
+        dot: 'bg-rose-400',
+      };
+    }
+    if (warns.includes('PAUSED')) {
+      return {
+        label: 'PAUSED',
+        cls: 'bg-amber-500/20 text-amber-200 border-amber-500/55',
+        dot: 'bg-amber-400',
+      };
+    }
+    if (liveTelemetry.source === 'MOCK_REPLAY') {
+      return {
+        label: 'REPLAY',
+        cls: 'bg-sky-500/20 text-sky-200 border-sky-400/50',
+        dot: 'bg-sky-400',
+      };
+    }
+    return {
+      label: 'MSFS',
+      cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50',
+      dot: 'bg-emerald-400 animate-pulse',
+    };
+  }, [profile.telemetryEnabled, liveTelemetry, isZh]);
 
   const navItems: {
     id: NavTab;
@@ -229,6 +277,80 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     </span>
                     <ChevronDown className="w-3 h-3 opacity-80 shrink-0" />
                   </button>
+
+                  {telemetryBadge && liveTelemetry && (
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setShowTelemetryPopover((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-bold px-2 py-0.5 rounded border transition whitespace-nowrap ${telemetryBadge.cls}`}
+                        title={t.telemetry.headerBadgeTitle}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${telemetryBadge.dot}`} />
+                        <span>{telemetryBadge.label}</span>
+                      </button>
+
+                      {showTelemetryPopover && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-40"
+                            onClick={() => setShowTelemetryPopover(false)}
+                          />
+                          <div className="absolute left-0 mt-2 w-64 rounded-xl bg-[#111827] border border-slate-700 shadow-2xl p-3 z-50 space-y-2 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-white flex items-center gap-1.5">
+                                <Radio className="w-3.5 h-3.5 text-[#38BDF8]" />
+                                {t.telemetry.headerBadgeTitle}
+                              </span>
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                {liveTelemetry.phase}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] bg-[#0B0F19] rounded-lg border border-slate-800 p-2 text-slate-200">
+                              <span>
+                                ALT{' '}
+                                <strong className="text-white">
+                                  {liveTelemetry.altitudeFt >= 10000
+                                    ? `FL${Math.round(liveTelemetry.altitudeFt / 100)}`
+                                    : `${liveTelemetry.altitudeFt}ft`}
+                                </strong>
+                              </span>
+                              <span>
+                                GS <strong className="text-white">{liveTelemetry.groundSpeedKt}kt</strong>
+                              </span>
+                              <span>
+                                FOB{' '}
+                                <strong className="text-[#38BDF8]">
+                                  {(liveTelemetry.fuelRemKg / 1000).toFixed(1)}T
+                                </strong>
+                              </span>
+                              <span>
+                                UTC{' '}
+                                <strong className="text-emerald-300">
+                                  {liveTelemetry.simTimeUtc.slice(11, 16)}Z
+                                </strong>
+                              </span>
+                            </div>
+                            {liveTelemetry.warnings.length > 0 && (
+                              <div className="text-[11px] font-mono text-rose-300 bg-rose-500/15 border border-rose-500/40 rounded-lg px-2 py-1">
+                                {liveTelemetry.warnings.join(' · ')}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowTelemetryPopover(false);
+                                onOpenHubModal();
+                              }}
+                              className="w-full py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-medium transition"
+                            >
+                              {t.telemetry.openSettingsBtn}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <p className="text-xs text-slate-400 hidden sm:block truncate">
                   {profile.airlineName}

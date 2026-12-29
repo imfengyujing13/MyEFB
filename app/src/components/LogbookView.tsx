@@ -32,6 +32,7 @@ import {
 } from '../types/efb';
 import { ParsedFlightPlan } from '../utils/flightPlanParser';
 import { sanitizeLegacyAiracText } from '../utils/flightOpsUtils';
+import { hasAnyOoooIData } from '../services/telemetryService';
 import {
   getLogArchivedTimeMs,
   getLogSimFlightTimeMs,
@@ -792,7 +793,9 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
             );
             const versionsForFlight = flightVersionCounts[log.flightNo] || 1;
             const isExpanded = Boolean(expandedIds[log.id]);
-            const hasDetails = Boolean(log.routeString || log.remarks || log.altnIcao);
+            const hasDetails = Boolean(
+              log.routeString || log.remarks || log.altnIcao || hasAnyOoooIData(log.oooi)
+            );
 
             return (
               <div
@@ -1038,6 +1041,86 @@ export const LogbookView: React.FC<LogbookViewProps> = ({
                         }
                       />
                     </div>
+
+                    {hasAnyOoooIData(log.oooi) && log.oooi && (
+                      <div className="rounded-xl bg-[#0B0F19] border border-slate-800 px-3.5 py-2.5 space-y-2 text-[11px] font-mono">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                          <span className="text-[10px] uppercase tracking-wider text-[#38BDF8] font-semibold">
+                            {isZh
+                              ? '节点时间 (OOOI / TOC / S/C / TOD)'
+                              : 'FLIGHT EVENTS (OOOI / TOC / S/C / TOD)'}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {log.oooi.blockTimeMin !== undefined && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700 whitespace-nowrap">
+                                BLK {formatDurationMinutes(log.oooi.blockTimeMin)}
+                              </span>
+                            )}
+                            {log.oooi.flightTimeMin !== undefined && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 whitespace-nowrap">
+                                FLT {formatDurationMinutes(log.oooi.flightTimeMin)}
+                              </span>
+                            )}
+                            {log.oooi.touchdownFpm !== undefined && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/35 whitespace-nowrap">
+                                TD {log.oooi.touchdownFpm} fpm
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
+                          {log.oooi.outUtc && (
+                            <span className="whitespace-nowrap">
+                              <span className="text-slate-500">OUT</span>{' '}
+                              {formatUtcZulu(log.oooi.outUtc)}
+                            </span>
+                          )}
+                          {log.oooi.offUtc && (
+                            <span className="whitespace-nowrap">
+                              <span className="text-slate-500">OFF</span>{' '}
+                              {formatUtcZulu(log.oooi.offUtc)}
+                            </span>
+                          )}
+                          {log.oooi.tocUtc && (
+                            <span className="whitespace-nowrap text-sky-300">
+                              <span className="text-slate-500">TOC</span>{' '}
+                              {formatUtcZulu(log.oooi.tocUtc)}
+                              {log.oooi.tocFl ? ` FL${log.oooi.tocFl}` : ''}
+                            </span>
+                          )}
+                          {log.oooi.stepClimbs &&
+                            log.oooi.stepClimbs.map((sc, idx) => (
+                              <span
+                                key={`${sc.startUtc}-${idx}`}
+                                className="whitespace-nowrap text-violet-300"
+                              >
+                                <span className="text-slate-500">S/C</span> FL{sc.fromFl}→FL
+                                {sc.toFl} ({formatUtcZulu(sc.reachedUtc)})
+                              </span>
+                            ))}
+                          {log.oooi.todUtc && (
+                            <span className="whitespace-nowrap text-amber-300">
+                              <span className="text-slate-500">TOD</span>{' '}
+                              {formatUtcZulu(log.oooi.todUtc)}
+                              {log.oooi.todFl ? ` FL${log.oooi.todFl}` : ''}
+                            </span>
+                          )}
+                          {log.oooi.onUtc && (
+                            <span className="whitespace-nowrap">
+                              <span className="text-slate-500">ON</span>{' '}
+                              {formatUtcZulu(log.oooi.onUtc)}
+                            </span>
+                          )}
+                          {log.oooi.inUtc && (
+                            <span className="whitespace-nowrap">
+                              <span className="text-slate-500">IN</span>{' '}
+                              {formatUtcZulu(log.oooi.inUtc)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {sanitizeLegacyAiracText(log.remarks) && (
                       <div className="text-xs text-slate-300 bg-slate-900/70 border border-slate-800/80 rounded-lg px-3 py-2">

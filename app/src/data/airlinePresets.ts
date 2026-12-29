@@ -99,6 +99,10 @@ export const DEFAULT_PILOT_PROFILE: PilotProfile = {
   pilotMode: 'CAREER',
   onboardingCompleted: false,
   avoidRussianAirspace: true,
+  telemetryEnabled: false,
+  telemetryAutoSyncSimTime: false,
+  telemetryMode: 'OFF',
+  telemetryLocalPort: 18765,
 };
 
 export const AIRLINE_PRESETS: AirlinePreset[] = [

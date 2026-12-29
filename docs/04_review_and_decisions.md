@@ -201,3 +201,12 @@
   3. **扩充多航司国际化 AI 机组池（`>= 150` 组）+ 时间区间防分身校验**：抽离共享确定性 AI 机组池（覆盖亚太/日本/欧美/海湾/大洋洲 5 大风格，每风格 `>= 160` 组零个人硬编码），在时刻表分配与 Living Fleet 推演阶段校验机组忙碌时间区间，彻底消除同期空中/过站航班 AI 机组重名分身。
   4. **轻量中文城市名映射**：新增轻量共享 `airportCityZh.ts` 字典与本地化解析函数，统一修复 `PGUM`（关岛）、`RCTP`（台北）、`ZMUB`（乌兰巴托）等常见航点在中文 `FidsBoardModal` 与 `CompanyNetworkPanel` 中的显示一致性，不膨胀包体。
 - **确认人**：决策者（用户）
+
+## DEC-024：解耦式 MSFS SimConnect 轻桥接 Phase 1、纯函数 OOOI/TOC/S/C/TOD 状态机与可选 `sim_telemetry` 通道（2026-12-29）
+- **背景**：机长希望在 Windows 端运行 MSFS 长途执飞时，MyEFB（包括手机/平板 PWA）可自动捕获真实的 `OUT / OFF / TOC / S/C / TOD / ON / IN` 节点、剩油、接地率、游戏内 `Sim Time`，并在模拟器暂停、坠机或异常断连（CTD）时发出醒目告警；同时必须严守 100% 免费零付费 API、不破坏现有纯离线与 Supabase `efb_snapshots` 同步架构、不在仓库存储任何密钥，且能在 MacBook 上完整完成开发与端到端回放验证。
+- **决策**：
+  1. **解耦式 Python 轻桥接包（`bridge/msfs_bridge/`）**：核心 `state_machine.py` 与 `mock_replay.py` 仅使用 Python 标准库（Mac 零额外安装可运行与测试），`SimConnect` 与 HTTP 客户端按需延迟导入；提供 `local_json`（本地 JSON + 轻量 CORS `localhost` HTTP 端点）与 `supabase`（走 `anon key` + 用户账号 RLS，巡航 30–60s 低频推送、阶段跳变与告警即时推送）双输出驱动，并附带 `VHHH → HECA` 全航程与坠机/CTD 确定性回放剧本。
+  2. **纯函数防抖状态机（`OOOI / TOC / S/C / TOD` + 异常告警）**：准确捕获首次离地/触地（含 `touchdownFpm`）、巡航改平 `TOC`、多段阶梯爬升 `S/C`、`TOD` 两阶段防抖确认（下降 `>= 400 ft` 记候选、`>= 1,500 ft` 确认）、跨 `00:00Z` 午夜日期进位，以及 `PAUSED / CRASHED / DISCONNECTED` 告警与 `BLK / FLT` 精确核算。
+  3. **零破坏可选数据模型与独立 `sim_telemetry` 通道**：仅在 `efb.ts` 新增纯可选字段（`StepClimbEvent`、`FlightTelemetryEventLog`、`LiveSimTelemetrySnapshot`、`DispatchTask.oooi`、`TaskLeg.oooi`、`FlightLogEntry.oooi`、`PilotProfile.telemetryEnabled` / `telemetryAutoSyncSimTime`），既有 `efb_snapshots` 表结构与 `Logbook` 工时 SSOT（`durationMinutes` 对齐飞行时间）零破坏；提供可选 SQL `bridge/supabase_telemetry_optional.sql` 创建带严格 RLS（`auth.uid() = user_id`）的 `sim_telemetry` 表，未建表时前端 `telemetryService.ts` 静默优雅降级且不刷报错。
+  4. **克制克噪的前端联机集成（遵守 16 条 UX 铁律）**：`HeaderBar` 仅在开启遥测并收到新鲜帧时展示极简联机微标；`DispatchView` 活跃任务卡增加单行实时指标条、高对比告警横条及默认折叠的 `节点时间 (OOOI / TOC / S/C / TOD)`（支持手动记录、一键回填 `ATD/ATA` 并无损归档至 `FlightLogEntry.oooi`）；`LogbookView` 仅在存在 `oooi` 时于展开态展示 `BLK/FLT`、`OUT/OFF/ON/IN`、`TOC/S/C/TOD` 与接地率；`AirlineHubModal` 提供折叠配置区与回放 JSON 导入（严禁出现或存储 `service_role` 密钥）。
+- **确认人**：决策者（用户）

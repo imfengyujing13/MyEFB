@@ -200,6 +200,7 @@ export function landMultiLegTask(
     chainMissionId: task.chainId || task.id,
     legSequenceLabel: `${cur.index + 1}/${cur.total}`,
     isFifthFreedom: Boolean(leg.isFifthFreedom),
+    oooi: leg.oooi || task.oooi,
     createdAtUtc: nowIso,
   };
 

@@ -1,0 +1,4 @@
+# Core state machine, Mac mock replay & localhost HTTP publisher use Python stdlib ONLY (0 extra deps).
+# On Windows PC running MSFS 2020/2024, install SimConnect:
+#   pip install SimConnect
+SimConnect>=0.4.24; platform_system == "Windows"

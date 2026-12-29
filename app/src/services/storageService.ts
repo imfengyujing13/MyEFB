@@ -103,6 +103,28 @@ export function validateAndHydrateSnapshot(parsed: Partial<EfbSnapshot> | null):
   if (typeof profile.avoidRussianAirspace !== 'boolean') {
     profile.avoidRussianAirspace = true;
   }
+  if (typeof profile.telemetryEnabled !== 'boolean') {
+    profile.telemetryEnabled = false;
+  }
+  if (typeof profile.telemetryAutoSyncSimTime !== 'boolean') {
+    profile.telemetryAutoSyncSimTime = false;
+  }
+  if (
+    profile.telemetryMode !== 'OFF' &&
+    profile.telemetryMode !== 'LOCAL_POLL' &&
+    profile.telemetryMode !== 'SUPABASE' &&
+    profile.telemetryMode !== 'REPLAY'
+  ) {
+    profile.telemetryMode = profile.telemetryEnabled ? 'LOCAL_POLL' : 'OFF';
+  }
+  if (
+    typeof profile.telemetryLocalPort !== 'number' ||
+    !Number.isFinite(profile.telemetryLocalPort) ||
+    profile.telemetryLocalPort < 1024 ||
+    profile.telemetryLocalPort > 65535
+  ) {
+    profile.telemetryLocalPort = 18765;
+  }
   if (profile.pilotMode !== 'CAREER' && profile.pilotMode !== 'FREELANCE') {
     profile.pilotMode = 'CAREER';
   }
